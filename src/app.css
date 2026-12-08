@@ -231,7 +231,18 @@ html[data-theme="sky"] {
 .fnote { color: #f59e0b; font-weight: 700; font-size: 0.7em; vertical-align: super; font-style: italic; padding: 0 2px; margin-left: 1px; cursor: pointer; }
 .chap-flow { font-size: var(--bible-fs, 17px); line-height: 1; padding: 10px 14px; }
 .cnum { font-size: 0.5em; font-weight: 700; color: var(--accent); vertical-align: super; margin-right: 2px; }
-.cverse.active { background: var(--linked-bg); border-radius: 4px; }
+.cverse.active {
+  /* one line tall (line height 1.0): the colour is a 1em strip in the middle of each line, not the font's taller box */
+  background: linear-gradient(var(--linked-bg), var(--linked-bg)) no-repeat center / 100% 1em;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+
+/* rearranging the Bible panels */
+.grip { display: none; font-size: 22px; line-height: 1; padding: 0 12px 0 2px; color: var(--accent); touch-action: none; cursor: grab; user-select: none; }
+body.rearranging .grip { display: inline-block; }
+body.rearranging #tabWork .card { outline: 2px dashed var(--accent); outline-offset: -2px; }
+body.rearranging #tabWork .card.dragging { outline-style: solid; opacity: .85; }
+.rearrange-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); margin: 2px 0 6px; }
 
 /* Publish to GitHub and About */
 .pub-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; }

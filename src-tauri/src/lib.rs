@@ -270,6 +270,39 @@ fn switch_work_text(state: State<AppState>, pare_id: String) -> Result<ProjectSu
     build_project_summary(&conn, &path, &name)
 }
 
+/// The order of the four Bible panels, as the desktop keeps it in the project
+/// ("layout.panel_order": four slot numbers 0-3, each once; 0 Source, 1 Work
+/// Text 1, 2 Work Text 2 (or Reference 1), 3 Reference 2).
+#[tauri::command(async)]
+fn get_panel_order(state: State<AppState>) -> Result<String, String> {
+    let conn = open_conn(&state)?;
+    let raw = read_info(&conn, "layout.panel_order");
+    Ok(clean_panel_order(&raw).unwrap_or_else(|| "0,1,2,3".to_string()))
+}
+
+#[tauri::command(async)]
+fn set_panel_order(state: State<AppState>, order: String) -> Result<(), String> {
+    let order = clean_panel_order(&order).ok_or_else(|| "The panel order must list the slots 0 to 3 once each.".to_string())?;
+    let conn = open_conn(&state)?;
+    write_info(&conn, "layout.panel_order", &order)
+}
+
+/// "2,0,1,3" when the text holds the four slots 0-3 exactly once, else None.
+fn clean_panel_order(raw: &str) -> Option<String> {
+    let parts: Vec<i32> = raw.split(',').filter_map(|p| p.trim().parse::<i32>().ok()).collect();
+    let mut seen = [false; 4];
+    if raw.split(',').count() != 4 || parts.len() != 4 {
+        return None;
+    }
+    for p in &parts {
+        if !(0..4).contains(p) || seen[*p as usize] {
+            return None;
+        }
+        seen[*p as usize] = true;
+    }
+    Some(parts.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(","))
+}
+
 /// Opens a project file. Files picked from the phone are copied into the app's
 /// own projects folder first (a 70 MB project is copied file to file, never
 /// through memory).
@@ -1394,6 +1427,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_project_file,
+            get_panel_order,
+            set_panel_order,
             import_project_bytes,
             list_recent_projects,
             list_chapter_verses,
@@ -1429,4 +1464,20 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running TBM for Android");
+}
+
+#[cfg(test)]
+mod panel_order_tests {
+    use super::clean_panel_order;
+
+    #[test]
+    fn panel_order_accepts_only_the_four_slots_once() {
+        assert_eq!(clean_panel_order("2, 0,1,3").as_deref(), Some("2,0,1,3"));
+        assert_eq!(clean_panel_order("0,1,2,3").as_deref(), Some("0,1,2,3"));
+        assert_eq!(clean_panel_order(""), None);
+        assert_eq!(clean_panel_order("0,1,2"), None);
+        assert_eq!(clean_panel_order("0,1,1,3"), None);
+        assert_eq!(clean_panel_order("0,1,2,4"), None);
+        assert_eq!(clean_panel_order("0,1,2,x"), None);
+    }
 }

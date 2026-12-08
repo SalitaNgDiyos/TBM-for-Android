@@ -218,3 +218,11 @@ html[data-theme="sky"] {
 @keyframes guidepulse { 0%,100% { border-color: var(--accent); } 50% { border-color: #fff; } }
 .guide-tip { position: fixed; left: 14px; right: 14px; z-index: 85; background: var(--surface); color: var(--text); border: 1px solid var(--accent); border-radius: 14px; padding: 12px 14px; font-size: 14px; line-height: 1.45; box-shadow: 0 8px 28px rgba(0,0,0,.5); }
 .guide-tip-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+
+/* 0.4.1 retractable details, zoomable edit box */
+.fold-head { width: 100%; background: none; border: none; color: inherit; padding: 0; cursor: pointer; text-align: left; }
+.fold-arrow { color: var(--muted); font-size: 16px; padding: 0 4px; }
+.card.details.folded #detailsBody { display: none; }
+
+/* edit mode: zoomable text, tight lines */
+#txtWorkEdit { font-size: var(--edit-fs, 17px); line-height: 1.25; }

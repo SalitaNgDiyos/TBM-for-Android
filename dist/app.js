@@ -610,6 +610,19 @@ async function loadChapterList() {
   state.chapterVerses = await invoke('list_chapter_verses', { bookId: state.curBook, chapter: state.curChap });
 }
 
+// Scrolls the Chapter list so the active verse sits in the middle of the screen.
+function centerActiveVerse() {
+  const area = $('mainArea');
+  const act = $('chapterLines').querySelector('.active');
+  if (!act) return;
+  const go = () => {
+    const a = area.getBoundingClientRect(), r = act.getBoundingClientRect();
+    area.scrollTop += (r.top + r.height / 2) - (a.top + a.height / 2);
+  };
+  go();
+  requestAnimationFrame(go);
+}
+
 async function refreshChapterView() {
   if ($('tabChapter').classList.contains('hidden')) return;
   const panel = $('chapPanelSelect').value;
@@ -640,6 +653,7 @@ async function refreshChapterView() {
     });
     container.appendChild(div);
   }
+  centerActiveVerse();
 }
 
 function switchTab(name) {
@@ -696,6 +710,7 @@ $('mainArea').addEventListener('pointercancel', () => { swipe.active = false; })
 const ZOOMS = {
   bible: { key: 'tbm.zoom.bible', css: '--bible-fs', def: 17, min: 11, max: 42, cur: 17 },
   dict: { key: 'tbm.zoom.dict', css: '--dict-fs', def: 14, min: 10, max: 34, cur: 14 },
+  edit: { key: 'tbm.zoom.edit', css: '--edit-fs', def: 17, min: 10, max: 40, cur: 17 },
 };
 
 function applyZoom(z) {
@@ -719,6 +734,7 @@ function zoomAt(x, y) {
   const el = document.elementFromPoint(x, y);
   if (!el) return null;
   if (el.closest('#detailsBody, #entryBody')) return ZOOMS.dict;
+  if (el.closest('#editBox')) return ZOOMS.edit;
   if (el.closest('#entryModal')) return null;
   if (el.closest('#mainArea') && !el.closest('#tabNotes')) return ZOOMS.bible;
   return null;
@@ -1076,6 +1092,21 @@ $('btnCommitGh').onclick = () => guarded(async () => {
   const msg = await invoke('github_commit_book', { bookId: state.curBook });
   toast(msg, 6000);
 });
+
+// ---- retractable Word details ----
+(function () {
+  const card = document.querySelector('.card.details');
+  const set = (folded, save) => {
+    card.classList.toggle('folded', folded);
+    $('btnDetailsFold').setAttribute('aria-expanded', String(!folded));
+    $('foldArrow').innerHTML = folded ? '&#9656;' : '&#9662;';
+    if (save) { try { localStorage.setItem('tbm.details.folded', folded ? '1' : '0'); } catch (_) {} }
+  };
+  let f = false;
+  try { f = localStorage.getItem('tbm.details.folded') === '1'; } catch (_) {}
+  set(f, false);
+  $('btnDetailsFold').onclick = () => set(!card.classList.contains('folded'), true);
+})();
 
 // ---- app updates ----
 let pendingUpdate = null;

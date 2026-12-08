@@ -20,7 +20,6 @@
 
   <nav class="tabs">
     <button class="tab active" data-tab="work">Link</button>
-    <button class="tab" data-tab="refs">Refs</button>
     <button class="tab" data-tab="chapter">Chapter</button>
     <button class="tab" data-tab="notes">Notes</button>
   </nav>
@@ -42,8 +41,9 @@
         </div>
       </div>
       <div id="linkState" class="link-hint"></div>
+      <div id="rearrangeBar" class="rearrange-bar hidden"><span>Drag a grip &#8801; onto another panel to swap them.</span><button id="btnRearrangeDone" class="small-btn">Done</button></div>
 
-      <div class="card">
+      <div id="srcCard" class="card">
         <div class="card-head">
           <span id="srcLabel" class="label">Source</span>
           <span id="strongCount" class="hint-pill"></span>
@@ -101,17 +101,6 @@
         <div id="thirdBody" class="word-flow third-flow"></div>
       </div>
 
-    </section>
-
-    <section id="tabRefs" class="tab-panel hidden">
-      <div class="card">
-        <div class="card-head"><span id="ref1Label" class="label">Reference 1</span></div>
-        <div id="ref1Body" class="ref-text"></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><span id="ref2Label" class="label">Reference 2</span></div>
-        <div id="ref2Body" class="ref-text"></div>
-      </div>
     </section>
 
     <section id="tabChapter" class="tab-panel hidden">
@@ -183,6 +172,7 @@
         <div id="shownRow" class="dict-row hidden"><span class="dict-name">Work Texts shown</span>
           <div class="seg"><button id="btnShow1" class="small-btn">1</button><button id="btnShow2" class="small-btn">2</button></div></div>
         <button id="btnSwitchWork" class="small-btn full hidden">Switch to Work Text 2</button>
+        <button id="btnRearrange" class="small-btn full">Rearrange Bible panels</button>
         <button id="btnExportProject" class="primary-btn full">Save .tbm / .bib Copy</button>
         <button id="btnExportUsfm" class="small-btn full">Export Current Book (.usfm)</button>
       </div>

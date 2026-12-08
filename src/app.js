@@ -690,6 +690,7 @@ function fillThirdPanel(v) {
   }
   sel.value = state.thirdChoice;
   state.thirdSyn = Tok.parseVerse(state.thirdChoice === 'ref2' ? v.ref2 : v.ref1, v.tokenizer_version);
+  placePanels(); // the third panel's place follows the reference it shows
 }
 $('thirdSelect').onchange = () => {
   state.thirdChoice = $('thirdSelect').value;
@@ -710,8 +711,6 @@ async function loadVerse(pareId) {
   const workName = named(v.work2_enabled ? `Work Text ${v.active_work}` : 'Work Text', t.work);
   $('workLabel').textContent = workName;
   $('srcLabel').textContent = named('Source', t.source);
-  $('ref1Label').textContent = refLabel(v, 'ref1');
-  $('ref2Label').textContent = refLabel(v, 'ref2');
   $('optWork').textContent = workName;
   $('optSource').textContent = named('Source', t.source);
   $('optRef1').textContent = refLabel(v, 'ref1');
@@ -732,8 +731,6 @@ async function loadVerse(pareId) {
   updateStatusDots(v.status);
   updateStatus2(v.status2 || 0);
 
-  $('ref1Body').textContent = stripTags(v.ref1) || '(empty)';
-  $('ref2Body').textContent = stripTags(v.ref2) || '(empty)';
   $('txtComments').value = v.comments || '';
   if (state.editing) $('txtWorkEdit').value = v.work_text;
   if (state.editing2) $('txtWork2Edit').value = v.ref1;
@@ -863,7 +860,7 @@ async function refreshChapterView() {
 
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  ['Work', 'Refs', 'Chapter', 'Notes'].forEach(p => {
+  ['Work', 'Chapter', 'Notes'].forEach(p => {
     $('tab' + p).classList.toggle('hidden', p.toLowerCase() !== name);
   });
   $('dock').classList.toggle('hidden', name !== 'work' || !state.project);
@@ -876,6 +873,118 @@ function shownPref() {
   try { return localStorage.getItem('tbm.workShown') === '2' ? 2 : 1; } catch (_) { return 1; }
 }
 
+// ---- the Bible panels in the order the project keeps (as on the PC) --------------
+// layout.panel_order lists the slots top to bottom: 0 Source, 1 Work Text 1,
+// 2 Work Text 2 (or Reference 1), 3 Reference 2. The PC and the phone read the
+// same value, so a layout made on one shows on the other.
+const panelOrder = { list: [0, 1, 2, 3], rearrange: false, drag: null };
+
+async function loadPanelOrder() {
+  let raw = '0,1,2,3';
+  try { raw = await invoke('get_panel_order'); } catch (_) {}
+  const l = String(raw).split(',').map(Number);
+  panelOrder.list = l.length === 4 && [0, 1, 2, 3].every(n => l.includes(n)) ? l : [0, 1, 2, 3];
+}
+
+// The slot each card on the Link tab stands for.
+function cardSlots() {
+  const p = state.project;
+  const active2 = !!(p && p.work2_enabled && p.active_work === 2);
+  const workSlot = active2 ? 2 : 1;
+  const otherSlot = active2 ? 1 : 2;
+  const third = state.dual || state.thirdChoice === 'ref2' ? 3 : otherSlot;
+  const cards = [[$('srcCard'), 0], [$('workCard'), workSlot], [$('thirdCard'), third]];
+  if (state.dual) cards.push([$('work2Card'), otherSlot]);
+  return cards;
+}
+
+// Puts the cards in the project's order; the word details follow the Work Text
+// (or sit in the bar at the bottom when both Work Texts are on screen).
+function placePanels() {
+  const tab = $('tabWork');
+  const pos = s => panelOrder.list.indexOf(s);
+  const cards = cardSlots().sort((x, y) => pos(x[1]) - pos(y[1]));
+  let anchor = $('rearrangeBar');
+  for (const [el] of cards) {
+    tab.insertBefore(el, anchor.nextSibling);
+    anchor = el;
+  }
+  const details = $('detailsCard');
+  if (state.dual) $('detailsDock').appendChild(details);
+  else tab.insertBefore(details, $('workCard').nextSibling);
+  addGrips();
+}
+
+function addGrips() {
+  for (const [el] of cardSlots()) {
+    if (el.querySelector(':scope > .card-head > .grip')) continue;
+    const head = el.querySelector(':scope > .card-head');
+    if (!head) continue;
+    const g = document.createElement('span');
+    g.className = 'grip';
+    g.textContent = '≡';
+    g.title = 'Drag onto another panel to swap';
+    g.addEventListener('pointerdown', gripDown);
+    head.insertBefore(g, head.firstChild);
+  }
+}
+
+function setRearrange(on) {
+  panelOrder.rearrange = on;
+  document.body.classList.toggle('rearranging', on);
+  $('rearrangeBar').classList.toggle('hidden', !on);
+  $('btnRearrange').textContent = on ? 'Done rearranging panels' : 'Rearrange Bible panels';
+}
+
+function gripDown(e) {
+  if (!panelOrder.rearrange) return;
+  const card = e.currentTarget.closest('.card');
+  const hit = cardSlots().find(c => c[0] === card);
+  if (!hit) return;
+  e.preventDefault();
+  panelOrder.drag = { slot: hit[1], moved: false, id: e.pointerId, el: e.currentTarget };
+  e.currentTarget.setPointerCapture(e.pointerId);
+  card.classList.add('dragging');
+  window.addEventListener('pointermove', gripMove);
+  window.addEventListener('pointerup', gripUp);
+  window.addEventListener('pointercancel', gripUp);
+}
+
+// Like the PC: when the finger reaches another panel the two swap places at once.
+function gripMove(e) {
+  const d = panelOrder.drag;
+  if (!d) return;
+  const over = cardSlots().find(([el, s]) => {
+    if (s === d.slot) return false;
+    const r = el.getBoundingClientRect();
+    return e.clientY >= r.top && e.clientY <= r.bottom;
+  });
+  if (!over) return;
+  const l = panelOrder.list;
+  const a = l.indexOf(d.slot), b = l.indexOf(over[1]);
+  if (a < 0 || b < 0 || a === b) return;
+  [l[a], l[b]] = [l[b], l[a]];
+  d.moved = true;
+  placePanels();
+  const mine = cardSlots().find(c => c[1] === d.slot);
+  if (mine) mine[0].classList.add('dragging');
+}
+
+function gripUp() {
+  const d = panelOrder.drag;
+  window.removeEventListener('pointermove', gripMove);
+  window.removeEventListener('pointerup', gripUp);
+  window.removeEventListener('pointercancel', gripUp);
+  document.querySelectorAll('.card.dragging').forEach(c => c.classList.remove('dragging'));
+  panelOrder.drag = null;
+  if (d && d.moved) {
+    guarded(async () => {
+      await invoke('set_panel_order', { order: panelOrder.list.join(',') });
+      toast('Bible panel layout saved to project.');
+    });
+  }
+}
+
 // One Work Text, or both stacked (Work Text 1 above Work Text 2) with the
 // word details in a bar at the bottom of the screen.
 function applyLayout() {
@@ -885,14 +994,7 @@ function applyLayout() {
   $('work2Card').classList.toggle('hidden', !state.dual);
   $('workDots').classList.toggle('hidden', !state.dual);
   $('statusDots').classList.toggle('hidden', state.dual);
-  const tab = $('tabWork');
-  const a = $('workCard');
-  const b = $('work2Card');
-  if (state.dual && p.active_work === 2) tab.insertBefore(b, a);
-  else tab.insertBefore(b, a.nextSibling);
-  const details = $('detailsCard');
-  if (state.dual) $('detailsDock').appendChild(details);
-  else tab.insertBefore(details, $('thirdCard'));
+  placePanels();
   $('detailsDock').classList.toggle('hidden', !(state.dual && !$('tabWork').classList.contains('hidden')));
   if (!state.dual) { state.mark2 = new Set(); closeEdit2(); }
   requestAnimationFrame(() => {
@@ -912,6 +1014,8 @@ async function onProjectLoaded(summary) {
   $('editBox2').classList.add('hidden');
   $('work2Words').classList.remove('hidden');
   $('emptyState').classList.add('hidden');
+  await loadPanelOrder();
+  setRearrange(false);
   applyLayout();
   renderStatusDots();
   switchTab('work');
@@ -1422,6 +1526,16 @@ $('btnCommitGh').onclick = () => guarded(async () => {
   set(f, false);
   $('btnDetailsFold').onclick = () => set(!card.classList.contains('folded'), true);
 })();
+
+// ---- Rearrange Bible panels (desktop: View -> Rearrange Bible panels) ----
+$('btnRearrange').onclick = () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  setRearrange(!panelOrder.rearrange);
+  $('moreModal').classList.add('hidden');
+  switchTab('work');
+  if (panelOrder.rearrange) toast('Drag a grip ≡ onto another panel to swap them.', 4500);
+};
+$('btnRearrangeDone').onclick = () => setRearrange(false);
 
 // ---- Switch to Work Text 1 or 2 (desktop: Work Text 2 menu) ----
 $('btnSwitchWork').onclick = () => guarded(async () => {

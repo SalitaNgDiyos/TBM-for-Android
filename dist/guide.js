@@ -44,9 +44,13 @@
       'Tap Edit on the Work Text panel, change the text, and tap Save. Tags such as <PF> or notes <RF>…<Rf> are kept as written.',
       'Links stay on their words when you edit.',
     ], show: { sel: '#btnEditToggle', text: 'Edit the Work Text here.' } },
-    { id: 'tabs', title: 'Link, Refs, Chapter and Notes', body: [
-      'Link: the working screen (Source, Work Text, Word details and the third panel).',
-      'Refs: the two reference texts for the verse.',
+    { id: 'panels', title: 'Rearranging the Bible panels', body: [
+      'Menu → Rearrange Bible panels puts a grip (≡) on every panel of the Link tab.',
+      'Drag a grip onto another panel and the two swap places at once. Tap Done when the order suits you.',
+      'The order is saved in the project (the same setting the PC uses), so it shows on the PC too.',
+    ], show: { sel: '#btnRearrange', text: 'Start rearranging here.' } },
+    { id: 'tabs', title: 'Link, Chapter and Notes', body: [
+      'Link: the working screen (Source, Work Text, Word details and the third panel; the third panel shows either reference text).',
       'Chapter: the whole chapter in the panel you choose, with the current verse marked. Tap a verse to go there.',
       'Notes: your editorial comments for the verse.',
     ], show: { sel: '.tabs', text: 'Switch screens here.' } },
@@ -103,7 +107,7 @@
     { sel: '#btnNav', text: 'This is the verse you are on. Tap it to go to another book, chapter or verse.' },
     { sel: '#statusDots', text: 'The verse status. Tap a dot to change it.' },
     { sel: '#btnMenu', text: 'Menu: open a project, change the theme, dictionaries, export, GitHub, updates and this guide.' },
-    { sel: '.tabs', text: 'Link is the working screen. Refs, Chapter and Notes are one tap away.' },
+    { sel: '.tabs', text: 'Link is the working screen. Chapter and Notes are one tap away.' },
     { sel: '#sourceWords', text: 'The Source text. Dim words are not linked yet; stronger words are linked.' },
     { sel: '#workWords', text: 'Your Work Text. Words you tap here are matched with the selected Source word.' },
     { sel: '#detailsBody', text: 'Word details: Strong\'s number, meaning and morph code for the word you tapped.' },

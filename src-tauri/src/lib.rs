@@ -45,6 +45,8 @@ struct ProjectSummary {
     statuses: Vec<StatusDef>,
     books: Vec<BookInfo>,
     initial_ref: String,
+    /// Short titles of the four texts, as the desktop shows them.
+    titles: tbm::TextTitles,
     /// Set when an older copy of this project on the phone was kept aside.
     backup_note: String,
 }
@@ -190,6 +192,7 @@ fn build_project_summary(conn: &Connection, path: &Path, name: &str) -> Result<P
         statuses: read_statuses(conn),
         books,
         initial_ref,
+        titles: tbm::text_titles(conn),
         backup_note: String::new(),
     })
 }
@@ -888,6 +891,100 @@ fn lexicon_entry(state: State<AppState>, number: String) -> Result<Vec<dict::Dic
     dict::lexicon_full(&c, &n).ok_or_else(|| format!("{} is not in the dictionary.", n))
 }
 
+// ---- in-app update (GitHub releases) ----
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    current: String,
+    latest: String,
+    newer: bool,
+    notes: String,
+    asset_url: String,
+    asset_name: String,
+    size: u64,
+}
+
+fn version_parts(v: &str) -> Vec<u32> {
+    v.trim().trim_start_matches('v').split('.').map(|p| p.trim().parse::<u32>().unwrap_or(0)).collect()
+}
+
+fn is_newer(latest: &str, current: &str) -> bool {
+    let (a, b) = (version_parts(latest), version_parts(current));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+#[tauri::command]
+fn check_for_update() -> Result<UpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let resp = ureq::get("https://api.github.com/repos/SalitaNgDiyos/TBM-for-Android/releases/latest")
+        .set("Accept", "application/vnd.github+json")
+        .set("User-Agent", "TBM-for-Android")
+        .timeout(std::time::Duration::from_secs(15))
+        .call()
+        .map_err(|e| format!("Could not reach GitHub: {}", e))?;
+    let v: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+    let latest = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+    let notes = v["body"].as_str().unwrap_or("").to_string();
+    let mut asset_url = String::new();
+    let mut asset_name = String::new();
+    let mut size = 0u64;
+    if let Some(list) = v["assets"].as_array() {
+        for a in list {
+            let name = a["name"].as_str().unwrap_or("");
+            if name.ends_with(".apk") {
+                asset_url = a["browser_download_url"].as_str().unwrap_or("").to_string();
+                asset_name = name.to_string();
+                size = a["size"].as_u64().unwrap_or(0);
+                break;
+            }
+        }
+    }
+    let newer = !latest.is_empty() && !asset_url.is_empty() && is_newer(&latest, &current);
+    Ok(UpdateInfo { current, latest, newer, notes, asset_url, asset_name, size })
+}
+
+#[tauri::command]
+fn download_update(app: AppHandle, url: String, name: String) -> Result<String, String> {
+    if !url.starts_with("https://github.com/SalitaNgDiyos/TBM-for-Android/") {
+        return Err("Refusing to download from an unexpected address.".into());
+    }
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect();
+    if !safe.ends_with(".apk") {
+        return Err("Unexpected file name.".into());
+    }
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("updates");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(&safe);
+    let resp = ureq::get(&url)
+        .set("User-Agent", "TBM-for-Android")
+        .timeout(std::time::Duration::from_secs(300))
+        .call()
+        .map_err(|e| format!("Download failed: {}", e))?;
+    let mut reader = resp.into_reader();
+    let mut out = fs::File::create(&dest).map_err(|e| e.to_string())?;
+    std::io::copy(&mut reader, &mut out).map_err(|e| format!("Download failed: {}", e))?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    #[test]
+    fn compares_versions() {
+        assert!(is_newer("0.3.0", "0.2.3"));
+        assert!(is_newer("v0.10.0", "0.9.9"));
+        assert!(!is_newer("0.2.3", "0.2.3"));
+        assert!(!is_newer("0.2.2", "0.2.3"));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -917,6 +1014,8 @@ pub fn run() {
             choose_dictionary,
             word_details,
             lexicon_entry,
+            check_for_update,
+            download_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TBM for Android");

@@ -43,14 +43,13 @@
         <div class="card-actions">
           <button id="btnUnlink" class="small-btn invisible">Unlink</button>
           <button id="btnClearSel" class="small-btn">Clear</button>
-          <button id="btnConfirm" class="primary-btn small invisible">Confirm</button>
         </div>
       </div>
       <div id="linkState" class="link-hint"></div>
 
       <div class="card">
         <div class="card-head">
-          <span class="label">Source</span>
+          <span id="srcLabel" class="label">Source</span>
           <span id="strongCount" class="hint-pill"></span>
         </div>
         <div id="sourceWords" class="word-flow"></div>
@@ -71,6 +70,9 @@
             <button id="btnCancelEdit" class="small-btn">Cancel</button>
             <button id="btnSaveEdit" class="primary-btn small">Save</button>
           </div>
+        </div>
+        <div class="work-foot">
+          <button id="btnConfirm" class="primary-btn small invisible">Confirm</button>
         </div>
       </div>
 
@@ -102,7 +104,7 @@
         <div id="ref1Body" class="ref-text"></div>
       </div>
       <div class="card">
-        <div class="card-head"><span class="label">Reference 2</span></div>
+        <div class="card-head"><span id="ref2Label" class="label">Reference 2</span></div>
         <div id="ref2Body" class="ref-text"></div>
       </div>
     </section>
@@ -110,10 +112,10 @@
     <section id="tabChapter" class="tab-panel hidden">
       <div class="chapter-controls">
         <select id="chapPanelSelect">
-          <option value="work">Work Text</option>
-          <option value="source">Source</option>
+          <option id="optWork" value="work">Work Text</option>
+          <option id="optSource" value="source">Source</option>
           <option id="optRef1" value="ref1">Reference 1</option>
-          <option value="ref2">Reference 2</option>
+          <option id="optRef2" value="ref2">Reference 2</option>
           <option value="interlinear">Interlinear</option>
         </select>
       </div>
@@ -157,6 +159,11 @@
       </div>
       <hr />
       <div class="more-section">
+        <strong>App updates</strong>
+        <div class="dict-row"><span id="updVersion" class="dict-name">Version: …</span><button id="btnCheckUpdate" class="small-btn">Check for updates</button></div>
+      </div>
+      <hr />
+      <div class="more-section">
         <strong>Dictionaries</strong>
         <p class="edit-note">A .dct.twm file is read where it is on the phone (no copy), so one copy can serve other apps too. A .zip is unpacked into this app.</p>
         <div class="dict-row"><span id="dictLexicon" class="dict-name">TGBEL dictionary: not chosen</span><button id="btnPickLexicon" class="small-btn">Choose…</button></div>
@@ -185,6 +192,18 @@
         <button id="btnCloseEntry" class="small-btn">Close</button>
       </div>
       <div id="entryBody" class="entry-body"></div>
+    </div>
+  </div>
+
+  <div id="updateModal" class="modal hidden">
+    <div class="modal-card entry-card">
+      <div class="modal-head">
+        <strong id="updTitle">Update available</strong>
+        <button id="btnCloseUpdate" class="small-btn">Later</button>
+      </div>
+      <div id="updNotes" class="entry-body" style="white-space:pre-wrap"></div>
+      <div id="updStatus" class="edit-note"></div>
+      <div class="edit-actions"><button id="btnInstallUpdate" class="primary-btn">Download and install</button></div>
     </div>
   </div>
 

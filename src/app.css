@@ -127,7 +127,8 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .dlex .dnum { color: var(--accent); font-weight: 600; margin-right: 4px; }
 .dlex .dpos { color: var(--muted); font-style: italic; }
 .dlex .dshort { display: block; }
-.dmorph { margin-top: 3px; font-size: 13px; }
+.dmorph { margin-top: 3px; font-size: 0.93em; }
+.work-foot { display: flex; justify-content: flex-end; margin-top: 4px; }
 .dmorph code { font-weight: 600; margin-right: 6px; }
 .third-select { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 13px; font-weight: 600; -webkit-appearance: none; appearance: none; padding-right: 30px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2398a2b3' stroke-width='2'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }

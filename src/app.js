@@ -536,9 +536,19 @@ function otherWorkLabel(v) {
   return v.work2_enabled ? `Work Text ${v.active_work === 2 ? 1 : 2}` : 'Reference 1';
 }
 
+// "Work Text - AMB OT": the panel name with the Bible's short title, as the desktop names its texts.
+const named = (base, title) => (title && title.trim() ? `${base} - ${title.trim()}` : base);
+function titles() {
+  return (state.project && state.project.titles) || {};
+}
+function refLabel(v, which) {
+  const t = titles();
+  return which === 'ref2' ? named('Reference 2', t.ref2) : named(otherWorkLabel(v), t.ref1);
+}
+
 function fillThirdPanel(v) {
   const sel = $('thirdSelect');
-  const opts = [['ref1', otherWorkLabel(v)], ['ref2', 'Reference 2']];
+  const opts = [['ref1', refLabel(v, 'ref1')], ['ref2', refLabel(v, 'ref2')]];
   sel.innerHTML = '';
   for (const [val, label] of opts) {
     const o = document.createElement('option');
@@ -562,9 +572,16 @@ async function loadVerse(pareId) {
   state.curBook = b;
   state.curChap = c;
   $('btnNav').textContent = `${v.book_name} ${v.chapter_label}:${v.label}`;
-  $('workLabel').textContent = v.work2_enabled ? `Work Text ${v.active_work}` : 'Work Text';
-  $('ref1Label').textContent = otherWorkLabel(v);
-  $('optRef1').textContent = otherWorkLabel(v);
+  const t = titles();
+  const workName = named(v.work2_enabled ? `Work Text ${v.active_work}` : 'Work Text', t.work);
+  $('workLabel').textContent = workName;
+  $('srcLabel').textContent = named('Source', t.source);
+  $('ref1Label').textContent = refLabel(v, 'ref1');
+  $('ref2Label').textContent = refLabel(v, 'ref2');
+  $('optWork').textContent = workName;
+  $('optSource').textContent = named('Source', t.source);
+  $('optRef1').textContent = refLabel(v, 'ref1');
+  $('optRef2').textContent = refLabel(v, 'ref2');
 
   state.srcSyn = Tok.parseVerse(v.source, v.tokenizer_version);
   state.dstSyn = Tok.parseVerse(v.work_text, v.tokenizer_version);
@@ -1025,8 +1042,65 @@ $('btnCommitGh').onclick = () => guarded(async () => {
   toast(msg, 6000);
 });
 
+// ---- app updates ----
+let pendingUpdate = null;
+function plainNotes(md) {
+  return (md || '').replace(/^#+\s*/gm, '').replace(/\*\*/g, '').replace(/^- /gm, '\u2022 ').trim();
+}
+async function checkUpdate(manual) {
+  let info;
+  try {
+    info = await invoke('check_for_update');
+  } catch (e) {
+    if (manual) toast('Could not check for updates: ' + e, 5000);
+    return;
+  }
+  if (!info) return;
+  $('updVersion').textContent = 'Version: ' + info.current;
+  if (!info.newer) {
+    if (manual) toast('You have the latest version (' + info.current + ').', 3500);
+    return;
+  }
+  pendingUpdate = info;
+  const mb = info.size ? ' (' + (info.size / 1048576).toFixed(0) + ' MB)' : '';
+  $('updTitle').textContent = 'Version ' + info.latest + ' is available' + mb;
+  $('updNotes').textContent = 'You have ' + info.current + '.\n\n' + plainNotes(info.notes);
+  $('updStatus').textContent = '';
+  $('btnInstallUpdate').disabled = false;
+  $('updateModal').classList.remove('hidden');
+}
+$('btnCheckUpdate').onclick = () => { $('moreModal').classList.add('hidden'); checkUpdate(true); };
+$('btnCloseUpdate').onclick = () => $('updateModal').classList.add('hidden');
+$('btnInstallUpdate').onclick = async () => {
+  if (!pendingUpdate) return;
+  const btn = $('btnInstallUpdate');
+  btn.disabled = true;
+  $('updStatus').textContent = 'Downloading… please keep the app open.';
+  try {
+    const path = await invoke('download_update', { url: pendingUpdate.asset_url, name: pendingUpdate.asset_name });
+    if (!(window.TbmFiles && window.TbmFiles.installUpdate)) {
+      $('updStatus').textContent = 'Downloaded, but this device cannot start the installer.';
+      return;
+    }
+    const r = window.TbmFiles.installUpdate(path);
+    if (r === 'ok') {
+      $('updStatus').textContent = 'Android will now ask you to confirm the install.';
+    } else if (r === 'needs-permission') {
+      $('updStatus').textContent = 'Allow "Install unknown apps" for TBM on the screen that opened, come back, then tap Download and install again.';
+      btn.disabled = false;
+    } else {
+      $('updStatus').textContent = r;
+      btn.disabled = false;
+    }
+  } catch (e) {
+    $('updStatus').textContent = String(e);
+    btn.disabled = false;
+  }
+};
+
 (async function init() {
   guarded(initDictionaries);
+  setTimeout(() => checkUpdate(false), 1500);
   try {
     const recent = await invoke('list_recent_projects');
     const box = $('recentList');

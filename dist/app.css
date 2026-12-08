@@ -225,4 +225,10 @@ html[data-theme="sky"] {
 .card.details.folded #detailsBody { display: none; }
 
 /* edit mode: zoomable text, tight lines */
-#txtWorkEdit { font-size: var(--edit-fs, 17px); line-height: 1.25; }
+#txtWorkEdit { font-size: var(--edit-fs, 17px); line-height: 1; }
+
+/* translator's notes and the chapter in paragraph form */
+.fnote { color: #f59e0b; font-weight: 700; font-size: 0.7em; vertical-align: super; font-style: italic; padding: 0 2px; margin-left: 1px; cursor: pointer; }
+.chap-flow { font-size: var(--bible-fs, 17px); line-height: 1.65; padding: 10px 14px; }
+.cnum { font-size: 0.5em; font-weight: 700; color: var(--accent); vertical-align: super; margin-right: 2px; }
+.cverse.active { background: var(--linked-bg); border-radius: 4px; }

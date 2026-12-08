@@ -147,7 +147,28 @@ function srcLinkedTo(dstIdx, pairs = state.pairs) {
 // <CM> spaced paragraph, <CI> tight paragraph, <CL> new line, <PF n> first-line
 // indent, <PI n> left indent (<PI0>/<Pi> reset), <TS>…<Ts> heading.
 
+// Translator's notes: <RF>…<Rf> blocks show as a small raised number; tap it to read the note.
+const isNote = v => /^<\s*RF(\s[^>]*)?\s*>/i.test(v);
+function noteText(raw) {
+  return stripTags(raw.replace(/^<\s*RF[^>]*>/i, '').replace(/<\s*Rf\s*>\s*$/i, '')).replace(/\s+/g, ' ').trim();
+}
+const noteLetter = n => { let t = '', k = n; while (k > 0) { k--; t = String.fromCharCode(97 + (k % 26)) + t; k = Math.floor(k / 26); } return t; };
+function noteMarker(raw, n) {
+  const m = document.createElement('sup');
+  m.className = 'fnote';
+  m.textContent = noteLetter(n);
+  m.addEventListener('click', e => {
+    e.stopPropagation();
+    $('noteTitle').textContent = 'Translator\'s note ' + noteLetter(n);
+    $('noteBody').textContent = noteText(raw) || '(empty note)';
+    $('noteModal').classList.remove('hidden');
+  });
+  return m;
+}
+$('btnCloseNote').onclick = () => $('noteModal').classList.add('hidden');
+
 function renderVerse(container, syntagms, classOf, onTap, onHold) {
+  let noteNo = 0;
   container.innerHTML = '';
   let para = null;
   const newPara = cls => {
@@ -160,7 +181,8 @@ function renderVerse(container, syntagms, classOf, onTap, onHold) {
     if (s.kind === 'meta' || s.kind === 'tag') {
       const v = s.text;
       let m;
-      if (v === '<CM>') newPara('p-spaced');
+      if (isNote(v)) para.appendChild(noteMarker(v, ++noteNo));
+      else if (v === '<CM>') newPara('p-spaced');
       else if (v === '<CI>') newPara('p-tight');
       else if (v === '<CL>') para.appendChild(document.createElement('br'));
       else if ((m = /^<PF(\d?)>$/.exec(v))) para.style.textIndent = (m[1] === '' ? 1 : Number(m[1])) * 1.5 + 'em';
@@ -613,7 +635,7 @@ async function loadChapterList() {
 // Scrolls the Chapter list so the active verse sits in the middle of the screen.
 function centerActiveVerse() {
   const area = $('mainArea');
-  const act = $('chapterLines').querySelector('.active');
+  const act = $('chapterLines').querySelector('.cverse.active, .chap-line.active');
   if (!act) return;
   const go = () => {
     const a = area.getBoundingClientRect(), r = act.getBoundingClientRect();
@@ -621,6 +643,68 @@ function centerActiveVerse() {
   };
   go();
   requestAnimationFrame(go);
+}
+
+// The chapter as running paragraphs (the verse's own <CM>/<CI>/<TS> layout), with small verse numbers.
+function renderChapterFlow(container, lines) {
+  const ver = state.verse && state.verse.tokenizer_version;
+  let para = null, vspan = null, noteNo = 0;
+  const newPara = cls => {
+    para = document.createElement('div');
+    para.className = 'vpara' + (cls ? ' ' + cls : '');
+    container.appendChild(para);
+    vspan = null;
+  };
+  newPara('');
+  for (const line of lines) {
+    const active = !!(state.verse && line.pare_id === state.verse.pare_id);
+    const go = () => guarded(async () => { switchTab('work'); await loadVerse(line.pare_id); });
+    let started = false;
+    vspan = null;
+    const ensure = () => {
+      if (!vspan) {
+        vspan = document.createElement('span');
+        vspan.className = 'cverse' + (active ? ' active' : '');
+        vspan.onclick = go;
+        para.appendChild(vspan);
+      }
+      return vspan;
+    };
+    const begin = () => {
+      if (started) return;
+      started = true;
+      const n = document.createElement('span');
+      n.className = 'cnum';
+      n.textContent = line.label;
+      ensure().appendChild(n);
+    };
+    for (const s of Tok.parseVerse(line.text || '', ver)) {
+      if (s.kind === 'meta' || s.kind === 'tag') {
+        const v = s.text;
+        let m;
+        if (isNote(v)) { begin(); ensure().appendChild(noteMarker(v, ++noteNo)); }
+        else if (v === '<CM>') newPara('p-spaced');
+        else if (v === '<CI>') newPara('p-tight');
+        else if (v === '<CL>') para.appendChild(document.createElement('br'));
+        else if ((m = /^<PF(\d?)>$/.exec(v))) para.style.textIndent = (m[1] === '' ? 1 : Number(m[1])) * 1.5 + 'em';
+        else if ((m = /^<PI(\d?)>$/.exec(v))) para.style.paddingLeft = (m[1] === '' ? 1 : Number(m[1])) * 1.5 + 'em';
+        else if (v === '<Pi>') para.style.paddingLeft = '0';
+        else if (v.startsWith('<TS')) {
+          const h = document.createElement('div');
+          h.className = 'vhead';
+          h.textContent = stripTags(v).trim();
+          container.insertBefore(h, para.childNodes.length ? null : para);
+          if (para.childNodes.length) newPara('');
+        }
+        continue;
+      }
+      if (s.kind === 'space') { (vspan || para).appendChild(document.createTextNode(' ')); continue; }
+      begin();
+      ensure().appendChild(document.createTextNode(s.text));
+    }
+    if (!started) { begin(); const e = document.createElement('span'); e.className = 'muted'; e.textContent = ' (empty)'; ensure().appendChild(e); }
+    para.appendChild(document.createTextNode(' '));
+  }
 }
 
 async function refreshChapterView() {
@@ -633,6 +717,13 @@ async function refreshChapterView() {
   });
   const container = $('chapterLines');
   container.innerHTML = '';
+  if (panel !== 'interlinear') {
+    container.className = 'card chap-flow';
+    renderChapterFlow(container, lines);
+    centerActiveVerse();
+    return;
+  }
+  container.className = 'chapter-lines';
   for (const line of lines) {
     const div = document.createElement('div');
     div.className = 'chap-line' + (state.verse && line.pare_id === state.verse.pare_id ? ' active' : '');

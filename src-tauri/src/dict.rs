@@ -68,9 +68,86 @@ pub struct MorphEntry {
     pub lines: Vec<String>,
 }
 
+// On Android a file chosen in place reaches us as "/proc/self/fd/N". SQLite
+// normally follows that link to the file's real path (in Download, say), which
+// the app may not open; this copy of the default file system keeps the name as
+// given, so SQLite opens the handle the phone granted.
+const FD_VFS: &[u8] = b"tbm_fd\0";
+
+unsafe extern "C" fn path_as_given(
+    _vfs: *mut rusqlite::ffi::sqlite3_vfs,
+    name: *const std::os::raw::c_char,
+    n_out: std::os::raw::c_int,
+    out: *mut std::os::raw::c_char,
+) -> std::os::raw::c_int {
+    let len = std::ffi::CStr::from_ptr(name).to_bytes().len();
+    if len + 1 > n_out.max(0) as usize {
+        return rusqlite::ffi::SQLITE_CANTOPEN;
+    }
+    std::ptr::copy_nonoverlapping(name, out, len + 1);
+    rusqlite::ffi::SQLITE_OK
+}
+
+type OpenFn = unsafe extern "C" fn(*const std::os::raw::c_char, std::os::raw::c_int, std::os::raw::c_int) -> std::os::raw::c_int;
+static mut REAL_OPEN: Option<OpenFn> = None;
+
+// SQLite opens every file with O_NOFOLLOW; "/proc/self/fd/N" is a link, so
+// that flag is dropped for these handle paths only.
+unsafe extern "C" fn open_allowing_fd(
+    path: *const std::os::raw::c_char,
+    flags: std::os::raw::c_int,
+    mode: std::os::raw::c_int,
+) -> std::os::raw::c_int {
+    let mut flags = flags;
+    if std::ffi::CStr::from_ptr(path).to_bytes().starts_with(b"/proc/self/fd/") {
+        flags &= !libc::O_NOFOLLOW;
+    }
+    match REAL_OPEN {
+        Some(f) => f(path, flags, mode),
+        None => libc::open(path, flags, mode as libc::c_uint),
+    }
+}
+
+fn register_fd_vfs() -> bool {
+    static REG: std::sync::Once = std::sync::Once::new();
+    static mut OK: bool = false;
+    REG.call_once(|| unsafe {
+        let base = rusqlite::ffi::sqlite3_vfs_find(std::ptr::null());
+        if base.is_null() {
+            return;
+        }
+        let mut v: rusqlite::ffi::sqlite3_vfs = std::ptr::read(base);
+        v.zName = FD_VFS.as_ptr() as *const std::os::raw::c_char;
+        v.xFullPathname = Some(path_as_given);
+        v.pNext = std::ptr::null_mut();
+        let (Some(get), Some(set)) = (v.xGetSystemCall, v.xSetSystemCall) else { return };
+        let real = get(base, b"open\0".as_ptr() as *const std::os::raw::c_char);
+        if real.is_none() {
+            return;
+        }
+        REAL_OPEN = Some(std::mem::transmute::<unsafe extern "C" fn(), OpenFn>(real.unwrap()));
+        let mine: unsafe extern "C" fn() = std::mem::transmute::<OpenFn, unsafe extern "C" fn()>(open_allowing_fd);
+        if set(base, b"open\0".as_ptr() as *const std::os::raw::c_char, Some(mine)) != rusqlite::ffi::SQLITE_OK {
+            return;
+        }
+        OK = rusqlite::ffi::sqlite3_vfs_register(Box::into_raw(Box::new(v)), 0) == rusqlite::ffi::SQLITE_OK;
+    });
+    unsafe { OK }
+}
+
 pub fn open_dictionary(path: &Path) -> Result<Connection, String> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("Cannot open the dictionary: {}", e))?;
+    let p = path.to_string_lossy();
+    let conn = if p.starts_with("/proc/self/fd/") && register_fd_vfs() {
+        // immutable: read only, no lock or journal files beside the handle
+        Connection::open_with_flags_and_vfs(
+            format!("file:{}?immutable=1", p),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+            "tbm_fd",
+        )
+    } else {
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    }
+    .map_err(|e| format!("Cannot open the dictionary: {}", e))?;
     Ok(conn)
 }
 
@@ -692,6 +769,31 @@ mod tests {
         assert_eq!(e.headword, "ὁ / ἡ / τό (ho / hē / to)");
     }
 
+    /// A dictionary given as a phone file handle opens through the handle,
+    /// not through the file's real path.
+    #[test]
+    fn opens_through_file_handle() {
+        use std::os::unix::io::AsRawFd;
+        let dir = std::env::temp_dir().join(format!("tbm_fd_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("d.dct.twm");
+        let _ = std::fs::remove_file(&p);
+        Connection::open(&p).unwrap().execute_batch(
+            "create table config(name,value); insert into config values('type','1'),('abbrev','T');\
+             create table topics(id,pid,subject,rel_order,content_type); insert into topics values(1,0,'V-AAI-3S',0,NULL);\
+             create table content(topic_id,data); insert into content values(1,'{\\rtf1 Verb\\par}');").unwrap();
+        let f = std::fs::File::open(&p).unwrap();
+        let fd = format!("/proc/self/fd/{}", f.as_raw_fd());
+        let c = open_dictionary(Path::new(&fd)).unwrap();
+        let file: String = c.query_row("select file from pragma_database_list", [], |r| r.get(0)).unwrap();
+        assert_eq!(file, fd, "SQLite must keep the handle path");
+        assert!(lookup_morph(&c, "V-AAI-3S").found);
+        assert_eq!(describe(Path::new(&fd)).unwrap().abbrev, "T");
+        drop(c);
+        std::fs::remove_file(&p).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
     #[test]
     fn rtf_layout() {
         let rtf = "{\\rtf1\\ansi\\uc0{\\fonttbl{\\f0\\fnil Segoe UI;}{\\f1\\fnil\\fcharset161 Gentium;}}{\\colortbl;\\red128\\green0\\blue0;}\n\\pard\\sb0\\sa120\\li0\\fi0 {\\plain\\f1\\fs24\\b\\cf1 \\u952 \\u949 }{\\plain\\f0\\fs20  (theos)}\\par\n\\pard\\sb0\\sa120\\li720\\fi-360 {\\plain\\f0\\fs20 2a) God\\u8217 s}\\par}";
@@ -743,5 +845,22 @@ mod tests {
             println!("{:?}", m);
             println!("{:?}", lookup_morph(&c, "conj"));
         }
+    }
+}
+
+#[cfg(test)]
+mod realfd {
+    use super::*;
+    #[test]
+    fn real_morph_through_handle() {
+        use std::os::unix::io::AsRawFd;
+        let Ok(p) = std::env::var("TBM_TEST_MORPH") else { return };
+        let f = std::fs::File::open(&p).unwrap();
+        let fd = format!("/proc/self/fd/{}", f.as_raw_fd());
+        println!("{:?}", describe(Path::new(&fd)).unwrap());
+        let c = open_dictionary(Path::new(&fd)).unwrap();
+        let m = lookup_morph(&c, "V-AAI-3S");
+        assert!(m.found);
+        println!("{:?}", m);
     }
 }

@@ -28,6 +28,7 @@ const state = {
 };
 
 const $ = id => document.getElementById(id);
+let pinching = false; // two fingers are zooming: no taps, holds or swipes meanwhile
 
 function toast(msg, ms) {
   const el = $('toast');
@@ -44,6 +45,55 @@ async function guarded(fn) {
   } catch (err) {
     toast('Error: ' + err, 6000);
     return undefined;
+  }
+}
+
+// ---- dictionary entries laid out like the PC (paragraphs, indents, fonts, colours) ----
+
+// The entries use dark colours (maroon, navy): lift them on the Night theme.
+function themeColor(hex) {
+  if (!hex || document.documentElement.getAttribute('data-theme') !== 'night') return hex || '';
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return hex;
+  const [r, g, b] = [m[1], m[2], m[3]].map(x => parseInt(x, 16) / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  let h = 0;
+  const l = (mx + mn) / 2;
+  const d = mx - mn;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (d !== 0) {
+    if (mx === r) h = ((g - b) / d) % 6;
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+  }
+  return `hsl(${Math.round(h * 60 + 360) % 360}, ${Math.round(sat * 100)}%, ${Math.max(l, 0.72) * 100}%)`;
+}
+
+// 1 twip = 1/20 pt; the body text is 10 pt, so 200 twips = 1 em.
+function renderParas(box, paras) {
+  box.textContent = '';
+  for (const p of paras || []) {
+    const div = document.createElement('div');
+    div.className = 'dpara';
+    div.style.marginLeft = Math.max(p.li, 0) / 200 + 'em';
+    div.style.textIndent = p.fi / 200 + 'em';
+    div.style.marginTop = p.sb / 200 + 'em';
+    div.style.marginBottom = p.sa / 200 + 'em';
+    if (!p.runs.length) div.style.minHeight = '0.6em';
+    for (const r of p.runs) {
+      const sp = document.createElement('span');
+      sp.textContent = r.t;
+      if (r.b) sp.style.fontWeight = '700';
+      if (r.i) sp.style.fontStyle = 'italic';
+      if (r.u) sp.style.textDecoration = 'underline';
+      if (r.sup) { sp.style.verticalAlign = 'super'; sp.style.fontSize = '0.75em'; }
+      else if (r.sz !== 20) sp.style.fontSize = r.sz / 20 + 'em';
+      if (r.font === 1) sp.className = 'dgk';
+      else if (r.font === 2) sp.className = 'dhb';
+      if (r.color) sp.style.color = themeColor(r.color);
+      div.appendChild(sp);
+    }
+    box.appendChild(div);
   }
 }
 
@@ -144,7 +194,7 @@ function attachTap(el, idx, onTap, onHold) {
   el.addEventListener('pointerdown', () => {
     held = false;
     if (!onHold) return;
-    timer = setTimeout(() => { held = true; guarded(() => onHold(idx)); }, 450);
+    timer = setTimeout(() => { if (pinching) return; held = true; guarded(() => onHold(idx)); }, 450);
   });
   const cancel = () => { clearTimeout(timer); timer = null; };
   el.addEventListener('pointerup', cancel);
@@ -153,7 +203,7 @@ function attachTap(el, idx, onTap, onHold) {
   el.addEventListener('contextmenu', e => e.preventDefault());
   el.addEventListener('click', () => {
     if (held) { held = false; return; }
-    if (swipe.suppressUntil > Date.now()) return;
+    if (pinching || swipe.suppressUntil > Date.now()) return;
     guarded(() => onTap(idx));
   });
 }
@@ -195,7 +245,7 @@ function render() {
   onTapWork, null);
 
   const work2 = state.verse && state.verse.work2_enabled && state.thirdChoice === 'ref1';
-  renderVerse($('thirdBody'), state.thirdSyn, idx => (work2 && thirdHi.has(idx) ? ' paired-hi' : ''), null, null);
+  renderVerse($('thirdBody'), state.thirdSyn, idx => ' plain' + (work2 && thirdHi.has(idx) ? ' paired-hi' : ''), null, null);
 
   // Strong's count and linked words, as the desktop's count
   const words = state.srcSyn.filter(isWord);
@@ -283,9 +333,10 @@ async function showDetails() {
           pos.textContent = e.part_of_speech;
           div.appendChild(pos);
         }
-        const sh = document.createElement('span');
+        const sh = document.createElement('div');
         sh.className = 'dshort';
-        sh.textContent = e.short;
+        if (e.short_paras && e.short_paras.length) renderParas(sh, e.short_paras);
+        else sh.textContent = e.short;
         div.appendChild(sh);
         div.onclick = () => guarded(() => openEntry(n, e.headword));
       }
@@ -306,9 +357,9 @@ async function showDetails() {
 }
 
 async function openEntry(number, headword) {
-  const text = await invoke('lexicon_entry', { number });
+  const paras = await invoke('lexicon_entry', { number });
   $('entryTitle').textContent = `${number} ${headword || ''}`;
-  $('entryBody').textContent = text;
+  renderParas($('entryBody'), paras);
   $('entryModal').classList.remove('hidden');
   $('entryBody').scrollTop = 0;
 }
@@ -627,6 +678,89 @@ $('mainArea').addEventListener('pointerup', e => {
 });
 $('mainArea').addEventListener('pointercancel', () => { swipe.active = false; });
 
+// ---- pinch to zoom ---------------------------------------------------------------
+// Two fingers on a verse panel change the Bible text size; on the dictionary
+// panel or an open entry they change the dictionary text size. Each is
+// remembered on this phone. Ctrl + mouse wheel (or a trackpad pinch) does the same.
+
+const ZOOMS = {
+  bible: { key: 'tbm.zoom.bible', css: '--bible-fs', def: 17, min: 11, max: 42, cur: 17 },
+  dict: { key: 'tbm.zoom.dict', css: '--dict-fs', def: 14, min: 10, max: 34, cur: 14 },
+};
+
+function applyZoom(z) {
+  document.documentElement.style.setProperty(z.css, z.cur.toFixed(1) + 'px');
+}
+
+function loadZooms() {
+  for (const z of Object.values(ZOOMS)) {
+    let v = NaN;
+    try { v = parseFloat(localStorage.getItem(z.key)); } catch (_) {}
+    z.cur = v >= z.min && v <= z.max ? v : z.def;
+    applyZoom(z);
+  }
+}
+
+function saveZoom(z) {
+  try { localStorage.setItem(z.key, String(z.cur)); } catch (_) {}
+}
+
+function zoomAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el) return null;
+  if (el.closest('#detailsBody, #entryBody')) return ZOOMS.dict;
+  if (el.closest('#entryModal')) return null;
+  if (el.closest('#mainArea') && !el.closest('#tabNotes')) return ZOOMS.bible;
+  return null;
+}
+
+const pinch = { z: null, d0: 0, base: 0 };
+const fingerGap = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+
+document.addEventListener('touchstart', e => {
+  if (e.touches.length !== 2) return;
+  const t = e.touches;
+  const z = zoomAt((t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+  if (!z) return;
+  pinch.z = z;
+  pinch.d0 = Math.max(fingerGap(t), 1);
+  pinch.base = z.cur;
+  pinching = true;
+  swipe.active = false;
+}, { passive: true });
+
+document.addEventListener('touchmove', e => {
+  if (!pinch.z || e.touches.length !== 2) return;
+  if (e.cancelable) e.preventDefault();
+  const z = pinch.z;
+  z.cur = Math.min(z.max, Math.max(z.min, pinch.base * fingerGap(e.touches) / pinch.d0));
+  applyZoom(z);
+}, { passive: false });
+
+function endPinch(e) {
+  if (!pinch.z || e.touches.length >= 2) return;
+  saveZoom(pinch.z);
+  pinch.z = null;
+  swipe.active = false;
+  swipe.suppressUntil = Date.now() + 400;
+  setTimeout(() => { pinching = false; }, 400);
+}
+document.addEventListener('touchend', endPinch, { passive: true });
+document.addEventListener('touchcancel', endPinch, { passive: true });
+
+document.addEventListener('wheel', e => {
+  if (!e.ctrlKey) return;
+  const z = zoomAt(e.clientX, e.clientY);
+  if (!z) return;
+  e.preventDefault();
+  z.cur = Math.min(z.max, Math.max(z.min, z.cur * (e.deltaY < 0 ? 1.06 : 1 / 1.06)));
+  applyZoom(z);
+  clearTimeout(z.saveT);
+  z.saveT = setTimeout(() => saveZoom(z), 400);
+}, { passive: false });
+
+loadZooms();
+
 // ---- opening projects ----------------------------------------------------------
 
 // Android: the native picker copies the chosen file straight into app storage
@@ -801,6 +935,7 @@ $('btnTheme').onclick = () => {
   const next = cur === 'night' ? 'sepia' : 'night';
   document.documentElement.setAttribute('data-theme', next);
   if (window.TbmBars) window.TbmBars.set(next === 'night' ? '#111318' : '#f4ecd8', next === 'sepia');
+  if (state.verse) guarded(showDetails);
 };
 
 // ---- dictionaries ----------------------------------------------------------------

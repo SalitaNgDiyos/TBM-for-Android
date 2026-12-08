@@ -875,7 +875,7 @@ fn word_details(state: State<AppState>, strongs: Vec<String>, morphs: Vec<String
 }
 
 #[tauri::command(async)]
-fn lexicon_entry(state: State<AppState>, number: String) -> Result<String, String> {
+fn lexicon_entry(state: State<AppState>, number: String) -> Result<Vec<dict::DictPara>, String> {
     let path = state
         .dicts
         .lock()

@@ -21,35 +21,46 @@ jobs:
           java-version: 17
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: "aarch64-linux-android,armv7-linux-androideabi"
+          targets: "aarch64-linux-android"
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
       - run: npm install --no-audit --no-fund
-      - name: Initialize & Build Android APK
+      - name: Build web frontend
+        run: npm run build:web
+      - name: Initialize Tauri Android project
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npx tauri android init --ci
+      - name: Configure Android icons, MainActivity & manifest
+        run: |
           RES=src-tauri/gen/android/app/src/main/res
           cp -r src-tauri/icons/android/. "$RES"/
           MA=$(find src-tauri/gen/android -name MainActivity.kt | head -1)
+          echo "MainActivity: $MA"
           sed 's/__PKG__/org.salitangdiyos.tbm/' android/MainActivity.kt.tpl > "$MA"
           MF=src-tauri/gen/android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.INTERNET' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET" />\n    <application#' "$MF"
           G=src-tauri/gen/android/app/build.gradle.kts
           sed -i '0,/^dependencies {/s//dependencies {\n    implementation("androidx.core:core-ktx:1.13.1")/' "$G"
-
+      - name: Build Release APK (aarch64)
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           VC=$((100000 + GITHUB_RUN_NUMBER))
-          npx tauri android build --apk --target aarch64 --target armv7 --config "{\"bundle\":{\"android\":{\"versionCode\":$VC}}}"
-
+          npx tauri android build --apk --target aarch64 --config "{\"bundle\":{\"android\":{\"versionCode\":$VC}}}"
+      - name: Sign & verify APK
+        run: |
           mkdir -p signed
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
+          echo "Found APK: $APK"
+          test -n "$APK"
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           keytool -genkeypair -v -keystore /tmp/tbm-android.jks -storepass tbmandroid -keypass tbmandroid -alias tbm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=The Bible Maker,O=SalitaNgDiyos,C=PH"
           "$BT/zipalign" -p -f 4 "$APK" signed/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v0.1.1-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
-          "$BT/apksigner" verify "signed/TBM-for-Android-v0.1.0-b${GITHUB_RUN_NUMBER}.apk"
+          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v0.1.2-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
+          "$BT/apksigner" verify "signed/TBM-for-Android-v0.1.2-b${GITHUB_RUN_NUMBER}.apk"
           rm -f signed/aligned.apk
+          ls -lh signed/
       - uses: actions/upload-artifact@v4
         with:
           name: tbm-android-apk

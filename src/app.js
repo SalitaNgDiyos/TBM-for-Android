@@ -1137,6 +1137,10 @@ $('btnMenu').onclick = () => guarded(async () => {
     $('ghFolder').value = cfg.folder || '';
     $('ghToken').value = cfg.token || '';
   }
+  const sw = $('btnSwitchWork');
+  const w2 = !!(state.project && state.project.work2_enabled);
+  sw.classList.toggle('hidden', !w2);
+  if (w2) sw.textContent = state.project.active_work === 2 ? 'Switch to Work Text 1' : 'Switch to Work Text 2';
   showDictStates((await invoke('dictionary_settings')) || []);
   $('moreModal').classList.remove('hidden');
 });
@@ -1198,6 +1202,17 @@ $('btnCommitGh').onclick = () => guarded(async () => {
   set(f, false);
   $('btnDetailsFold').onclick = () => set(!card.classList.contains('folded'), true);
 })();
+
+// ---- Switch to Work Text 1 or 2 (desktop: Work Text 2 menu) ----
+$('btnSwitchWork').onclick = () => guarded(async () => {
+  if (!state.project || !state.project.work2_enabled) return;
+  if (state.editing) { toast('Save or cancel the Work Text edit first'); return; }
+  $('moreModal').classList.add('hidden');
+  toast('Switching Work Text…', 20000);
+  const summary = await invoke('switch_work_text', { pareId: state.verse ? state.verse.pare_id : '' });
+  await onProjectLoaded(summary);
+  toast('Now working on Work Text ' + summary.active_work, 3500);
+});
 
 // ---- About ----
 async function appVersion() {

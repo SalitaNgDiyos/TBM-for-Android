@@ -330,6 +330,31 @@ pub fn display_book_name(versification: &str, book: i32) -> String {
                 10 => Some("2 Kings (2 Samuel)"),
                 11 => Some("3 Kings (1 Kings)"),
                 12 => Some("4 Kings (2 Kings)"),
+                _ if versification == "catholic_douay" => match book {
+                    6 => Some("Josue"),
+                    13 => Some("1 Paralipomenon (1 Chronicles)"),
+                    14 => Some("2 Paralipomenon (2 Chronicles)"),
+                    15 => Some("1 Esdras (Ezra)"),
+                    16 => Some("2 Esdras (Nehemiah)"),
+                    22 => Some("Canticle of Canticles"),
+                    23 => Some("Isaias"),
+                    24 => Some("Jeremias"),
+                    26 => Some("Ezechiel"),
+                    28 => Some("Osee"),
+                    31 => Some("Abdias"),
+                    32 => Some("Jonas"),
+                    33 => Some("Micheas"),
+                    35 => Some("Habacuc"),
+                    36 => Some("Sophonias"),
+                    37 => Some("Aggeus"),
+                    38 => Some("Zacharias"),
+                    39 => Some("Malachias"),
+                    69 => Some("Tobias"),
+                    71 => Some("1 Machabees"),
+                    72 => Some("2 Machabees"),
+                    77 => Some("Ecclesiasticus"),
+                    _ => None,
+                },
                 _ => None,
             },
             "lxx_rahlfs" | "lxx_swete" | "orthodox" => match book {
@@ -700,6 +725,114 @@ fn collapse_spaces(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Settings that belong to a Work Text slot, as (active key, inactive key)
+/// pairs (desktop destination_slots.GetDestinationSlotKeyPairs).
+pub fn destination_slot_key_pairs() -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = [
+        ("propriedades.destino", "propriedades.referencia1"),
+        ("Propriedades.TextoDestino", "Propriedades.TextoConsulta1"),
+        ("short.title.destino", "short.title.referencia1"),
+        ("description.text1", "description.text2"),
+        ("direction.text1", "direction.text2"),
+        ("dicstrong1", "dicstrong2"),
+        ("dicmorfo1", "dicmorfo2"),
+        ("usedefaultdict1", "usedefaultdict2"),
+        ("moduletype.1", "moduletype.2"),
+        ("modulepath.1", "modulepath.2"),
+        ("propriedades.1", "propriedades.2"),
+        ("moduletype.destino", "moduletype.referencia1"),
+        ("modulepath.destino", "modulepath.referencia1"),
+        ("fonte1.nome", "fonte2.nome"),
+        ("fonte1.tamanho", "fonte2.tamanho"),
+        ("fonte1.bold", "fonte2.bold"),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    const PER_SLOT: [&str; 30] = [
+        "opcoes.exportar.comentarios",
+        "opcoes.exportar.morfologia",
+        "opcoes.exportar.na.como.italicos",
+        "opcoes.exportar.strongs.reutilizados",
+        "opcoes.exportar.strongs.nao.traduzidos",
+        "export.dest.tagged",
+        "github.repo_url",
+        "github.text_kind",
+        "github.base_filename",
+        "github.fmt.theword",
+        "github.fmt.usfm_zip",
+        "github.fmt.esword_bbli",
+        "github.sync_readme_about",
+        "github.update_release",
+        "github.release_tag",
+        "github.commit_branch_enabled",
+        "github.branch_name",
+        "github.branch_folder",
+        "github.book_commit_branch",
+        "github.book_commit_folder",
+        "github.last_book_commit_at",
+        "github.timotheos.enabled",
+        "github.timotheos.repo_url",
+        "github.timotheos.branch",
+        "github.timotheos.file_path",
+        "github.timotheos.skip_ci",
+        "github.last_published_at",
+        "github.last_publish_summary",
+        "github.has_uncommitted_changes",
+        "github.auto_commit_on_verse_change",
+    ];
+    for k in PER_SLOT {
+        v.push((k.to_string(), format!("{}.inactive", k)));
+    }
+    v
+}
+
+fn has_pares_column(conn: &Connection, col: &str) -> bool {
+    conn.prepare(&format!("SELECT {} FROM pares LIMIT 0", col)).is_ok()
+}
+
+/// Switch to Work Text 1 or 2 (desktop SwitchActiveDestinationInFile): swaps
+/// the two Work Text slots (text, word links, status and their settings) in
+/// one transaction and records which one is now active. Returns 1 or 2.
+pub fn switch_active_destination(conn: &mut Connection) -> Result<i32, String> {
+    if read_info(conn, KEY_DEST2_ENABLED).trim() != "1"
+        || !has_pares_column(conn, "pare_pares2")
+        || !has_pares_column(conn, "pare_situacao2")
+    {
+        return Err("Work Text 2 is not turned on in this project (turn it on in The Bible Maker on the PC).".to_string());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    // SQLite reads every right-hand side from the row as it was, so this swaps.
+    tx.execute_batch(
+        "UPDATE pares SET \
+           pare_texto_destino = pare_texto_consulta1, \
+           pare_texto_consulta1 = pare_texto_destino, \
+           pare_pares = pare_pares2, \
+           pare_pares2 = pare_pares, \
+           pare_situacao = coalesce(pare_situacao2, 0), \
+           pare_situacao2 = coalesce(pare_situacao, 0);",
+    )
+    .map_err(|e| e.to_string())?;
+    const TEMP: &str = "__destination_slot_swap__";
+    for (active, inactive) in destination_slot_key_pairs() {
+        for (from, to) in [(active.as_str(), TEMP), (inactive.as_str(), active.as_str()), (TEMP, inactive.as_str())] {
+            tx.execute("UPDATE info SET id = ?1 WHERE id = ?2", params![to, from]).map_err(|e| e.to_string())?;
+        }
+    }
+    tx.execute("INSERT OR REPLACE INTO info (id, valor) VALUES ('association.memory.built_revision', '0')", [])
+        .map_err(|e| e.to_string())?;
+    let was: String = tx
+        .query_row("SELECT valor FROM info WHERE id = ?1", params![KEY_DEST_ACTIVE], |r| r.get::<_, Option<String>>(0))
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let now = if was.trim() == "2" { 1 } else { 2 };
+    tx.execute("INSERT OR REPLACE INTO info (id, valor) VALUES (?1, ?2)", params![KEY_DEST_ACTIVE, now.to_string()])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -782,6 +915,35 @@ mod tests {
         let s = read_statuses(&c);
         assert_eq!(s.iter().map(|x| (x.id, x.caption.as_str())).collect::<Vec<_>>(), vec![(5, "New"), (0, "Draft")]);
         assert_eq!(s[0].color, "#FFFF00");
+    }
+
+    #[test]
+    fn switch_work_text_swaps_slots() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE info (id text primary key, valor text);
+             CREATE TABLE pares (pare_id text primary key, pare_texto_destino text, pare_texto_consulta1 text, pare_pares text, pare_situacao number, pare_pares2 text, pare_situacao2 number);
+             INSERT INTO pares VALUES ('1,1,1','W1','W2','<par a=\"1\" b=\"1\">',3,'<par a=\"2\" b=\"2\">',NULL);
+             INSERT INTO info VALUES ('propriedades.destino','P1'),('propriedades.referencia1','P2'),('github.repo_url','R1');",
+        )
+        .unwrap();
+        assert!(switch_active_destination(&mut c).is_err());
+        c.execute_batch("INSERT INTO info VALUES ('destination2.enabled','1');").unwrap();
+        assert_eq!(switch_active_destination(&mut c).unwrap(), 2);
+        let row: (String, String, String, i32, String, i32) = c
+            .query_row("SELECT pare_texto_destino, pare_texto_consulta1, pare_pares, pare_situacao, pare_pares2, pare_situacao2 FROM pares", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            })
+            .unwrap();
+        assert_eq!(row, ("W2".into(), "W1".into(), "<par a=\"2\" b=\"2\">".into(), 0, "<par a=\"1\" b=\"1\">".into(), 3));
+        assert_eq!(read_info(&c, "propriedades.destino"), "P2");
+        assert_eq!(read_info(&c, "propriedades.referencia1"), "P1");
+        assert_eq!(read_info(&c, "github.repo_url"), "");
+        assert_eq!(read_info(&c, "github.repo_url.inactive"), "R1");
+        assert_eq!(read_info(&c, "destination.active"), "2");
+        assert_eq!(switch_active_destination(&mut c).unwrap(), 1);
+        assert_eq!(read_info(&c, "propriedades.destino"), "P1");
+        assert_eq!(read_info(&c, "github.repo_url"), "R1");
     }
 
     #[test]

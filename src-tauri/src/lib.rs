@@ -243,6 +243,21 @@ fn activate(state: &State<AppState>, dest: &Path, name: &str, backup: String) ->
     Ok(summary)
 }
 
+/// Switch to Work Text 1 or 2, as the desktop's menu item does: the two Work
+/// Text slots are swapped in the project file, then the project is shown again
+/// at the same verse.
+#[tauri::command(async)]
+fn switch_work_text(state: State<AppState>, pare_id: String) -> Result<ProjectSummary, String> {
+    let path = current_path(&state)?;
+    let name = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+    let mut conn = open_conn(&state)?;
+    if parse_ref(&pare_id).is_some() {
+        write_info(&conn, KEY_MOBILE_LAST_VERSE, &pare_id)?;
+    }
+    tbm::switch_active_destination(&mut conn)?;
+    build_project_summary(&conn, &path, &name)
+}
+
 /// Opens a project file. Files picked from the phone are copied into the app's
 /// own projects folder first (a 70 MB project is copied file to file, never
 /// through memory).
@@ -1140,6 +1155,7 @@ pub fn run() {
             github_commit_book,
             get_publish_settings,
             publish_github,
+            switch_work_text,
             dictionary_settings,
             activate_dictionary,
             choose_dictionary,

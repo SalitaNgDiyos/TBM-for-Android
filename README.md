@@ -19,3 +19,7 @@ The Bible Maker for Android (Tauri 2 + Rust + SQLite).
 
 ## Signing
 Release APKs are signed with the key in the repository secrets `TBM_ANDROID_KEYSTORE_B64` and `TBM_ANDROID_KEYSTORE_PASSWORD`. Android installs an update only when it is signed with the same key, so this key must never change. Without the secrets the build uses a one-off key and says so in the release notes.
+
+## Licence
+
+AGPL-3.0-or-later. Copyright (C) 2026 Edmund P. Valdez. See LICENSE.

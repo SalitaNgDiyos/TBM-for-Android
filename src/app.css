@@ -51,7 +51,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .hint-pill { font-size: 11px; color: var(--muted); }
 .card-actions { display: flex; gap: 6px; }
-.word-flow { line-height: 1.65; font-size: var(--bible-fs, 17px); }
+.word-flow { line-height: 1; font-size: var(--bible-fs, 17px); }
 .tok { display: inline; padding: 3px 0; border-radius: 3px; color: var(--w-unlinked); user-select: none; }
 .punct { padding: 3px 0; border-radius: 3px; color: var(--w-unlinked); }
 .punct.linked { color: var(--w-linked); }
@@ -75,10 +75,10 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .dot.s2 { background: #f59e0b; }
 .dot.s3 { background: #22c55e; }
 .verse-nav { display: flex; gap: 6px; }
-.ref-text { font-size: calc(var(--bible-fs, 17px) * 0.94); line-height: 1.55; }
+.ref-text { font-size: calc(var(--bible-fs, 17px) * 0.94); line-height: 1; }
 .chapter-controls { margin-bottom: 10px; }
 .chapter-lines { display: flex; flex-direction: column; gap: 8px; }
-.chap-line { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: calc(var(--bible-fs, 17px) * 0.88); line-height: 1.45; }
+.chap-line { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: calc(var(--bible-fs, 17px) * 0.88); line-height: 1; }
 .chap-line.active { border-color: var(--accent); }
 .chap-v { font-weight: 700; color: var(--accent); margin-right: 6px; }
 .chap-src { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
@@ -132,7 +132,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .dmorph code { font-weight: 600; margin-right: 6px; }
 .third-select { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 13px; font-weight: 600; -webkit-appearance: none; appearance: none; padding-right: 30px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2398a2b3' stroke-width='2'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
-.third-flow { font-size: calc(var(--bible-fs, 17px) * 0.88); line-height: 1.6; }
+.third-flow { font-size: calc(var(--bible-fs, 17px) * 0.88); line-height: 1; }
 .dict-row { display: flex; align-items: center; gap: 8px; }
 .dict-name { flex: 1; font-size: 13px; color: var(--muted); }
 .entry-card { max-height: 88vh; }
@@ -229,6 +229,16 @@ html[data-theme="sky"] {
 
 /* translator's notes and the chapter in paragraph form */
 .fnote { color: #f59e0b; font-weight: 700; font-size: 0.7em; vertical-align: super; font-style: italic; padding: 0 2px; margin-left: 1px; cursor: pointer; }
-.chap-flow { font-size: var(--bible-fs, 17px); line-height: 1.65; padding: 10px 14px; }
+.chap-flow { font-size: var(--bible-fs, 17px); line-height: 1; padding: 10px 14px; }
 .cnum { font-size: 0.5em; font-weight: 700; color: var(--accent); vertical-align: super; margin-right: 2px; }
 .cverse.active { background: var(--linked-bg); border-radius: 4px; }
+
+/* Publish to GitHub and About */
+.pub-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 14px; }
+.pub-row input[type=checkbox] { width: 20px; height: 20px; flex: none; }
+.pub-file { color: var(--muted); font-size: 12px; word-break: break-all; }
+#pubLog { font-size: 12.5px; color: var(--muted); white-space: pre-wrap; margin-top: 8px; max-height: 26vh; overflow-y: auto; }
+.about-card h3 { margin: 14px 0 4px; font-size: 14px; }
+.about-card p { margin: 4px 0; font-size: 13.5px; line-height: 1.45; }
+.about-name { font-size: 18px; font-weight: 700; }
+.about-url { word-break: break-all; font-size: 13px; color: var(--accent); }

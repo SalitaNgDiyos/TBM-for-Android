@@ -1199,6 +1199,87 @@ $('btnCommitGh').onclick = () => guarded(async () => {
   $('btnDetailsFold').onclick = () => set(!card.classList.contains('folded'), true);
 })();
 
+// ---- About ----
+async function appVersion() {
+  try { return await window.__TAURI__.app.getVersion(); } catch (_) { return ''; }
+}
+$('btnAbout').onclick = async () => {
+  $('moreModal').classList.add('hidden');
+  const v = await appVersion();
+  $('aboutVersion').textContent = v ? 'Version ' + v : 'Version';
+  $('aboutModal').classList.remove('hidden');
+};
+$('btnCloseAbout').onclick = () => $('aboutModal').classList.add('hidden');
+$('btnCopyRepo').onclick = async () => {
+  try { await navigator.clipboard.writeText($('aboutRepo').textContent.trim()); toast('Link copied'); }
+  catch (_) { toast($('aboutRepo').textContent.trim(), 6000); }
+};
+
+// ---- Publish to GitHub ----
+let publishBusy = false;
+function pubLog(line) {
+  const el = $('pubLog');
+  el.textContent += (el.textContent ? '\n' : '') + line;
+  el.scrollTop = el.scrollHeight;
+}
+function pubNames() {
+  const base = $('pubBase').value.trim() || 'module';
+  const ext = state.pubScope === 'OT' ? '.ot' : state.pubScope === 'NT' ? '.nt' : '.ont';
+  $('pubTheWordName').textContent = base + ext;
+  $('pubUsfmName').textContent = base + '.usfm.zip';
+}
+$('pubBase').oninput = pubNames;
+$('btnPublish').onclick = () => guarded(async () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  const cfg = await invoke('get_publish_settings');
+  state.pubScope = cfg.scope;
+  $('pubRepo').textContent = cfg.repo_url ? cfg.repo_url.replace('https://github.com/', '') + (cfg.has_token ? '' : '  (token missing)') : 'not set: fill in Menu \u2192 GitHub and Save Settings';
+  $('pubTheWord').checked = cfg.theword;
+  $('pubUsfm').checked = cfg.usfm_zip;
+  $('pubBase').value = cfg.base_filename;
+  $('pubTag').value = cfg.release_tag;
+  $('pubUpdate').checked = cfg.update_release;
+  $('pubLog').textContent = '';
+  pubNames();
+  $('moreModal').classList.add('hidden');
+  $('publishModal').classList.remove('hidden');
+});
+$('btnClosePublish').onclick = () => {
+  if (publishBusy) { toast('Publishing is still running. Please wait.'); return; }
+  $('publishModal').classList.add('hidden');
+};
+$('btnDoPublish').onclick = async () => {
+  if (publishBusy) return;
+  publishBusy = true;
+  const btn = $('btnDoPublish');
+  btn.disabled = true;
+  $('pubLog').textContent = '';
+  let unlisten = null;
+  try {
+    if (window.__TAURI__.event && window.__TAURI__.event.listen) {
+      unlisten = await window.__TAURI__.event.listen('publish-progress', e => pubLog(String(e.payload)));
+    }
+    await saveGitHubSettings();
+    const cfg = await invoke('get_publish_settings');
+    cfg.theword = $('pubTheWord').checked;
+    cfg.usfm_zip = $('pubUsfm').checked;
+    cfg.base_filename = $('pubBase').value;
+    cfg.release_tag = $('pubTag').value;
+    cfg.update_release = $('pubUpdate').checked;
+    const res = await invoke('publish_github', { settings: cfg, notes: $('pubNotes').value });
+    pubLog('Done. Release ' + res.tag + ': ' + res.release_url);
+    pubLog('Files: ' + res.files.join(', '));
+    (res.warnings || []).forEach(w => pubLog('Warning: ' + w));
+    toast('Published to release ' + res.tag, 5000);
+  } catch (e) {
+    pubLog('Failed: ' + e);
+  } finally {
+    if (unlisten) unlisten();
+    publishBusy = false;
+    btn.disabled = false;
+  }
+};
+
 // ---- app updates ----
 let pendingUpdate = null;
 function plainNotes(md) {

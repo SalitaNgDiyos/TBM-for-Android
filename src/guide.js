@@ -58,6 +58,16 @@
       'Menu → Save .tbm / .bib Copy puts a copy where you choose. Export Current Book (.usfm) saves the book as USFM.',
       'GitHub Book Code Commit sends the current book to the repository you set up there, in the same format as the desktop app.',
     ] },
+    { id: 'publish', title: 'Publish to GitHub (theWord module and USFM zip)', body: [
+      'Menu → Publish to GitHub… does what Project → Publish to GitHub does on the PC: it builds the whole project as tagged text in KJV verse order and puts the files on a GitHub release.',
+      'It uses the repository and token you saved under Menu → GitHub Book Code Commit.',
+      'Tick the files you want: the theWord module (.ot / .nt / .ont) and the USFM zip. The names follow the "File name" box, as on the PC.',
+      'Release tag: leave it empty to use the latest release, or type a tag. With Update release on, files of the same name on the release are replaced, so the PC and the phone fill the same release.',
+      'Publishing builds about 30,000 verses and uploads the files, so give it a minute and keep the app open. The log under the button shows each step.',
+    ], show: { sel: '#btnMenu', text: 'Open the Menu, then tap Publish to GitHub… (below the GitHub settings).' } },
+    { id: 'about', title: 'About The Bible Maker', body: [
+      'Menu → About shows the version, the author, the credits, the licence (AGPL-3.0-or-later) and where the source code lives.',
+    ], show: { sel: '#btnMenu', text: 'Open the Menu, then tap About (next to the User Guide).' } },
     { id: 'update', title: 'Updating the app', body: [
       'At every start the app checks for a newer version. If there is one it shows what\'s new and asks first.',
       'Tap Download and install, then confirm in Android\'s installer. The first time, Android asks you to allow installs from TBM.',

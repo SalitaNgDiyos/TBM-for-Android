@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Edmund P. Valdez
 mod dict;
+mod publish;
 mod tbm;
 
 use crate::tbm::*;
@@ -12,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
     db_path: Mutex<Option<PathBuf>>,
@@ -732,6 +733,134 @@ fn github_commit_book(app: AppHandle, state: State<AppState>, book_id: i32) -> R
     commit_book(&conn, &read_token(&app), book_id)
 }
 
+// ---------------------------------------------------------------------------
+// Publish to GitHub (the desktop's Project -> Publish to GitHub)
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone)]
+struct PublishSettings {
+    repo_url: String,
+    has_token: bool,
+    theword: bool,
+    usfm_zip: bool,
+    release_tag: String,
+    update_release: bool,
+    base_filename: String,
+    scope: String,
+    theword_name: String,
+    usfm_name: String,
+}
+
+fn clean_base_name(raw: &str) -> String {
+    let c: String = raw.chars().filter(|c| c.is_ascii_alphanumeric() || "+-_.".contains(*c)).collect();
+    if c.is_empty() { "module".to_string() } else { c }
+}
+
+fn publish_flag(conn: &Connection, key: &str, default: bool) -> bool {
+    match read_info(conn, key).trim().to_lowercase().as_str() {
+        "1" | "true" | "yes" => true,
+        "0" | "false" | "no" => false,
+        _ => default,
+    }
+}
+
+fn read_publish_settings(app: &AppHandle, state: &State<AppState>, conn: &Connection) -> PublishSettings {
+    let name = state.project_name.lock().map(|g| g.clone()).unwrap_or_default();
+    let stem = Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    let mut base = read_info(conn, "github.base_filename").trim().to_string();
+    if base.is_empty() {
+        base = clean_base_name(&stem);
+    }
+    let scope = publish::detect_scope(conn);
+    let ext = publish::scope_extension(&scope);
+    PublishSettings {
+        repo_url: read_info(conn, KEY_GH_REPO_URL).trim().to_string(),
+        has_token: !read_token(app).is_empty(),
+        theword: publish_flag(conn, "github.fmt.theword", true),
+        usfm_zip: publish_flag(conn, "github.fmt.usfm_zip", true),
+        release_tag: read_info(conn, "github.release_tag").trim().to_string(),
+        update_release: publish_flag(conn, "github.update_release", true),
+        theword_name: format!("{}{}", base, ext),
+        usfm_name: format!("{}.usfm.zip", base),
+        base_filename: base,
+        scope,
+    }
+}
+
+#[tauri::command(async)]
+fn get_publish_settings(app: AppHandle, state: State<AppState>) -> Result<PublishSettings, String> {
+    let conn = open_conn(&state)?;
+    migrate_old_github_settings(&app, &conn)?;
+    Ok(read_publish_settings(&app, &state, &conn))
+}
+
+#[derive(Serialize)]
+struct PublishResult {
+    tag: String,
+    release_url: String,
+    files: Vec<String>,
+    warnings: Vec<String>,
+}
+
+#[tauri::command(async)]
+fn publish_github(app: AppHandle, state: State<AppState>, settings: PublishSettings, notes: Option<String>) -> Result<PublishResult, String> {
+    let conn = open_conn(&state)?;
+    migrate_old_github_settings(&app, &conn)?;
+    let progress = |m: &str| {
+        let _ = app.emit("publish-progress", m.to_string());
+    };
+    let token = read_token(&app);
+    let (owner, repo) = parse_owner_repo(&read_info(&conn, KEY_GH_REPO_URL))
+        .ok_or_else(|| "Set the GitHub repository and token in Menu \u{2192} GitHub first.".to_string())?;
+    if token.is_empty() {
+        return Err("Set the GitHub repository and token in Menu \u{2192} GitHub first.".to_string());
+    }
+    if !settings.theword && !settings.usfm_zip {
+        return Err("Choose at least one file to publish.".to_string());
+    }
+    if !settings.update_release {
+        return Err("Turn on \"Update release\": the phone publishes to a GitHub release.".to_string());
+    }
+    // remember the choices in the project, in the desktop's own keys
+    write_info(&conn, "github.fmt.theword", if settings.theword { "1" } else { "0" })?;
+    write_info(&conn, "github.fmt.usfm_zip", if settings.usfm_zip { "1" } else { "0" })?;
+    write_info(&conn, "github.update_release", "1")?;
+    write_info(&conn, "github.release_tag", settings.release_tag.trim())?;
+    let base = clean_base_name(settings.base_filename.trim());
+    write_info(&conn, "github.base_filename", &base)?;
+
+    progress("Building the tagged text of the whole project\u{2026}");
+    let built = publish::build_project(&conn, &progress)?;
+    let ext = publish::scope_extension(&built.scope);
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    if settings.theword {
+        files.push((format!("{}{}", base, ext), publish::the_word_bytes(&built)));
+    }
+    if settings.usfm_zip {
+        progress("Building the USFM zip\u{2026}");
+        files.push((format!("{}.usfm.zip", base), publish::usfm_zip_bytes(&built, &base)?));
+    }
+    let auth = format!("Bearer {}", token);
+    let rel = publish::create_or_load_release(
+        &auth,
+        &owner,
+        &repo,
+        settings.release_tag.trim(),
+        notes.as_deref().unwrap_or(""),
+        &progress,
+    )?;
+    for (name, bytes) in &files {
+        publish::upload_asset(&auth, &owner, &repo, &rel, name, bytes, &progress)?;
+    }
+    let _ = write_info(&conn, "github.last_published_at", &now_stamp());
+    Ok(PublishResult {
+        tag: rel.tag,
+        release_url: rel.url,
+        files: files.iter().map(|f| f.0.clone()).collect(),
+        warnings: built.warnings,
+    })
+}
+
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct DictChoice {
     /// Where the file is: an Android content URI (read in place) or a plain path.
@@ -1009,6 +1138,8 @@ pub fn run() {
             get_github_config,
             save_github_config,
             github_commit_book,
+            get_publish_settings,
+            publish_github,
             dictionary_settings,
             activate_dictionary,
             choose_dictionary,

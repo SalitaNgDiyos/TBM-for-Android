@@ -163,7 +163,10 @@
       <hr />
       <div class="more-section">
         <strong>Help</strong>
-        <button id="btnGuide" class="small-btn full">User Guide</button>
+        <div class="two-btn">
+          <button id="btnGuide" class="small-btn">User Guide</button>
+          <button id="btnAbout" class="small-btn">About</button>
+        </div>
       </div>
       <hr />
       <div class="more-section">
@@ -189,6 +192,7 @@
           <button id="btnSaveGh" class="small-btn">Save Settings</button>
           <button id="btnCommitGh" class="primary-btn small">Commit Current Book</button>
         </div>
+        <button id="btnPublish" class="small-btn full" style="margin-top:8px">Publish to GitHub…</button>
       </div>
     </div>
   </div>
@@ -241,6 +245,53 @@
       <div id="updNotes" class="entry-body" style="white-space:pre-wrap"></div>
       <div id="updStatus" class="edit-note"></div>
       <div class="edit-actions"><button id="btnInstallUpdate" class="primary-btn">Download and install</button></div>
+    </div>
+  </div>
+
+  <div id="publishModal" class="modal hidden">
+    <div class="modal-card entry-card">
+      <div class="modal-head">
+        <strong>Publish to GitHub</strong>
+        <button id="btnClosePublish" class="small-btn">Close</button>
+      </div>
+      <p class="edit-note">Builds the whole project the way the PC does (tagged text in KJV verse order) and puts the files on a GitHub release. The repository and token are the ones in Menu &rarr; GitHub.</p>
+      <div class="pub-row"><span>Repository:</span><span id="pubRepo" class="pub-file">not set</span></div>
+      <label class="pub-row"><input id="pubTheWord" type="checkbox" /><span>theWord module<br /><span id="pubTheWordName" class="pub-file"></span></span></label>
+      <label class="pub-row"><input id="pubUsfm" type="checkbox" /><span>USFM zip<br /><span id="pubUsfmName" class="pub-file"></span></span></label>
+      <label class="more-section"><span class="edit-note">File name (without the extension)</span>
+        <input id="pubBase" autocapitalize="off" autocorrect="off" spellcheck="false" /></label>
+      <label class="more-section"><span class="edit-note">Release tag (empty = the latest release)</span>
+        <input id="pubTag" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="for example v1.0" /></label>
+      <label class="pub-row"><input id="pubUpdate" type="checkbox" /><span>Update release (replace the files of the same name)</span></label>
+      <label class="more-section"><span class="edit-note">Release notes, used only if a new release is created</span>
+        <input id="pubNotes" placeholder="Published from The Bible Maker for Android." /></label>
+      <div class="edit-actions"><button id="btnDoPublish" class="primary-btn">Publish</button></div>
+      <div id="pubLog"></div>
+    </div>
+  </div>
+
+  <div id="aboutModal" class="modal hidden">
+    <div class="modal-card entry-card about-card">
+      <div class="modal-head">
+        <strong>About</strong>
+        <button id="btnCloseAbout" class="small-btn">Close</button>
+      </div>
+      <div class="about-name">The Bible Maker for Android</div>
+      <p id="aboutVersion">Version …</p>
+      <p>The phone companion of The Bible Maker desktop app. It opens the same .tbm / .bib project, so you can link Source and Work Text words, edit the Work Text, read the chapter, and publish, anywhere.</p>
+      <h3>Author</h3>
+      <p>Edmund P. Valdez</p>
+      <h3>Credits</h3>
+      <p>The Bible Maker is built on <b>iBiblia</b>, created by R&uacute;bio Terra (github.com/rubiot/ibiblia). The word-link rules, tokenizer and project format here follow The Bible Maker desktop app.</p>
+      <p>Bible modules and the tagged-text format are theWord's (theWord Bible Software). Dictionaries and morph codes are read from your own .dct.twm files; the app carries no Bible text.</p>
+      <p>Made with Tauri 2, Rust, SQLite (rusqlite), ureq, zip, serde and base64: each under its own open-source licence.</p>
+      <h3>Licence</h3>
+      <p>GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later).<br />Copyright &copy; 2026 Edmund P. Valdez.</p>
+      <p>This program is free software: you can redistribute it and/or modify it under the terms of that licence. It comes with ABSOLUTELY NO WARRANTY. The full text is in the LICENSE file of the repository.</p>
+      <h3>Source code and updates</h3>
+      <p class="about-url" id="aboutRepo">https://github.com/SalitaNgDiyos/TBM-for-Android</p>
+      <div class="edit-actions"><button id="btnCopyRepo" class="small-btn">Copy link</button></div>
+      <p>Package: org.salitangdiyos.tbm. New versions are offered inside the app: Menu &rarr; Check for updates.</p>
     </div>
   </div>
 

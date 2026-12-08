@@ -225,7 +225,7 @@ pub fn profile_order_index(versification: &str, book: i32) -> Option<usize> {
     profile(versification)?.order.iter().position(|&b| b == book)
 }
 
-fn is_profile_versification(versification: &str) -> bool {
+pub fn is_profile_versification(versification: &str) -> bool {
     profile(versification).is_some()
 }
 

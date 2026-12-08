@@ -46,12 +46,17 @@ jobs:
       - name: Cargo check (aarch64-linux-android)
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android
+          BIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$BIN/aarch64-linux-android24-clang"
+          export CXX_aarch64_linux_android="$BIN/aarch64-linux-android24-clang++"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android24-clang"
+          cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android 2>&1 | tee /tmp/tauri-build.log
       - name: Build Release APK (aarch64)
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           VC=$((100000 + GITHUB_RUN_NUMBER))
-          npx tauri android build --apk --target aarch64 --config "{\"bundle\":{\"android\":{\"versionCode\":$VC}}}"
+          npx tauri android build --apk --target aarch64 --config "{\"bundle\":{\"android\":{\"versionCode\":$VC}}}" 2>&1 | tee /tmp/tauri-build.log
       - name: Sign & verify APK
         run: |
           mkdir -p signed
@@ -61,10 +66,18 @@ jobs:
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           keytool -genkeypair -v -keystore /tmp/tbm-android.jks -storepass tbmandroid -keypass tbmandroid -alias tbm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=The Bible Maker,O=SalitaNgDiyos,C=PH"
           "$BT/zipalign" -p -f 4 "$APK" signed/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v0.1.3-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
-          "$BT/apksigner" verify "signed/TBM-for-Android-v0.1.2-b${GITHUB_RUN_NUMBER}.apk"
+          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v0.1.4-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
+          "$BT/apksigner" verify "signed/TBM-for-Android-v0.1.4-b${GITHUB_RUN_NUMBER}.apk"
           rm -f signed/aligned.apk
           ls -lh signed/
+      - name: Publish failure tail if build failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tail -n 80 /tmp/tauri-build.log > /tmp/ci-err.txt || echo "no log" > /tmp/ci-err.txt
+          gh release delete ci-log -R "$GITHUB_REPOSITORY" --cleanup-tag -y >/dev/null 2>&1 || true
+          gh release create ci-log -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "CI Failure Log" --notes-file /tmp/ci-err.txt
       - uses: actions/upload-artifact@v4
         with:
           name: tbm-android-apk

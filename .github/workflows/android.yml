@@ -47,7 +47,7 @@ jobs:
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           keytool -genkeypair -v -keystore /tmp/tbm-android.jks -storepass tbmandroid -keypass tbmandroid -alias tbm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=The Bible Maker,O=SalitaNgDiyos,C=PH"
           "$BT/zipalign" -p -f 4 "$APK" signed/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v0.1.0-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
+          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v0.1.1-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
           "$BT/apksigner" verify "signed/TBM-for-Android-v0.1.0-b${GITHUB_RUN_NUMBER}.apk"
           rm -f signed/aligned.apk
       - uses: actions/upload-artifact@v4

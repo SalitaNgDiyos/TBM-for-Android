@@ -9,13 +9,22 @@ const state = {
   chapterVerses: [],
   curBook: 1,
   curChap: 1,
-  selSrc: new Set(),
-  selDst: new Set(),
   srcSyn: [],
   dstSyn: [],
+  thirdSyn: [],
   pairs: [],
+  pairs2: [],
   editing: false,
-  pendingUnlink: null,
+  // Association mode (off whenever a project is opened)
+  linkMode: false,
+  sel: new Set(),   // Source words chosen to link
+  mark: new Set(),  // Work Text words marked for them
+  phrase: false,    // a phrase was started with tap-and-hold
+  done: false,      // every Source word of the verse is linked
+  // Reading mode: the tapped word and the words linked to it
+  focus: null,      // { side: 'src' | 'dst', idx }
+  thirdChoice: 'ref1',
+  detailsSeq: 0,
 };
 
 const $ = id => document.getElementById(id);
@@ -42,6 +51,26 @@ function stripTags(raw) {
   return (raw || '').replace(/<[^>]*>/g, '');
 }
 
+// ---- word data -------------------------------------------------------------
+
+const isWord = s => s && s.kind === 'word';
+
+function strongsOf(s) {
+  const out = [];
+  const re = /<W([GH])(\d+)[a-z]*>/gi;
+  let m;
+  while ((m = re.exec(s.raw)) !== null) out.push(m[1].toUpperCase() + Number(m[2]));
+  return out;
+}
+
+function morphsOf(s) {
+  const out = [];
+  const re = /<WT([^ >]+)(?:\s+l="([^"]*)")?/g;
+  let m;
+  while ((m = re.exec(s.raw)) !== null) out.push({ code: m[1], lemma: m[2] || '' });
+  return out;
+}
+
 function linkedSets(pairs) {
   const sa = new Set();
   const sb = new Set();
@@ -52,115 +81,439 @@ function linkedSets(pairs) {
   return { sa, sb };
 }
 
-// Draws a verse the way the desktop cuts it: every word is its own piece and
-// keeps its piece number, so links stay on the right words.
-function renderFlow(container, syntagms, linked, selected, highlighted, onTap) {
+function dstLinkedTo(srcIdxs, pairs = state.pairs) {
+  const out = new Set();
+  for (const p of pairs) if (p.a.some(i => srcIdxs.has(i))) p.b.forEach(j => out.add(j));
+  return out;
+}
+
+function srcLinkedTo(dstIdx, pairs = state.pairs) {
+  const out = new Set();
+  for (const p of pairs) if (p.b.includes(dstIdx)) p.a.forEach(i => out.add(i));
+  return out;
+}
+
+// ---- drawing a verse with its paragraphs, as the desktop lays it out --------
+// <CM> spaced paragraph, <CI> tight paragraph, <CL> new line, <PF n> first-line
+// indent, <PI n> left indent (<PI0>/<Pi> reset), <TS>…<Ts> heading.
+
+function renderVerse(container, syntagms, classOf, onTap, onHold) {
   container.innerHTML = '';
+  let para = null;
+  const newPara = cls => {
+    para = document.createElement('div');
+    para.className = 'vpara' + (cls ? ' ' + cls : '');
+    container.appendChild(para);
+  };
+  newPara('');
   syntagms.forEach((s, idx) => {
-    if (s.kind === 'space') {
-      container.appendChild(document.createTextNode(' '));
+    if (s.kind === 'meta' || s.kind === 'tag') {
+      const v = s.text;
+      let m;
+      if (v === '<CM>') newPara('p-spaced');
+      else if (v === '<CI>') newPara('p-tight');
+      else if (v === '<CL>') para.appendChild(document.createElement('br'));
+      else if ((m = /^<PF(\d?)>$/.exec(v))) para.style.textIndent = (m[1] === '' ? 1 : Number(m[1])) * 1.5 + 'em';
+      else if ((m = /^<PI(\d?)>$/.exec(v))) para.style.paddingLeft = (m[1] === '' ? 1 : Number(m[1])) * 1.5 + 'em';
+      else if (v === '<Pi>') para.style.paddingLeft = '0';
+      else if (v.startsWith('<TS')) {
+        const h = document.createElement('div');
+        h.className = 'vhead';
+        h.textContent = stripTags(v).trim();
+        container.insertBefore(h, para.childNodes.length ? null : para);
+        if (para.childNodes.length) newPara('');
+      }
       return;
     }
-    if (!Tok.isLinkable(s)) return; // tags, notes and headings are not shown here
+    if (s.kind === 'space') {
+      para.appendChild(document.createTextNode(' '));
+      return;
+    }
     const sp = document.createElement('span');
-    sp.className = (s.kind === 'word' ? 'tok' : 'punct') +
-      (linked.has(idx) ? ' linked' : '') +
-      (selected.has(idx) ? ' selected' : '') +
-      (highlighted.has(idx) ? ' paired-hi' : '') +
-      (s.italic ? ' added' : '') +
-      (state.pendingUnlink && state.pendingUnlink.flow === container.id && state.pendingUnlink.pair.b.includes(idx) ? ' unlink-armed' : '');
+    sp.className = (s.kind === 'word' ? 'tok' : 'punct') + (classOf ? classOf(idx, s) : '');
     sp.textContent = s.text;
-    if (s.kind === 'word') sp.onclick = () => guarded(() => onTap(idx));
-    container.appendChild(sp);
+    if (s.kind === 'word' && onTap) attachTap(sp, idx, onTap, onHold);
+    para.appendChild(sp);
   });
 }
 
-function renderWords() {
-  const { sa, sb } = linkedSets(state.pairs);
-  const pairedDst = new Set();
-  const pairedSrc = new Set();
-  for (const p of state.pairs) {
-    if (p.a.some(i => state.selSrc.has(i))) p.b.forEach(j => pairedDst.add(j));
-    if (p.b.some(j => state.selDst.has(j))) p.a.forEach(i => pairedSrc.add(i));
-  }
-  renderFlow($('sourceWords'), state.srcSyn, sa, state.selSrc, pairedSrc, onTapSource);
-  renderFlow($('workWords'), state.dstSyn, sb, state.selDst, pairedDst, onTapWork);
-  $('pairHint').textContent = state.pendingUnlink
-    ? 'Tap the word again to unlink'
-    : state.selSrc.size
-      ? `${state.selSrc.size} Source selected - tap Work Text word`
-      : 'Tap a word to link';
+// Tap, and tap-and-hold (450 ms) when a hold handler is given.
+function attachTap(el, idx, onTap, onHold) {
+  let timer = null;
+  let held = false;
+  el.addEventListener('pointerdown', () => {
+    held = false;
+    if (!onHold) return;
+    timer = setTimeout(() => { held = true; guarded(() => onHold(idx)); }, 450);
+  });
+  const cancel = () => { clearTimeout(timer); timer = null; };
+  el.addEventListener('pointerup', cancel);
+  el.addEventListener('pointerleave', cancel);
+  el.addEventListener('pointercancel', cancel);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  el.addEventListener('click', () => {
+    if (held) { held = false; return; }
+    if (swipe.suppressUntil > Date.now()) return;
+    guarded(() => onTap(idx));
+  });
 }
 
-async function commitPairs(newStatus = null) {
+// ---- the verse screen --------------------------------------------------------
+
+function render() {
+  const { sa, sb } = linkedSets(state.pairs);
+  let srcHi = new Set();
+  let dstHi = new Set();
+  let thirdHi = new Set();
+  if (state.linkMode) {
+    thirdHi = dstLinkedTo(state.sel, state.pairs2);
+  } else if (state.focus) {
+    if (state.focus.side === 'src') {
+      dstHi = dstLinkedTo(new Set([state.focus.idx]));
+      thirdHi = dstLinkedTo(new Set([state.focus.idx]), state.pairs2);
+    } else {
+      srcHi = srcLinkedTo(state.focus.idx);
+      thirdHi = dstLinkedTo(srcHi, state.pairs2);
+    }
+  }
+  const focusSrc = !state.linkMode && state.focus && state.focus.side === 'src' ? state.focus.idx : -1;
+  const focusDst = !state.linkMode && state.focus && state.focus.side === 'dst' ? state.focus.idx : -1;
+
+  renderVerse($('sourceWords'), state.srcSyn, (idx, s) =>
+    (sa.has(idx) ? ' linked' : '') +
+    (strongsOf(s).length ? ' strong' : '') +
+    (state.linkMode && state.sel.has(idx) ? ' selected' : '') +
+    (idx === focusSrc ? ' selected' : '') +
+    (srcHi.has(idx) ? ' paired-hi' : ''),
+  onTapSource, onHoldSource);
+
+  renderVerse($('workWords'), state.dstSyn, (idx, s) =>
+    (sb.has(idx) ? ' linked' : (isWord(s) ? ' unlinked' : '')) +
+    (state.linkMode && state.mark.has(idx) ? ' marked' : '') +
+    (idx === focusDst ? ' selected' : '') +
+    (dstHi.has(idx) ? ' paired-hi' : ''),
+  onTapWork, null);
+
+  const work2 = state.verse && state.verse.work2_enabled && state.thirdChoice === 'ref1';
+  renderVerse($('thirdBody'), state.thirdSyn, idx => (work2 && thirdHi.has(idx) ? ' paired-hi' : ''), null, null);
+
+  // Strong's count and linked words, as the desktop's count
+  const words = state.srcSyn.filter(isWord);
+  const strongs = words.reduce((n, s) => n + strongsOf(s).length, 0);
+  const linkedWords = state.srcSyn.reduce((n, s, i) => n + (isWord(s) && sa.has(i) ? 1 : 0), 0);
+  $('strongCount').textContent = `${strongs} Strong's · ${linkedWords}/${words.length} linked`;
+
+  // Association bar
+  // visibility only, so the screen never shifts under the finger
+  $('btnConfirm').classList.toggle('invisible', !state.linkMode);
+  $('btnUnlink').classList.toggle('invisible', !(state.linkMode && dstLinkedTo(state.sel).size));
+  $('btnConfirm').disabled = !state.sel.size;
+  $('linkState').textContent = !state.linkMode
+    ? 'Tap a word to see its links'
+    : state.done
+      ? 'All Source words linked'
+      : state.phrase
+        ? 'Phrase: tap more Source words, then Work Text'
+        : state.sel.size ? 'Tap the Work Text words, then Confirm' : 'Tap a Source word';
+}
+
+function selectionForDetails() {
+  if (state.linkMode) return [...state.sel].sort((a, b) => a - b);
+  if (!state.focus) return [];
+  if (state.focus.side === 'src') return [state.focus.idx];
+  return [...srcLinkedTo(state.focus.idx)].sort((a, b) => a - b);
+}
+
+async function showDetails() {
+  const idxs = selectionForDetails();
+  const box = $('detailsBody');
+  const seq = ++state.detailsSeq;
+  if (!idxs.length) {
+    box.innerHTML = '';
+    const m = document.createElement('span');
+    m.className = 'muted';
+    m.textContent = !state.linkMode && state.focus && state.focus.side === 'dst'
+      ? 'This Work Text word is not linked to a Source word.'
+      : 'Tap a word.';
+    box.appendChild(m);
+    return;
+  }
+  const words = idxs.map(i => state.srcSyn[i]).filter(Boolean);
+  const strongs = [...new Set(words.flatMap(strongsOf))];
+  const morphs = [...new Set(words.flatMap(s => morphsOf(s).map(m => m.code)))];
+  const d = await invoke('word_details', { strongs, morphs });
+  if (seq !== state.detailsSeq) return; // a newer tap came in
+  const lex = new Map(d.lexicon.map(e => [e.number, e]));
+  const mor = new Map(d.morph.map(e => [e.code, e]));
+  box.innerHTML = '';
+  for (const s of words) {
+    const row = document.createElement('div');
+    row.className = 'dword';
+    const g = document.createElement('div');
+    g.innerHTML = '';
+    const gw = document.createElement('span');
+    gw.className = 'dgreek';
+    gw.textContent = s.text;
+    g.appendChild(gw);
+    const lemmas = [...new Set(morphsOf(s).map(m => m.lemma).filter(Boolean))];
+    if (lemmas.length) {
+      const l = document.createElement('span');
+      l.className = 'dlemma';
+      l.textContent = lemmas.join(', ');
+      g.appendChild(l);
+    }
+    row.appendChild(g);
+    for (const n of strongsOf(s)) {
+      const e = lex.get(n);
+      const div = document.createElement('div');
+      div.className = 'dlex';
+      const num = document.createElement('span');
+      num.className = 'dnum';
+      num.textContent = n;
+      div.appendChild(num);
+      if (!d.lexicon_ready) {
+        div.appendChild(document.createTextNode('Choose the TGBEL dictionary in More > Dictionaries.'));
+      } else if (!e || !e.found) {
+        div.appendChild(document.createTextNode('not in the dictionary'));
+      } else {
+        div.appendChild(document.createTextNode(e.headword + ' '));
+        if (e.part_of_speech) {
+          const pos = document.createElement('span');
+          pos.className = 'dpos';
+          pos.textContent = e.part_of_speech;
+          div.appendChild(pos);
+        }
+        const sh = document.createElement('span');
+        sh.className = 'dshort';
+        sh.textContent = e.short;
+        div.appendChild(sh);
+        div.onclick = () => guarded(() => openEntry(n, e.headword));
+      }
+      row.appendChild(div);
+    }
+    for (const m of morphsOf(s)) {
+      const div = document.createElement('div');
+      div.className = 'dmorph';
+      const c = document.createElement('code');
+      c.textContent = m.code;
+      div.appendChild(c);
+      const e = mor.get(m.code);
+      if (d.morph_ready && e && e.found) div.appendChild(document.createTextNode(e.lines.join(' · ')));
+      row.appendChild(div);
+    }
+    box.appendChild(row);
+  }
+}
+
+async function openEntry(number, headword) {
+  const text = await invoke('lexicon_entry', { number });
+  $('entryTitle').textContent = `${number} ${headword || ''}`;
+  $('entryBody').textContent = text;
+  $('entryModal').classList.remove('hidden');
+  $('entryBody').scrollTop = 0;
+}
+$('btnCloseEntry').onclick = () => $('entryModal').classList.add('hidden');
+
+function refresh() {
+  render();
+  guarded(showDetails);
+}
+
+// ---- association -------------------------------------------------------------
+
+// The next Source word with no link, in reading order after `after`
+// (then from the start of the verse), as the desktop selects it.
+function autoSelect(after) {
+  const { sa } = linkedSets(state.pairs);
+  const free = i => isWord(state.srcSyn[i]) && !sa.has(i);
+  let next = -1;
+  for (let i = after + 1; i < state.srcSyn.length; i++) if (free(i)) { next = i; break; }
+  if (next < 0) for (let i = 0; i <= after && i < state.srcSyn.length; i++) if (free(i)) { next = i; break; }
+  state.phrase = false;
+  state.mark = new Set();
+  state.sel = new Set(next >= 0 ? [next] : []);
+  state.done = next < 0;
+}
+
+async function onTapSource(idx) {
+  if (!state.linkMode) {
+    state.focus = { side: 'src', idx };
+    refresh();
+    return;
+  }
+  state.done = false;
+  if (state.phrase) {
+    if (state.sel.has(idx)) state.sel.delete(idx);
+    else {
+      state.sel.add(idx);
+      dstLinkedTo(new Set([idx])).forEach(j => state.mark.add(j));
+    }
+    if (!state.sel.size) state.phrase = false;
+  } else {
+    state.sel = new Set([idx]);
+    state.mark = dstLinkedTo(state.sel);
+  }
+  refresh();
+}
+
+// Tap and hold the first word of a phrase; further words are single taps.
+async function onHoldSource(idx) {
+  if (!state.linkMode) return;
+  state.done = false;
+  state.phrase = true;
+  state.sel = new Set([idx]);
+  state.mark = dstLinkedTo(state.sel);
+  if (navigator.vibrate) navigator.vibrate(20);
+  refresh();
+}
+
+async function onTapWork(idx) {
+  if (!state.linkMode) {
+    state.focus = { side: 'dst', idx };
+    refresh();
+    return;
+  }
+  if (!state.sel.size) {
+    toast('Choose a Source word first');
+    return;
+  }
+  if (state.mark.has(idx)) state.mark.delete(idx);
+  else state.mark.add(idx);
+  render();
+}
+
+// The desktop's status rule (SyncStatusAndTreeNodes) when links change.
+function statusAfterLinks() {
+  const sts = state.project.statuses || [];
+  if (!sts.length) return null;
+  const first = sts[0].id;
+  const associating = sts.length > 1 ? sts[1].id : first;
+  const last = sts[sts.length - 1].id;
+  const cur = state.verse.status;
+  const { sa, sb } = linkedSets(state.pairs);
+  const count = (syn, set) => syn.reduce((acc, s, i) => {
+    if (isWord(s)) { acc.tot++; if (set.has(i)) acc.n++; }
+    return acc;
+  }, { n: 0, tot: 0 });
+  const src = count(state.srcSyn, sa);
+  const dst = count(state.dstSyn, sb);
+  let target = cur;
+  if (src.n === 0 && dst.n === 0) target = first;
+  else if ((src.tot > 0 && src.n === src.tot) || (dst.tot > 0 && dst.n === dst.tot)) {
+    if (cur === first || cur === associating) target = last;
+  } else if (cur === first || cur === last) target = associating;
+  return target !== cur ? target : null;
+}
+
+async function commitPairs() {
   const xml = Tok.serializePairs(state.pairs);
+  const newStatus = statusAfterLinks();
   await invoke('save_verse_pairs', { pareId: state.verse.pare_id, pairs: xml, status: newStatus });
   state.verse.pairs = xml;
   if (newStatus !== null) updateStatusDots(newStatus);
 }
 
-async function onTapSource(idx) {
-  state.pendingUnlink = null;
-  if (state.selSrc.has(idx)) state.selSrc.delete(idx);
-  else state.selSrc.add(idx);
-  if (state.selSrc.size > 0 && state.selDst.size > 0) await linkSelection();
-  else renderWords();
+async function confirmLink() {
+  if (!state.linkMode || !state.sel.size) return;
+  const a = [...state.sel].sort((x, y) => x - y);
+  const b = [...state.mark].sort((x, y) => x - y);
+  if (b.length) {
+    // A word belongs to one link only: links sharing a chosen word are replaced.
+    state.pairs = state.pairs.filter(p => !p.a.some(i => a.includes(i)) && !p.b.some(j => b.includes(j)));
+    state.pairs.push({ a, b });
+    await commitPairs();
+  } else if (!dstLinkedTo(state.sel).size) {
+    toast('Skipped: no Work Text word marked');
+  }
+  autoSelect(a[a.length - 1]);
+  refresh();
 }
 
-async function onTapWork(idx) {
-  if (state.selSrc.size > 0) {
-    state.pendingUnlink = null;
-    if (state.selDst.has(idx)) state.selDst.delete(idx);
-    else state.selDst.add(idx);
-    await linkSelection();
-    return;
+async function unlinkSelection() {
+  if (!state.sel.size) return;
+  const before = state.pairs.length;
+  state.pairs = state.pairs.filter(p => !p.a.some(i => state.sel.has(i)));
+  if (state.pairs.length !== before) {
+    await commitPairs();
+    toast('Unlinked');
   }
-  const hit = state.pairs.findIndex(p => p.b.includes(idx));
-  if (hit >= 0) {
-    // Unlinking needs a second tap on the same word, so a stray tap never
-    // removes a link.
-    const armed = state.pendingUnlink;
-    if (armed && armed.pair === state.pairs[hit] && Date.now() - armed.at < 4000) {
-      state.pairs.splice(hit, 1);
-      state.pendingUnlink = null;
-      await commitPairs();
-      toast('Unlinked');
-    } else {
-      state.pendingUnlink = { pair: state.pairs[hit], flow: 'workWords', at: Date.now() };
-      clearTimeout(onTapWork._t);
-      onTapWork._t = setTimeout(() => { state.pendingUnlink = null; renderWords(); }, 4000);
-    }
-  } else {
-    state.pendingUnlink = null;
-    if (state.selDst.has(idx)) state.selDst.delete(idx);
-    else state.selDst.add(idx);
-  }
-  renderWords();
+  state.mark = new Set();
+  state.done = false;
+  refresh();
 }
 
-async function linkSelection() {
-  const a = Array.from(state.selSrc).sort((x, y) => x - y);
-  const b = Array.from(state.selDst).sort((x, y) => x - y);
-  if (!a.length || !b.length) return;
-  // A word belongs to one link only: links sharing a selected word are replaced.
-  state.pairs = state.pairs.filter(p => !p.a.some(i => a.includes(i)) && !p.b.some(j => b.includes(j)));
-  state.pairs.push({ a, b });
-  state.selSrc.clear();
-  state.selDst.clear();
-  await commitPairs(state.verse.status === 0 ? 1 : null);
-  renderWords();
+$('btnConfirm').onclick = () => guarded(confirmLink);
+$('btnUnlink').onclick = () => guarded(unlinkSelection);
+$('btnClearSel').onclick = () => {
+  state.sel = new Set();
+  state.mark = new Set();
+  state.phrase = false;
+  state.focus = null;
+  refresh();
+};
+
+$('chkLinkMode').onchange = () => {
+  state.linkMode = $('chkLinkMode').checked;
+  state.focus = null;
+  if (state.linkMode && state.verse) autoSelect(-1);
+  else { state.sel = new Set(); state.mark = new Set(); state.phrase = false; state.done = false; }
+  refresh();
+};
+
+// ---- statuses ----------------------------------------------------------------
+
+function renderStatusDots() {
+  const box = $('statusDots');
+  box.innerHTML = '';
+  for (const s of (state.project && state.project.statuses) || []) {
+    const d = document.createElement('button');
+    d.className = 'dot';
+    d.dataset.status = s.id;
+    d.style.background = s.color;
+    d.title = s.caption;
+    d.setAttribute('aria-label', s.caption);
+    d.onclick = () => guarded(async () => {
+      if (!state.verse) return;
+      await invoke('set_verse_status', { pareId: state.verse.pare_id, status: s.id });
+      updateStatusDots(s.id);
+    });
+    box.appendChild(d);
+  }
 }
 
 function updateStatusDots(st) {
   state.verse.status = st;
-  document.querySelectorAll('.dot').forEach(d => {
+  document.querySelectorAll('#statusDots .dot').forEach(d => {
     d.classList.toggle('active', Number(d.dataset.status) === st);
   });
+  const def = ((state.project && state.project.statuses) || []).find(s => s.id === st);
+  $('statusName').textContent = def ? def.caption : '';
 }
+
+// ---- verse loading -----------------------------------------------------------
 
 function otherWorkLabel(v) {
   return v.work2_enabled ? `Work Text ${v.active_work === 2 ? 1 : 2}` : 'Reference 1';
 }
+
+function fillThirdPanel(v) {
+  const sel = $('thirdSelect');
+  const opts = [['ref1', otherWorkLabel(v)], ['ref2', 'Reference 2']];
+  sel.innerHTML = '';
+  for (const [val, label] of opts) {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = label;
+    sel.appendChild(o);
+  }
+  sel.value = state.thirdChoice;
+  state.thirdSyn = Tok.parseVerse(state.thirdChoice === 'ref2' ? v.ref2 : v.ref1, v.tokenizer_version);
+}
+$('thirdSelect').onchange = () => {
+  state.thirdChoice = $('thirdSelect').value;
+  if (state.verse) fillThirdPanel(state.verse);
+  render();
+};
 
 async function loadVerse(pareId) {
   const v = await invoke('get_verse', { pareId });
@@ -168,7 +521,6 @@ async function loadVerse(pareId) {
   const [b, c] = pareId.split(',').map(Number);
   state.curBook = b;
   state.curChap = c;
-  state.pendingUnlink = null;
   $('btnNav').textContent = `${v.book_name} ${v.chapter_label}:${v.label}`;
   $('workLabel').textContent = v.work2_enabled ? `Work Text ${v.active_work}` : 'Work Text';
   $('ref1Label').textContent = otherWorkLabel(v);
@@ -177,9 +529,12 @@ async function loadVerse(pareId) {
   state.srcSyn = Tok.parseVerse(v.source, v.tokenizer_version);
   state.dstSyn = Tok.parseVerse(v.work_text, v.tokenizer_version);
   state.pairs = Tok.parsePairs(v.pairs);
-  state.selSrc.clear();
-  state.selDst.clear();
-  renderWords();
+  state.pairs2 = Tok.parsePairs(v.pairs2);
+  fillThirdPanel(v);
+  state.focus = null;
+  if (state.linkMode) autoSelect(-1);
+  else { state.sel = new Set(); state.mark = new Set(); state.phrase = false; state.done = false; }
+  refresh();
   updateStatusDots(v.status);
 
   $('ref1Body').textContent = stripTags(v.ref1) || '(empty)';
@@ -238,13 +593,41 @@ function switchTab(name) {
 async function onProjectLoaded(summary) {
   state.project = summary;
   state.editing = false;
+  state.linkMode = false; // association is always off when a project opens
+  $('chkLinkMode').checked = false;
   $('editBox').classList.add('hidden');
   $('workWords').classList.remove('hidden');
   $('emptyState').classList.add('hidden');
+  renderStatusDots();
   switchTab('work');
   await loadVerse(summary.initial_ref);
   toast(summary.backup_note ? summary.backup_note : `Opened ${summary.name}`, summary.backup_note ? 9000 : 0);
 }
+
+// ---- swipe between verses ------------------------------------------------------
+
+const swipe = { x: 0, y: 0, t: 0, active: false, suppressUntil: 0 };
+$('mainArea').addEventListener('pointerdown', e => {
+  if (!state.verse || state.editing || $('tabWork').classList.contains('hidden')) return;
+  if (e.target.closest('textarea, select, input, button')) return;
+  swipe.active = true;
+  swipe.x = e.clientX;
+  swipe.y = e.clientY;
+  swipe.t = Date.now();
+});
+$('mainArea').addEventListener('pointerup', e => {
+  if (!swipe.active) return;
+  swipe.active = false;
+  const dx = e.clientX - swipe.x;
+  const dy = e.clientY - swipe.y;
+  if (Math.abs(dx) > 70 && Math.abs(dx) > 1.8 * Math.abs(dy) && Date.now() - swipe.t < 900) {
+    swipe.suppressUntil = Date.now() + 350;
+    guarded(() => stepVerse(dx < 0 ? 1 : -1)); // right to left = next verse
+  }
+});
+$('mainArea').addEventListener('pointercancel', () => { swipe.active = false; });
+
+// ---- opening projects ----------------------------------------------------------
 
 // Android: the native picker copies the chosen file straight into app storage
 // (a large project never passes through the web view's memory).
@@ -288,12 +671,7 @@ document.querySelectorAll('.tab').forEach(t => {
   };
 });
 
-$('btnClearSel').onclick = () => {
-  state.selSrc.clear();
-  state.selDst.clear();
-  state.pendingUnlink = null;
-  renderWords();
-};
+// ---- editing -------------------------------------------------------------------
 
 $('btnEditToggle').onclick = () => {
   if (!state.verse) return;
@@ -332,14 +710,7 @@ $('btnSaveEdit').onclick = () => guarded(async () => {
   toast('Saved Work Text');
 });
 
-document.querySelectorAll('.dot').forEach(d => {
-  d.onclick = () => guarded(async () => {
-    if (!state.verse) return;
-    const st = Number(d.dataset.status);
-    await invoke('set_verse_status', { pareId: state.verse.pare_id, status: st });
-    updateStatusDots(st);
-  });
-});
+// ---- navigation ----------------------------------------------------------------
 
 $('btnPrevVerse').onclick = () => guarded(() => stepVerse(-1));
 $('btnNextVerse').onclick = () => guarded(() => stepVerse(1));
@@ -407,9 +778,11 @@ async function fillVerseGrid() {
   const verses = await invoke('list_chapter_verses', { bookId: bId, chapter: cId });
   const grid = $('verseGrid');
   grid.innerHTML = '';
+  const colours = new Map(((state.project && state.project.statuses) || []).map(s => [s.id, s.color]));
   for (const v of verses) {
     const btn = document.createElement('button');
-    btn.className = `v-btn s${v.status}`;
+    btn.className = 'v-btn';
+    btn.style.borderLeft = `4px solid ${colours.get(v.status) || 'transparent'}`;
     btn.textContent = v.label;
     btn.onclick = () => guarded(async () => {
       $('navModal').classList.add('hidden');
@@ -430,6 +803,50 @@ $('btnTheme').onclick = () => {
   if (window.TbmBars) window.TbmBars.set(next === 'night' ? '#111318' : '#f4ecd8', next === 'sepia');
 };
 
+// ---- dictionaries ----------------------------------------------------------------
+
+function showDictStates(list) {
+  for (const d of list) {
+    const el = $(d.kind === 'lexicon' ? 'dictLexicon' : 'dictMorph');
+    const what = d.kind === 'lexicon' ? 'TGBEL dictionary' : 'Morph codes';
+    el.textContent = d.ready
+      ? `${what}: ${d.abbrev || d.title} (${d.entries} entries)`
+      : d.source ? `${what}: ${d.name} (cannot be opened; choose it again)` : `${what}: not chosen`;
+  }
+}
+
+// Reopens the dictionaries chosen earlier (read in place on Android).
+async function initDictionaries() {
+  let list = await invoke('dictionary_settings');
+  for (const d of list) {
+    if (!d.ready && d.source.startsWith('content:') && window.TbmFiles && window.TbmFiles.openDictionary) {
+      const path = window.TbmFiles.openDictionary(d.kind, d.source);
+      if (path) {
+        try { await invoke('activate_dictionary', { kind: d.kind, path }); } catch (_) {}
+      }
+    }
+  }
+  list = await invoke('dictionary_settings');
+  showDictStates(list);
+}
+
+window.__tbmDictPicked = (kind, path, name, uri) => guarded(async () => {
+  toast('Opening ' + name + '...', 20000);
+  await invoke('choose_dictionary', { kind, path, name, source: uri || '' });
+  showDictStates(await invoke('dictionary_settings'));
+  toast(name + ' ready');
+  if (state.verse) await showDetails();
+});
+
+function pickDictionary(kind) {
+  if (window.TbmFiles && window.TbmFiles.pickDictionary) window.TbmFiles.pickDictionary(kind);
+  else toast('Choosing a dictionary needs the Android app');
+}
+$('btnPickLexicon').onclick = () => pickDictionary('lexicon');
+$('btnPickMorph').onclick = () => pickDictionary('morph');
+
+// ---- export and GitHub ---------------------------------------------------------
+
 $('btnMenu').onclick = () => guarded(async () => {
   if (!state.project) return toast('Open a project first');
   const cfg = await invoke('get_github_config');
@@ -437,6 +854,7 @@ $('btnMenu').onclick = () => guarded(async () => {
   $('ghBranch').value = cfg.branch || '';
   $('ghFolder').value = cfg.folder || '';
   $('ghToken').value = cfg.token || '';
+  showDictStates(await invoke('dictionary_settings'));
   $('moreModal').classList.remove('hidden');
 });
 $('btnCloseMore').onclick = () => $('moreModal').classList.add('hidden');
@@ -483,7 +901,8 @@ $('btnCommitGh').onclick = () => guarded(async () => {
   toast(msg, 6000);
 });
 
-(async function initRecent() {
+(async function init() {
+  guarded(initDictionaries);
   try {
     const recent = await invoke('list_recent_projects');
     const box = $('recentList');

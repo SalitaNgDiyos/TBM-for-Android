@@ -43,6 +43,11 @@ jobs:
           sed 's/__PKG__/org.salitangdiyos.tbm/' android/MainActivity.kt.tpl > "$MA"
           MF=src-tauri/gen/android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.INTERNET' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET" />\n    <application#' "$MF"
+          grep -q 'REQUEST_INSTALL_PACKAGES' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application#' "$MF"
+          grep -q 'TbmUpdateProvider' "$MF" || sed -i 's#</application>#    <provider android:name=".TbmUpdateProvider" android:authorities="org.salitangdiyos.tbm.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/tbm_update_paths" /></provider>\n    </application>#' "$MF"
+          mkdir -p "$RES/xml"
+          cp android/tbm_update_paths.xml "$RES/xml/tbm_update_paths.xml"
+          sed 's/__PKG__/org.salitangdiyos.tbm/' android/TbmUpdateProvider.kt.tpl > "$(dirname "$MA")/TbmUpdateProvider.kt"
           G=src-tauri/gen/android/app/build.gradle.kts
           sed -i '0,/^dependencies {/s//dependencies {\n    implementation("androidx.core:core-ktx:1.13.1")/' "$G"
       - name: Build Release APK (aarch64)

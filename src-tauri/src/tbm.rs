@@ -60,6 +60,59 @@ pub fn read_info(conn: &Connection, key: &str) -> String {
     .unwrap_or_default()
 }
 
+/// First non-empty value of `key` in a theWord-style header ("key=value" lines).
+pub fn header_value(props: &str, key: &str) -> String {
+    for line in props.lines() {
+        let line = line.trim();
+        if let Some(eq) = line.find('=') {
+            if eq > 0 && line[..eq].trim().eq_ignore_ascii_case(key) {
+                let v = line[eq + 1..].trim();
+                if !v.is_empty() {
+                    return v.to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// The short title of each text, worked out as the desktop does
+/// (TProject.GetTextShortTitle): the stored short title, else the text's
+/// properties (short.title, title, description), else its description.
+#[derive(serde::Serialize, Clone, Debug, Default)]
+pub struct TextTitles {
+    pub source: String,
+    pub work: String,
+    pub ref1: String,
+    pub ref2: String,
+}
+
+pub fn text_titles(conn: &Connection) -> TextTitles {
+    let one = |slot: &str, legacy: &str, desc_idx: usize| -> String {
+        let stored = read_info(conn, &format!("short.title.{}", slot)).trim().to_string();
+        if !stored.is_empty() {
+            return stored;
+        }
+        let mut props = read_info(conn, &format!("propriedades.{}", slot));
+        if props.trim().is_empty() {
+            props = read_info(conn, legacy);
+        }
+        for k in ["short.title", "title", "description"] {
+            let v = header_value(&props, k);
+            if !v.is_empty() {
+                return v;
+            }
+        }
+        read_info(conn, &format!("description.text{}", desc_idx)).trim().to_string()
+    };
+    TextTitles {
+        source: one("origem", "Propriedades.TextoOrigem", 0),
+        work: one("destino", "Propriedades.TextoDestino", 1),
+        ref1: one("referencia1", "Propriedades.TextoConsulta1", 2),
+        ref2: one("referencia2", "Propriedades.TextoConsulta2", 3),
+    }
+}
+
 pub fn write_info(conn: &Connection, key: &str, val: &str) -> Result<(), String> {
     conn.execute(
         "INSERT OR REPLACE INTO info (id, valor) VALUES (?1, ?2)",
@@ -711,6 +764,14 @@ mod tests {
     }
 
     #[test]
+    fn header_values() {
+        let p = "\r\nverse.rule=\"x\"\r\nSHORT.title = AMB OT \r\ntitle=Ang Malayang\r\ndescription=\r\n";
+        assert_eq!(header_value(p, "short.title"), "AMB OT");
+        assert_eq!(header_value(p, "description"), "");
+        assert_eq!(header_value(p, "id"), "");
+    }
+
+    #[test]
     fn statuses() {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE info (id text primary key, valor text);").unwrap();
@@ -745,6 +806,10 @@ mod real_project {
         let Ok(path) = std::env::var("TBM_TEST_PROJECT") else { return };
         let conn = Connection::open(path).unwrap();
         let ctx = read_context(&conn);
+        let t = text_titles(&conn);
+        println!("TITLES {:?}", t);
+        assert_eq!(t.work, "AMB OT");
+        assert!(!t.ref1.is_empty());
         let (text, count) = build_book_text(&conn, &ctx, 1).unwrap();
         assert!(count > 1000);
         assert!(text.ends_with('\n'));

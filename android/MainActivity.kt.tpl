@@ -200,6 +200,35 @@ class MainActivity : TauriActivity() {
       return try { openInPlace(kind, android.net.Uri.parse(uri)) } catch (e: Exception) { "" }
     }
 
+    // Hands a downloaded update to Android's installer (Android asks the user to confirm).
+    @JavascriptInterface
+    fun installUpdate(path: String): String {
+      return try {
+        val f = File(path).canonicalFile
+        val dir = File(cacheDir, "updates").canonicalFile
+        if (!f.isFile || f.parentFile != dir) return "Update file not found."
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+          runOnUiThread {
+            try {
+              startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                android.net.Uri.parse("package:" + packageName)))
+            } catch (_: Exception) {}
+          }
+          return "needs-permission"
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, packageName + ".updates", f)
+        runOnUiThread {
+          try {
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+              setDataAndType(uri, "application/vnd.android.package-archive")
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+          } catch (_: Exception) {}
+        }
+        "ok"
+      } catch (e: Exception) { e.message ?: "install failed" }
+    }
+
     @JavascriptInterface
     fun pickProject() {
       runOnUiThread {

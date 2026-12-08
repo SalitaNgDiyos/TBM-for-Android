@@ -52,7 +52,7 @@ async function guarded(fn) {
 
 // The entries use dark colours (maroon, navy): lift them on the Night theme.
 function themeColor(hex) {
-  if (!hex || document.documentElement.getAttribute('data-theme') !== 'night') return hex || '';
+  if (!hex || !isDarkTheme()) return hex || '';
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
   if (!m) return hex;
   const [r, g, b] = [m[1], m[2], m[3]].map(x => parseInt(x, 16) / 255);
@@ -528,6 +528,7 @@ function updateStatusDots(st) {
   });
   const def = ((state.project && state.project.statuses) || []).find(s => s.id === st);
   $('statusName').textContent = def ? def.caption : '';
+  $('navSep').classList.toggle('hidden', !def);
 }
 
 // ---- verse loading -----------------------------------------------------------
@@ -571,7 +572,9 @@ async function loadVerse(pareId) {
   const [b, c] = pareId.split(',').map(Number);
   state.curBook = b;
   state.curChap = c;
-  $('btnNav').textContent = `${v.book_name} ${v.chapter_label}:${v.label}`;
+  $('navMain').textContent = `${v.book_name} ${v.chapter_label}:${v.label}`;
+  $('navProj').textContent = state.project ? state.project.name : '';
+  $('dockVerse').textContent = 'Verse ' + v.label;
   const t = titles();
   const workName = named(v.work2_enabled ? `Work Text ${v.active_work}` : 'Work Text', t.work);
   $('workLabel').textContent = workName;
@@ -644,6 +647,7 @@ function switchTab(name) {
   ['Work', 'Refs', 'Chapter', 'Notes'].forEach(p => {
     $('tab' + p).classList.toggle('hidden', p.toLowerCase() !== name);
   });
+  $('dock').classList.toggle('hidden', name !== 'work' || !state.project);
   if (name === 'chapter') guarded(refreshChapterView);
 }
 
@@ -801,7 +805,7 @@ $('fileInput').onchange = e => guarded(async () => {
   await onProjectLoaded(summary);
 });
 
-$('btnOpen').onclick = openFilePicker;
+$('btnOpen').onclick = () => { $('moreModal').classList.add('hidden'); openFilePicker(); };
 $('btnOpenHero').onclick = openFilePicker;
 
 document.querySelectorAll('.tab').forEach(t => {
@@ -936,13 +940,43 @@ $('selBook').onchange = () => guarded(fillChapters);
 $('selChapter').onchange = () => guarded(fillVerseGrid);
 $('btnCloseNav').onclick = () => $('navModal').classList.add('hidden');
 
-$('btnTheme').onclick = () => {
-  const cur = document.documentElement.getAttribute('data-theme');
-  const next = cur === 'night' ? 'sepia' : 'night';
-  document.documentElement.setAttribute('data-theme', next);
-  if (window.TbmBars) window.TbmBars.set(next === 'night' ? '#111318' : '#f4ecd8', next === 'sepia');
+const THEMES = [
+  { id: 'night', name: 'Night', dark: true, bar: '#111318', c: ['#111318', '#1b1f27', '#4c8dff', '#e8ecf2'] },
+  { id: 'sepia', name: 'Sepia', dark: false, bar: '#f4ecd8', c: ['#f4ecd8', '#fbf6e8', '#8a4e2c', '#2d241e'] },
+  { id: 'oled', name: 'Midnight Black', dark: true, bar: '#000000', c: ['#000000', '#0b0b0d', '#3ddc97', '#ececf0'] },
+  { id: 'forest', name: 'Forest', dark: true, bar: '#0f1a14', c: ['#0f1a14', '#16241c', '#7fd18b', '#e3efe6'] },
+  { id: 'dusk', name: 'Dusk', dark: true, bar: '#181427', c: ['#181427', '#221c36', '#b799ff', '#ebe7f7'] },
+  { id: 'paper', name: 'Paper', dark: false, bar: '#f3f4f6', c: ['#f3f4f6', '#ffffff', '#2563eb', '#1f2430'] },
+  { id: 'sky', name: 'Sky', dark: false, bar: '#e8f3fb', c: ['#e8f3fb', '#f7fbfe', '#0b7cc0', '#16324a'] },
+];
+function isDarkTheme() {
+  const t = THEMES.find(x => x.id === document.documentElement.getAttribute('data-theme'));
+  return !t || t.dark;
+}
+function applyTheme(id, save) {
+  const t = THEMES.find(x => x.id === id) || THEMES[0];
+  document.documentElement.setAttribute('data-theme', t.id);
+  if (window.TbmBars) window.TbmBars.set(t.bar, !t.dark);
+  if (save) { try { localStorage.setItem('tbm.theme', t.id); } catch (_) {} }
+  for (const el of document.querySelectorAll('.theme-card')) el.classList.toggle('active', el.dataset.id === t.id);
   if (state.verse) guarded(showDetails);
-};
+}
+(function initThemes() {
+  const grid = $('themeGrid');
+  for (const t of THEMES) {
+    const b = document.createElement('button');
+    b.className = 'theme-card';
+    b.dataset.id = t.id;
+    b.innerHTML = '<div class="sw">' + t.c.map(c => '<i style="background:' + c + '"></i>').join('') + '</div>' + t.name;
+    b.onclick = () => applyTheme(t.id, true);
+    grid.appendChild(b);
+  }
+  let saved = null;
+  try { saved = localStorage.getItem('tbm.theme'); } catch (_) {}
+  applyTheme(saved || 'night', false);
+})();
+$('btnTheme').onclick = () => { $('moreModal').classList.add('hidden'); $('themeModal').classList.remove('hidden'); };
+$('btnCloseTheme').onclick = () => $('themeModal').classList.add('hidden');
 
 // ---- dictionaries ----------------------------------------------------------------
 
@@ -989,13 +1023,14 @@ $('btnPickMorph').onclick = () => pickDictionary('morph');
 // ---- export and GitHub ---------------------------------------------------------
 
 $('btnMenu').onclick = () => guarded(async () => {
-  if (!state.project) return toast('Open a project first');
-  const cfg = await invoke('get_github_config');
-  $('ghRepo').value = cfg.repo_url || '';
-  $('ghBranch').value = cfg.branch || '';
-  $('ghFolder').value = cfg.folder || '';
-  $('ghToken').value = cfg.token || '';
-  showDictStates(await invoke('dictionary_settings'));
+  if (state.project) {
+    const cfg = (await invoke('get_github_config')) || {};
+    $('ghRepo').value = cfg.repo_url || '';
+    $('ghBranch').value = cfg.branch || '';
+    $('ghFolder').value = cfg.folder || '';
+    $('ghToken').value = cfg.token || '';
+  }
+  showDictStates((await invoke('dictionary_settings')) || []);
   $('moreModal').classList.remove('hidden');
 });
 $('btnCloseMore').onclick = () => $('moreModal').classList.add('hidden');

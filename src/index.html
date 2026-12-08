@@ -8,18 +8,18 @@
 </head>
 <body>
   <header class="topbar">
-    <button id="btnOpen" class="icon-btn" title="Open .tbm/.bib">Open</button>
-    <button id="btnNav" class="nav-pill">No project open</button>
-    <div class="topbar-actions">
-      <button id="btnTheme" class="icon-btn" title="Toggle Night/Sepia">Theme</button>
-      <button id="btnMenu" class="icon-btn" title="Export & GitHub">More</button>
-    </div>
+    <button id="btnNav" class="nav-title" title="Go to verse">
+      <span id="navMain" class="nav-main">The Bible Maker</span>
+      <small class="nav-sub"><span id="navProj">No project open</span><span id="navSep" class="hidden"> &middot; </span><span id="statusName"></span></small>
+    </button>
+    <div id="statusDots" class="status-dots" title="Verse status"></div>
+    <button id="btnMenu" class="icon-btn menu-btn" title="Menu" aria-label="Menu">&#8943;</button>
   </header>
 
   <input id="fileInput" type="file" accept=".tbm,.bib" hidden />
 
   <nav class="tabs">
-    <button class="tab active" data-tab="work">Work &amp; Link</button>
+    <button class="tab active" data-tab="work">Link</button>
     <button class="tab" data-tab="refs">Refs</button>
     <button class="tab" data-tab="chapter">Chapter</button>
     <button class="tab" data-tab="notes">Notes</button>
@@ -35,11 +35,7 @@
 
     <section id="tabWork" class="tab-panel hidden">
       <div class="link-bar">
-        <label class="switch" title="Associate words">
-          <input id="chkLinkMode" type="checkbox" />
-          <span class="slider"></span>
-          <span class="switch-label">Associate</span>
-        </label>
+        <span class="hint-pill">Source &harr; Work Text</span>
         <div class="card-actions">
           <button id="btnUnlink" class="small-btn invisible">Unlink</button>
           <button id="btnClearSel" class="small-btn">Clear</button>
@@ -71,9 +67,6 @@
             <button id="btnSaveEdit" class="primary-btn small">Save</button>
           </div>
         </div>
-        <div class="work-foot">
-          <button id="btnConfirm" class="primary-btn small invisible">Confirm</button>
-        </div>
       </div>
 
       <div class="card details">
@@ -88,14 +81,6 @@
         <div id="thirdBody" class="word-flow third-flow"></div>
       </div>
 
-      <div class="status-bar">
-        <div id="statusDots" class="status-dots" title="Verse status"></div>
-        <span id="statusName" class="hint-pill"></span>
-        <div class="verse-nav">
-          <button id="btnPrevVerse" class="small-btn">&lsaquo; Prev</button>
-          <button id="btnNextVerse" class="small-btn">Next &rsaquo;</button>
-        </div>
-      </div>
     </section>
 
     <section id="tabRefs" class="tab-panel hidden">
@@ -133,6 +118,20 @@
     </section>
   </main>
 
+  <div id="dock" class="dock hidden">
+    <label class="switch" title="Associate words">
+      <input id="chkLinkMode" type="checkbox" />
+      <span class="slider"></span>
+      <span class="switch-label">Associate</span>
+    </label>
+    <div class="dock-nav">
+      <button id="btnPrevVerse" class="round-btn" aria-label="Previous verse">&lsaquo;</button>
+      <span id="dockVerse" class="dock-verse">Verse</span>
+      <button id="btnNextVerse" class="round-btn" aria-label="Next verse">&rsaquo;</button>
+    </div>
+    <button id="btnConfirm" class="primary-btn dock-confirm invisible">Confirm</button>
+  </div>
+
   <div id="navModal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">
@@ -150,12 +149,21 @@
   <div id="moreModal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <strong>Export &amp; GitHub</strong>
+        <strong>Menu</strong>
         <button id="btnCloseMore" class="small-btn">Close</button>
       </div>
       <div class="more-section">
+        <div class="two-btn">
+          <button id="btnOpen" class="small-btn">Open project…</button>
+          <button id="btnTheme" class="small-btn">Theme…</button>
+        </div>
         <button id="btnExportProject" class="primary-btn full">Save .tbm / .bib Copy</button>
         <button id="btnExportUsfm" class="small-btn full">Export Current Book (.usfm)</button>
+      </div>
+      <hr />
+      <div class="more-section">
+        <strong>Help</strong>
+        <button id="btnGuide" class="small-btn full">User Guide</button>
       </div>
       <hr />
       <div class="more-section">
@@ -195,6 +203,25 @@
     </div>
   </div>
 
+  <div id="guideModal" class="modal hidden">
+    <div class="modal-card entry-card">
+      <div class="modal-head">
+        <strong>User Guide</strong>
+        <button id="btnCloseGuide" class="small-btn">Close</button>
+      </div>
+      <button id="btnTour" class="primary-btn full">Take the tour of the main screen</button>
+      <input id="guideSearch" type="search" placeholder="Search the guide…" autocapitalize="off" autocorrect="off" spellcheck="false" style="margin-top:10px" />
+      <div id="guideList" class="guide-list"></div>
+    </div>
+  </div>
+
+  <div id="themeModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><strong>Theme</strong><button id="btnCloseTheme" class="small-btn">Close</button></div>
+      <div id="themeGrid" class="theme-grid"></div>
+    </div>
+  </div>
+
   <div id="updateModal" class="modal hidden">
     <div class="modal-card entry-card">
       <div class="modal-head">
@@ -210,5 +237,6 @@
   <div id="toast" class="toast hidden"></div>
   <script src="tokenizer.js"></script>
   <script src="app.js"></script>
+  <script src="guide.js"></script>
 </body>
 </html>

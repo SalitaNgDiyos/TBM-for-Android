@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Edmund P. Valdez
+// In-app User Guide: searchable topics, "Show me" highlights, and a step-by-step tour.
+(function () {
+  const $g = id => document.getElementById(id);
+  const TOPICS = [
+    { id: 'start', title: 'Getting started', body: [
+      'The Bible Maker for Android works on the same .tbm / .bib project file as the desktop app.',
+      'Open a project from Menu (the ⋯ button) → Open project…, or tap a "Resume" button on the start screen.',
+      'The title at the top is the verse you are on. Tap it to jump to another book, chapter or verse.',
+    ], show: { sel: '#btnMenu', text: 'The Menu button: open projects, themes, dictionaries, export, GitHub and updates.' } },
+    { id: 'move', title: 'Moving between verses', body: [
+      'Use the ‹ and › buttons in the bottom bar, or swipe left and right on the verse.',
+      'Tap the title (for example "Genesis 1:2") to pick a book, chapter and verse from a list.',
+    ], show: { sel: '#btnNav', text: 'Tap the title to go to any verse.' } },
+    { id: 'status', title: 'Verse status dots', body: [
+      'The four dots at the top are the verse status: not associated, associating, needs review, associated.',
+      'Tap a dot to set the status. The app also sets it for you when you link or clear words, using the same rule as the desktop app.',
+      'The small text under the title shows the name of the current status.',
+    ], show: { sel: '#statusDots', text: 'Tap a dot to set this verse\'s status.' } },
+    { id: 'link', title: 'Linking Source words to Work Text words', body: [
+      '1. Turn on Associate in the bottom bar. (It is always off when a project opens.)',
+      '2. The next unlinked Source word is selected for you. Tap other Source words to add or remove them: one tap each.',
+      '3. Tap the Work Text words that translate it. Each tap adds or removes a word.',
+      '4. Tap Confirm (bottom right). The words become linked and the next Source word is selected.',
+      'Linked words are shown stronger, unlinked words dimmer. Only the selected word and the words linked to a tapped word are highlighted.',
+    ], show: { sel: '#dock .switch', text: 'Turn Associate on to start linking.' } },
+    { id: 'unlink', title: 'Unlinking and clearing', body: [
+      'With Associate on, tap a linked Source word and then Unlink to remove just that link.',
+      'Clear drops the words you have selected without changing any link.',
+    ], show: { sel: '#btnClearSel', text: 'Clear removes your current selection.' } },
+    { id: 'details', title: 'Word details and dictionaries', body: [
+      'With Associate off, tap any word to see its Strong\'s number, dictionary meaning and morph code in Word details.',
+      'Tap the dictionary line to open the full entry, laid out as on the PC.',
+      'Choose the dictionaries in Menu → Dictionaries. A .dct.twm file is read where it is on the phone, with no copy.',
+    ], show: { sel: '#detailsBody', text: 'Word details appear here when you tap a word.' } },
+    { id: 'zoom', title: 'Pinch to zoom', body: [
+      'Pinch two fingers on a verse panel to change the Bible text size.',
+      'Pinch on Word details or an open dictionary entry to change the dictionary text size, morph codes included.',
+      'Each size is remembered on the phone.',
+    ] },
+    { id: 'edit', title: 'Editing the Work Text', body: [
+      'Tap Edit on the Work Text panel, change the text, and tap Save. Tags such as <PF> or notes <RF>…<Rf> are kept as written.',
+      'Links stay on their words when you edit.',
+    ], show: { sel: '#btnEditToggle', text: 'Edit the Work Text here.' } },
+    { id: 'tabs', title: 'Link, Refs, Chapter and Notes', body: [
+      'Link: the working screen (Source, Work Text, Word details and the third panel).',
+      'Refs: the two reference texts for the verse.',
+      'Chapter: the whole chapter in the panel you choose, with the current verse marked. Tap a verse to go there.',
+      'Notes: your editorial comments for the verse.',
+    ], show: { sel: '.tabs', text: 'Switch screens here.' } },
+    { id: 'themes', title: 'Themes', body: [
+      'Menu → Theme… offers seven themes: Night, Sepia, Midnight Black, Forest, Dusk, Paper and Sky.',
+      'Dictionary colours are lightened automatically on the dark themes.',
+    ] },
+    { id: 'save', title: 'Saving, exporting and GitHub', body: [
+      'Your work is saved in the project file as you go, and the app keeps a backup when it opens a project.',
+      'Menu → Save .tbm / .bib Copy puts a copy where you choose. Export Current Book (.usfm) saves the book as USFM.',
+      'GitHub Book Code Commit sends the current book to the repository you set up there, in the same format as the desktop app.',
+    ] },
+    { id: 'update', title: 'Updating the app', body: [
+      'At every start the app checks for a newer version. If there is one it shows what\'s new and asks first.',
+      'Tap Download and install, then confirm in Android\'s installer. The first time, Android asks you to allow installs from TBM.',
+      'You can also check at any time in Menu → App updates → Check for updates.',
+    ] },
+    { id: 'tips', title: 'Tips', body: [
+      'The ⋯ Menu works without a project, so you can pick a theme or a dictionary before opening one.',
+      'If a verse looks wrong after linking on an older version (0.1.6), check it on the desktop app.',
+    ] },
+  ];
+
+  const TOUR = [
+    { sel: '#btnNav', text: 'This is the verse you are on. Tap it to go to another book, chapter or verse.' },
+    { sel: '#statusDots', text: 'The verse status. Tap a dot to change it.' },
+    { sel: '#btnMenu', text: 'Menu: open a project, change the theme, dictionaries, export, GitHub, updates and this guide.' },
+    { sel: '.tabs', text: 'Link is the working screen. Refs, Chapter and Notes are one tap away.' },
+    { sel: '#sourceWords', text: 'The Source text. Dim words are not linked yet; stronger words are linked.' },
+    { sel: '#workWords', text: 'Your Work Text. Words you tap here are matched with the selected Source word.' },
+    { sel: '#detailsBody', text: 'Word details: Strong\'s number, meaning and morph code for the word you tapped.' },
+    { sel: '#dock .switch', text: 'Associate: turn it on to link words.' },
+    { sel: '#dock .dock-nav', text: 'Previous and next verse.' },
+    { sel: '#btnConfirm', text: 'Confirm links the selected words. It appears when Associate is on.', force: true },
+  ];
+
+  let ring = null, tip = null;
+  function clearRing() {
+    if (ring) { ring.remove(); ring = null; }
+    if (tip) { tip.remove(); tip = null; }
+  }
+  function visible(el) {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && !el.closest('.hidden');
+  }
+  // Draws a ring around the element and a note card; returns false if the element isn't on screen.
+  function spotlight(step, buttons) {
+    clearRing();
+    const el = document.querySelector(step.sel);
+    if (!el) return false;
+    const wasInvisible = el.classList.contains('invisible');
+    if (step.force && wasInvisible) el.classList.remove('invisible');
+    if (!visible(el)) { if (step.force && wasInvisible) el.classList.add('invisible'); return false; }
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const r = el.getBoundingClientRect();
+    ring = document.createElement('div');
+    ring.className = 'guide-ring';
+    ring.style.left = (r.left - 5) + 'px';
+    ring.style.top = (r.top - 5) + 'px';
+    ring.style.width = (r.width + 10) + 'px';
+    ring.style.height = (r.height + 10) + 'px';
+    document.body.appendChild(ring);
+    tip = document.createElement('div');
+    tip.className = 'guide-tip';
+    const txt = document.createElement('div');
+    txt.textContent = step.text;
+    tip.appendChild(txt);
+    const row = document.createElement('div');
+    row.className = 'guide-tip-actions';
+    for (const b of buttons) {
+      const btn = document.createElement('button');
+      btn.className = b.primary ? 'primary-btn small' : 'small-btn';
+      btn.textContent = b.label;
+      btn.onclick = () => {
+        if (step.force && wasInvisible) el.classList.add('invisible');
+        b.onclick();
+      };
+      row.appendChild(btn);
+    }
+    tip.appendChild(row);
+    // note card goes on the side of the screen away from the highlighted item
+    tip.style[r.top > window.innerHeight / 2 ? 'top' : 'bottom'] = '84px';
+    document.body.appendChild(tip);
+    return true;
+  }
+
+  function showMe(t) {
+    $g('guideModal').classList.add('hidden');
+    $g('moreModal').classList.add('hidden');
+    const project = document.getElementById('dock') && !document.getElementById('dock').classList.contains('hidden');
+    if (!t.show || !spotlight(t.show, [{ label: 'Back to guide', onclick: () => { clearRing(); $g('guideModal').classList.remove('hidden'); } }, { label: 'Done', primary: true, onclick: clearRing }])) {
+      clearRing();
+      $g('guideModal').classList.remove('hidden');
+      window.toast && window.toast(project ? 'That item is not on this screen. Open the Link tab first.' : 'Open a project first, then tap Show me.', 3500);
+    }
+  }
+
+  function startTour() {
+    $g('guideModal').classList.add('hidden');
+    $g('moreModal').classList.add('hidden');
+    if (!document.querySelector('#dock:not(.hidden)')) {
+      $g('guideModal').classList.remove('hidden');
+      window.toast && window.toast('Open a project first. The tour points at the real screen.', 3500);
+      return;
+    }
+    let i = 0;
+    const go = dir => {
+      i += dir;
+      while (i >= 0 && i < TOUR.length) {
+        const buttons = [];
+        if (i > 0) buttons.push({ label: 'Back', onclick: () => go(-1) });
+        buttons.push(i < TOUR.length - 1 ? { label: 'Next (' + (i + 1) + '/' + TOUR.length + ')', primary: true, onclick: () => go(1) } : { label: 'Done', primary: true, onclick: clearRing });
+        buttons.push({ label: 'Stop', onclick: clearRing });
+        if (spotlight(TOUR[i], buttons)) return;
+        i += dir || 1;
+      }
+      clearRing();
+    };
+    window.scrollTo(0, 0);
+    go(0);
+  }
+
+  function render(filter) {
+    const list = $g('guideList');
+    list.innerHTML = '';
+    const q = (filter || '').trim().toLowerCase();
+    let n = 0;
+    for (const t of TOPICS) {
+      const hay = (t.title + ' ' + t.body.join(' ')).toLowerCase();
+      if (q && !hay.includes(q)) continue;
+      n++;
+      const det = document.createElement('details');
+      det.className = 'guide-topic';
+      if (q) det.open = true;
+      const sum = document.createElement('summary');
+      sum.textContent = t.title;
+      det.appendChild(sum);
+      for (const line of t.body) {
+        const p = document.createElement('p');
+        p.textContent = line;
+        det.appendChild(p);
+      }
+      if (t.show) {
+        const b = document.createElement('button');
+        b.className = 'small-btn';
+        b.textContent = 'Show me';
+        b.onclick = () => showMe(t);
+        det.appendChild(b);
+      }
+      list.appendChild(det);
+    }
+    if (!n) list.innerHTML = '<p class="muted">Nothing found. Try another word.</p>';
+  }
+
+  $g('btnGuide').onclick = () => {
+    $g('moreModal').classList.add('hidden');
+    $g('guideSearch').value = '';
+    render('');
+    $g('guideModal').classList.remove('hidden');
+  };
+  $g('btnCloseGuide').onclick = () => { clearRing(); $g('guideModal').classList.add('hidden'); };
+  $g('guideSearch').oninput = e => render(e.target.value);
+  $g('btnTour').onclick = startTour;
+})();

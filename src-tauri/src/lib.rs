@@ -1,15 +1,34 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Edmund P. Valdez
+mod tbm;
+
+use crate::tbm::*;
 use base64::Engine;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
 
 struct AppState {
     db_path: Mutex<Option<PathBuf>>,
     project_name: Mutex<String>,
+}
+
+#[derive(Serialize)]
+struct ChapterInfo {
+    number: i32,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct BookInfo {
+    book_id: i32,
+    name: String,
+    chapters: Vec<ChapterInfo>,
 }
 
 #[derive(Serialize)]
@@ -19,30 +38,27 @@ struct ProjectSummary {
     versification: String,
     work2_enabled: bool,
     active_work: i32,
+    tokenizer_version: i32,
     books: Vec<BookInfo>,
     initial_ref: String,
-}
-
-#[derive(Serialize, Clone)]
-struct BookInfo {
-    book_id: i32,
-    name: String,
-    chapters: Vec<i32>,
+    /// Set when an older copy of this project on the phone was kept aside.
+    backup_note: String,
 }
 
 #[derive(Serialize)]
 struct VerseSummaryItem {
     pare_id: String,
-    book: i32,
-    chapter: i32,
     verse: i32,
+    label: String,
     status: i32,
-    preview: String,
 }
 
 #[derive(Serialize)]
 struct VerseData {
     pare_id: String,
+    book_name: String,
+    chapter_label: String,
+    label: String,
     source: String,
     work_text: String,
     ref1: String,
@@ -52,12 +68,13 @@ struct VerseData {
     comments: String,
     work2_enabled: bool,
     active_work: i32,
+    tokenizer_version: i32,
 }
 
 #[derive(Serialize)]
 struct ChapterLine {
     pare_id: String,
-    verse: i32,
+    label: String,
     text: String,
     source: String,
     status: i32,
@@ -65,205 +82,194 @@ struct ChapterLine {
 
 #[derive(Serialize, Deserialize)]
 struct GitHubConfig {
-    owner: String,
-    repo: String,
+    repo_url: String,
     branch: String,
     folder: String,
     token: String,
 }
 
-fn book_name(id: i32) -> &'static str {
-    match id {
-        1 => "Genesis", 2 => "Exodus", 3 => "Leviticus", 4 => "Numbers", 5 => "Deuteronomy",
-        6 => "Joshua", 7 => "Judges", 8 => "Ruth", 9 => "1 Samuel", 10 => "2 Samuel",
-        11 => "1 Kings", 12 => "2 Kings", 13 => "1 Chronicles", 14 => "2 Chronicles",
-        15 => "Ezra", 16 => "Nehemiah", 17 => "Esther", 18 => "Job", 19 => "Psalms",
-        20 => "Proverbs", 21 => "Ecclesiastes", 22 => "Song of Solomon", 23 => "Isaiah",
-        24 => "Jeremiah", 25 => "Lamentations", 26 => "Ezekiel", 27 => "Daniel",
-        28 => "Hosea", 29 => "Joel", 30 => "Amos", 31 => "Obadiah", 32 => "Jonah",
-        33 => "Micah", 34 => "Nahum", 35 => "Habakkuk", 36 => "Zephaniah",
-        37 => "Haggai", 38 => "Zechariah", 39 => "Malachi",
-        40 => "Matthew", 41 => "Mark", 42 => "Luke", 43 => "John", 44 => "Acts",
-        45 => "Romans", 46 => "1 Corinthians", 47 => "2 Corinthians", 48 => "Galatians",
-        49 => "Ephesians", 50 => "Philippians", 51 => "Colossians",
-        52 => "1 Thessalonians", 53 => "2 Thessalonians", 54 => "1 Timothy", 55 => "2 Timothy",
-        56 => "Titus", 57 => "Philemon", 58 => "Hebrews", 59 => "James",
-        60 => "1 Peter", 61 => "2 Peter", 62 => "1 John", 63 => "2 John",
-        64 => "3 John", 65 => "Jude", 66 => "Revelation",
-        67 => "Tobit", 68 => "Judith", 69 => "Additions to Esther", 70 => "Wisdom",
-        71 => "Sirach", 72 => "Baruch", 73 => "Letter of Jeremiah",
-        74 => "Prayer of Azariah", 75 => "Susanna", 76 => "Bel and the Dragon",
-        77 => "1 Maccabees", 78 => "2 Maccabees", 79 => "1 Esdras",
-        80 => "Prayer of Manasseh", 81 => "Psalm 151", 82 => "3 Maccabees",
-        83 => "2 Esdras", 84 => "4 Maccabees", 85 => "Odes", 86 => "Psalms of Solomon",
-        _ => "Book",
-    }
+fn now_stamp() -> String {
+    utc_stamp(SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
 }
 
-fn usfm_code(id: i32) -> &'static str {
-    match id {
-        1 => "GEN", 2 => "EXO", 3 => "LEV", 4 => "NUM", 5 => "DEU", 6 => "JOS", 7 => "JDG",
-        8 => "RUT", 9 => "1SA", 10 => "2SA", 11 => "1KI", 12 => "2KI", 13 => "1CH", 14 => "2CH",
-        15 => "EZR", 16 => "NEH", 17 => "EST", 18 => "JOB", 19 => "PSA", 20 => "PRO", 21 => "ECC",
-        22 => "SNG", 23 => "ISA", 24 => "JER", 25 => "LAM", 26 => "EZK", 27 => "DAN", 28 => "HOS",
-        29 => "JOL", 30 => "AMO", 31 => "OBA", 32 => "JON", 33 => "MIC", 34 => "NAM", 35 => "HAB",
-        36 => "ZEP", 37 => "HAG", 38 => "ZEC", 39 => "MAL", 40 => "MAT", 41 => "MRK", 42 => "LUK",
-        43 => "JHN", 44 => "ACT", 45 => "ROM", 46 => "1CO", 47 => "2CO", 48 => "GAL", 49 => "EPH",
-        50 => "PHP", 51 => "COL", 52 => "1TH", 53 => "2TH", 54 => "1TI", 55 => "2TI", 56 => "TIT",
-        57 => "PHM", 58 => "HEB", 59 => "JAS", 60 => "1PE", 61 => "2PE", 62 => "1JN", 63 => "2JN",
-        64 => "3JN", 65 => "JUD", 66 => "REV",
-        _ => "XXA",
-    }
-}
-
-fn parse_ref(s: &str) -> Option<(i32, i32, i32)> {
-    let mut parts = s.split(',');
-    let b = parts.next()?.trim().parse::<i32>().ok()?;
-    let c = parts.next()?.trim().parse::<i32>().ok()?;
-    let v = parts.next()?.trim().parse::<i32>().ok()?;
-    Some((b, c, v))
-}
-
-fn strip_tags(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut in_tag = false;
-    for ch in raw.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    out
-}
-
-fn read_info(conn: &Connection, key: &str) -> String {
-    conn.query_row("SELECT valor FROM info WHERE id = ?1", params![key], |r| r.get::<_, String>(0))
-        .optional()
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-}
-
-fn write_info(conn: &Connection, key: &str, val: &str) -> Result<(), String> {
-    conn.execute(
-        "INSERT OR REPLACE INTO info (id, valor) VALUES (?1, ?2)",
-        params![key, val],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+fn current_path(state: &State<AppState>) -> Result<PathBuf, String> {
+    let guard = state.db_path.lock().map_err(|_| "lock poisoned".to_string())?;
+    guard.clone().ok_or_else(|| "No project is currently open".to_string())
 }
 
 fn open_conn(state: &State<AppState>) -> Result<Connection, String> {
-    let guard = state.db_path.lock().map_err(|_| "lock poisoned".to_string())?;
-    let path = guard.as_ref().ok_or_else(|| "No project is currently open".to_string())?;
-    Connection::open(path).map_err(|e| e.to_string())
+    let path = current_path(state)?;
+    let conn = Connection::open(path).map_err(|e| e.to_string())?;
+    conn.busy_timeout(std::time::Duration::from_secs(3)).map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+
+fn app_dir(app: &AppHandle, sub: &str) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join(sub);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn token_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("github_token"))
+}
+
+fn read_token(app: &AppHandle) -> String {
+    token_file(app)
+        .ok()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn write_token(app: &AppHandle, token: &str) -> Result<(), String> {
+    let p = token_file(app)?;
+    if token.trim().is_empty() {
+        let _ = fs::remove_file(p);
+        Ok(())
+    } else {
+        fs::write(p, token.trim()).map_err(|e| e.to_string())
+    }
 }
 
 fn build_project_summary(conn: &Connection, path: &Path, name: &str) -> Result<ProjectSummary, String> {
-    let versification = read_info(conn, "versificacao");
-    let work2_enabled = read_info(conn, "projeto.destino2") == "1";
-    let active_work = if work2_enabled && read_info(conn, "projeto.destino_ativo").trim() == "2" {
-        2
-    } else {
-        1
-    };
-
-    let mut stmt = conn
-        .prepare("SELECT pare_id FROM pares")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
+    let ctx = read_context(conn);
+    let mut stmt = conn.prepare("SELECT pare_id FROM pares ORDER BY rowid").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
 
     let mut book_map: BTreeMap<i32, BTreeMap<i32, ()>> = BTreeMap::new();
     let mut first_ref = String::new();
     for row in rows.flatten() {
-        if let Some((b, c, _v)) = parse_ref(&row) {
+        if let Some((b, c, _)) = parse_ref(&row) {
             if first_ref.is_empty() {
                 first_ref = row.clone();
             }
             book_map.entry(b).or_default().insert(c, ());
         }
     }
-
-    let last_ref = read_info(conn, "ultimo.versiculo");
-    let initial_ref = if !last_ref.is_empty() && parse_ref(&last_ref).is_some() {
-        last_ref
-    } else if !first_ref.is_empty() {
-        first_ref
-    } else {
-        "1,1,1".to_string()
+    let exists = |r: &str| -> bool {
+        conn.query_row("SELECT 1 FROM pares WHERE pare_id = ?1", params![r], |_| Ok(()))
+            .is_ok()
     };
+    let mut initial_ref = read_info(conn, KEY_MOBILE_LAST_VERSE);
+    if initial_ref.is_empty() {
+        initial_ref = read_info(conn, OLD_KEY_LAST_VERSE);
+    }
+    if parse_ref(&initial_ref).is_none() || !exists(&initial_ref) {
+        initial_ref = if first_ref.is_empty() { "1,1,1".to_string() } else { first_ref };
+    }
 
-    let books = book_map
+    let mut books: Vec<BookInfo> = book_map
         .into_iter()
         .map(|(book_id, chaps)| BookInfo {
             book_id,
-            name: book_name(book_id).to_string(),
-            chapters: chaps.into_keys().collect(),
+            name: display_book_name(&ctx.versification, book_id),
+            chapters: chaps
+                .into_keys()
+                .map(|c| ChapterInfo { number: c, label: chapter_label(&ctx.versification, book_id, c) })
+                .collect(),
         })
         .collect();
+    books.sort_by_key(|b| book_sort_rank(&ctx.versification, b.book_id));
 
     Ok(ProjectSummary {
         name: name.to_string(),
         path: path.to_string_lossy().to_string(),
-        versification,
-        work2_enabled,
-        active_work,
+        versification: ctx.versification,
+        work2_enabled: ctx.work2_enabled,
+        active_work: ctx.active_work,
+        tokenizer_version: ctx.tokenizer_version,
         books,
         initial_ref,
+        backup_note: String::new(),
     })
 }
 
-fn projects_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let base = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?;
-    let dir = base.join("projects");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+fn same_file_contents(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(ma), Ok(mb)) if ma.len() == mb.len() => fs::read(a).ok() == fs::read(b).ok(),
+        _ => false,
+    }
 }
 
-fn exports_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let base = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?;
-    let dir = base.join("exports");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+/// Before a project on the phone is replaced by a newly opened file of the same
+/// name, keep the phone copy (it may hold edits made on the phone). The three
+/// newest copies per project are kept.
+fn keep_phone_copy(app: &AppHandle, dest: &Path) -> Result<String, String> {
+    let backups = app_dir(app, "backups")?;
+    let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("project").to_string();
+    let ext = dest.extension().and_then(|s| s.to_str()).unwrap_or("tbm").to_string();
+    let name = format!("{}_phone-copy_{}UTC.{}", stem, now_stamp(), ext);
+    fs::copy(dest, backups.join(&name)).map_err(|e| format!("Could not keep the phone copy: {}", e))?;
+    let prefix = format!("{}_phone-copy_", stem);
+    let mut old: Vec<PathBuf> = fs::read_dir(&backups)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).map_or(false, |n| n.starts_with(&prefix)))
+        .collect();
+    old.sort();
+    while old.len() > 3 {
+        let _ = fs::remove_file(old.remove(0));
+    }
+    Ok(name)
 }
 
-#[tauri::command]
+fn activate(state: &State<AppState>, dest: &Path, name: &str, backup: String) -> Result<ProjectSummary, String> {
+    let conn = Connection::open(dest).map_err(|e| e.to_string())?;
+    let mut summary = build_project_summary(&conn, dest, name)
+        .map_err(|e| format!("This file is not a The Bible Maker / iBiblia project: {}", e))?;
+    if !backup.is_empty() {
+        summary.backup_note = format!(
+            "The earlier phone copy of {} was kept as {} (in case it had edits made on the phone).",
+            name, backup
+        );
+    }
+    *state.db_path.lock().map_err(|_| "lock poisoned".to_string())? = Some(dest.to_path_buf());
+    *state.project_name.lock().map_err(|_| "lock poisoned".to_string())? = name.to_string();
+    Ok(summary)
+}
+
+/// Opens a project file. Files picked from the phone are copied into the app's
+/// own projects folder first (a 70 MB project is copied file to file, never
+/// through memory).
+#[tauri::command(async)]
 fn open_project_file(
     app: AppHandle,
     state: State<AppState>,
     source_path: String,
+    display_name: Option<String>,
+    remove_source: Option<bool>,
 ) -> Result<ProjectSummary, String> {
-    let src = Path::new(&source_path);
-    if !src.exists() {
+    let src = PathBuf::from(&source_path);
+    if !src.is_file() {
         return Err(format!("File not found: {}", source_path));
     }
-    let file_name = src
-        .file_name()
+    let file_name = display_name
+        .as_deref()
+        .and_then(|n| Path::new(n).file_name())
+        .or_else(|| src.file_name())
         .and_then(|s| s.to_str())
         .unwrap_or("project.tbm")
         .to_string();
-    let dest = projects_dir(&app)?.join(&file_name);
+    let dest = app_dir(&app, "projects")?.join(&file_name);
+    let mut backup = String::new();
     if src != dest {
-        fs::copy(src, &dest).map_err(|e| format!("Failed to copy project: {}", e))?;
+        if dest.exists() && !same_file_contents(&src, &dest) {
+            backup = keep_phone_copy(&app, &dest)?;
+        }
+        fs::copy(&src, &dest).map_err(|e| format!("Failed to copy project: {}", e))?;
+        if remove_source.unwrap_or(false) {
+            let _ = fs::remove_file(&src);
+        }
     }
-    let conn = Connection::open(&dest).map_err(|e| e.to_string())?;
-    let summary = build_project_summary(&conn, &dest, &file_name)?;
-    *state.db_path.lock().map_err(|_| "lock poisoned".to_string())? = Some(dest);
-    *state.project_name.lock().map_err(|_| "lock poisoned".to_string())? = file_name;
-    Ok(summary)
+    activate(&state, &dest, &file_name, backup)
 }
 
-#[tauri::command]
+/// Fallback for small files when the Android picker is not available.
+#[tauri::command(async)]
 fn import_project_bytes(
     app: AppHandle,
     state: State<AppState>,
@@ -278,28 +284,26 @@ fn import_project_bytes(
         .and_then(|s| s.to_str())
         .unwrap_or("project.tbm")
         .to_string();
-    let dest = projects_dir(&app)?.join(&clean_name);
+    let dest = app_dir(&app, "projects")?.join(&clean_name);
+    let mut backup = String::new();
+    if dest.exists() && fs::read(&dest).ok().as_deref() != Some(raw.as_slice()) {
+        backup = keep_phone_copy(&app, &dest)?;
+    }
     fs::write(&dest, &raw).map_err(|e| format!("Failed to save project: {}", e))?;
-    let conn = Connection::open(&dest).map_err(|e| e.to_string())?;
-    let summary = build_project_summary(&conn, &dest, &clean_name)?;
-    *state.db_path.lock().map_err(|_| "lock poisoned".to_string())? = Some(dest);
-    *state.project_name.lock().map_err(|_| "lock poisoned".to_string())? = clean_name;
-    Ok(summary)
+    activate(&state, &dest, &clean_name, backup)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_recent_projects(app: AppHandle) -> Result<Vec<String>, String> {
-    let dir = projects_dir(&app)?;
+    let dir = app_dir(&app, "projects")?;
     let mut out = Vec::new();
-    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        if let Ok(e) = entry {
-            let p = e.path();
-            if p.is_file() {
-                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
-                    let low = name.to_lowercase();
-                    if low.ends_with(".tbm") || low.ends_with(".bib") {
-                        out.push(p.to_string_lossy().to_string());
-                    }
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                let low = name.to_lowercase();
+                if low.ends_with(".tbm") || low.ends_with(".bib") {
+                    out.push(p.to_string_lossy().to_string());
                 }
             }
         }
@@ -308,56 +312,56 @@ fn list_recent_projects(app: AppHandle) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-#[tauri::command]
-fn list_chapter_verses(
-    state: State<AppState>,
-    book_id: i32,
-    chapter: i32,
-) -> Result<Vec<VerseSummaryItem>, String> {
-    let conn = open_conn(&state)?;
-    let prefix = format!("{},{},%", book_id, chapter);
-    let mut stmt = conn
-        .prepare("SELECT pare_id, pare_situacao, pare_texto_destino FROM pares WHERE pare_id LIKE ?1")
-        .map_err(|e| e.to_string())?;
+fn chapter_rows(conn: &Connection, book_id: i32, chapter: i32, cols: &str) -> Result<Vec<(i32, Vec<String>, i32, String)>, String> {
+    let sql = format!(
+        "SELECT pare_id, pare_situacao, {} FROM pares WHERE pare_id LIKE ?1",
+        cols
+    );
+    let ncols = cols.split(',').count();
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![prefix], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<i32>>(1)?.unwrap_or(0),
-                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-            ))
+        .query_map(params![format!("{},{},%", book_id, chapter)], |r| {
+            let id: String = r.get(0)?;
+            let st: i32 = r.get::<_, Option<i32>>(1)?.unwrap_or(0);
+            let mut texts = Vec::with_capacity(ncols);
+            for i in 0..ncols {
+                texts.push(r.get::<_, Option<String>>(2 + i)?.unwrap_or_default());
+            }
+            Ok((id, st, texts))
         })
         .map_err(|e| e.to_string())?;
-
-    let mut list = Vec::new();
+    let mut out = Vec::new();
     for row in rows.flatten() {
         if let Some((b, c, v)) = parse_ref(&row.0) {
             if b == book_id && c == chapter {
-                list.push(VerseSummaryItem {
-                    pare_id: row.0,
-                    book: b,
-                    chapter: c,
-                    verse: v,
-                    status: row.1,
-                    preview: strip_tags(&row.2),
-                });
+                out.push((v, row.2, row.1, row.0));
             }
         }
     }
-    list.sort_by_key(|x| x.verse);
-    Ok(list)
+    out.sort_by_key(|x| x.0);
+    Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+fn list_chapter_verses(state: State<AppState>, book_id: i32, chapter: i32) -> Result<Vec<VerseSummaryItem>, String> {
+    let conn = open_conn(&state)?;
+    let ctx = read_context(&conn);
+    Ok(chapter_rows(&conn, book_id, chapter, "pare_id")?
+        .into_iter()
+        .map(|(v, _, st, id)| VerseSummaryItem {
+            pare_id: id,
+            verse: v,
+            label: verse_label(&ctx.versification, book_id, chapter, v),
+            status: st,
+        })
+        .collect())
+}
+
+#[tauri::command(async)]
 fn get_verse(state: State<AppState>, pare_id: String) -> Result<VerseData, String> {
     let conn = open_conn(&state)?;
-    let work2_enabled = read_info(&conn, "projeto.destino2") == "1";
-    let active_work = if work2_enabled && read_info(&conn, "projeto.destino_ativo").trim() == "2" {
-        2
-    } else {
-        1
-    };
-
+    let ctx = read_context(&conn);
+    let (b, c, v) = parse_ref(&pare_id).ok_or_else(|| format!("Bad verse reference {}", pare_id))?;
     let row = conn
         .query_row(
             "SELECT pare_texto_origem, pare_texto_destino, pare_texto_consulta1, pare_texto_consulta2, pare_pares, pare_situacao, pare_comentarios FROM pares WHERE pare_id = ?1",
@@ -365,6 +369,9 @@ fn get_verse(state: State<AppState>, pare_id: String) -> Result<VerseData, Strin
             |r| {
                 Ok(VerseData {
                     pare_id: pare_id.clone(),
+                    book_name: display_book_name(&ctx.versification, b),
+                    chapter_label: chapter_label(&ctx.versification, b, c),
+                    label: verse_label(&ctx.versification, b, c, v),
                     source: r.get::<_, Option<String>>(0)?.unwrap_or_default(),
                     work_text: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                     ref1: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
@@ -372,337 +379,345 @@ fn get_verse(state: State<AppState>, pare_id: String) -> Result<VerseData, Strin
                     pairs: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
                     status: r.get::<_, Option<i32>>(5)?.unwrap_or(0),
                     comments: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
-                    work2_enabled,
-                    active_work,
+                    work2_enabled: ctx.work2_enabled,
+                    active_work: ctx.active_work,
+                    tokenizer_version: ctx.tokenizer_version,
                 })
             },
         )
         .map_err(|e| e.to_string())?;
-
-    let _ = write_info(&conn, "ultimo.versiculo", &pare_id);
+    let _ = write_info(&conn, KEY_MOBILE_LAST_VERSE, &pare_id);
     Ok(row)
 }
 
-#[tauri::command]
-fn save_verse_text(
-    state: State<AppState>,
-    pare_id: String,
-    work_text: String,
-) -> Result<(), String> {
-    let conn = open_conn(&state)?;
-    conn.execute(
-        "UPDATE pares SET pare_texto_destino = ?1 WHERE pare_id = ?2",
-        params![work_text, pare_id],
-    )
+/// Saves the Work Text. The word links are saved in the same step: the app
+/// renumbers them for the new text, because a link points at the n-th piece
+/// of the verse and editing the text moves the pieces.
+#[tauri::command(async)]
+fn save_verse_text(state: State<AppState>, pare_id: String, work_text: String, pairs: Option<String>) -> Result<(), String> {
+    let mut conn = open_conn(&state)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let old: String = tx
+        .query_row("SELECT pare_texto_destino FROM pares WHERE pare_id = ?1", params![pare_id], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    if old == work_text {
+        return Ok(());
+    }
+    match &pairs {
+        Some(p) => tx.execute(
+            "UPDATE pares SET pare_texto_destino = ?1, pare_pares = ?2 WHERE pare_id = ?3",
+            params![work_text, p, pare_id],
+        ),
+        None => tx.execute(
+            "UPDATE pares SET pare_texto_destino = ?1 WHERE pare_id = ?2",
+            params![work_text, pare_id],
+        ),
+    }
     .map_err(|e| e.to_string())?;
-    Ok(())
+    record_change(&tx, &pare_id, "Work text", &old, &work_text)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn save_verse_pairs(
-    state: State<AppState>,
-    pare_id: String,
-    pairs: String,
-    status: Option<i32>,
-) -> Result<(), String> {
+#[tauri::command(async)]
+fn save_verse_pairs(state: State<AppState>, pare_id: String, pairs: String, status: Option<i32>) -> Result<(), String> {
     let conn = open_conn(&state)?;
-    if let Some(st) = status {
-        conn.execute(
+    match status {
+        Some(st) => conn.execute(
             "UPDATE pares SET pare_pares = ?1, pare_situacao = ?2 WHERE pare_id = ?3",
             params![pairs, st, pare_id],
-        )
-        .map_err(|e| e.to_string())?;
-    } else {
-        conn.execute(
-            "UPDATE pares SET pare_pares = ?1 WHERE pare_id = ?2",
-            params![pairs, pare_id],
-        )
-        .map_err(|e| e.to_string())?;
+        ),
+        None => conn.execute("UPDATE pares SET pare_pares = ?1 WHERE pare_id = ?2", params![pairs, pare_id]),
     }
-    Ok(())
-}
-
-#[tauri::command]
-fn set_verse_status(
-    state: State<AppState>,
-    pare_id: String,
-    status: i32,
-) -> Result<(), String> {
-    let conn = open_conn(&state)?;
-    conn.execute(
-        "UPDATE pares SET pare_situacao = ?1 WHERE pare_id = ?2",
-        params![status, pare_id],
-    )
     .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-#[tauri::command]
-fn save_verse_comments(
-    state: State<AppState>,
-    pare_id: String,
-    comments: String,
-) -> Result<(), String> {
+#[tauri::command(async)]
+fn set_verse_status(state: State<AppState>, pare_id: String, status: i32) -> Result<(), String> {
     let conn = open_conn(&state)?;
-    conn.execute(
-        "UPDATE pares SET pare_comentarios = ?1 WHERE pare_id = ?2",
-        params![comments, pare_id],
-    )
-    .map_err(|e| e.to_string())?;
+    conn.execute("UPDATE pares SET pare_situacao = ?1 WHERE pare_id = ?2", params![status, pare_id])
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-#[tauri::command]
-fn get_chapter_view(
-    state: State<AppState>,
-    book_id: i32,
-    chapter: i32,
-    panel: String,
-) -> Result<Vec<ChapterLine>, String> {
+#[tauri::command(async)]
+fn save_verse_comments(state: State<AppState>, pare_id: String, comments: String) -> Result<(), String> {
+    let mut conn = open_conn(&state)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let old: String = tx
+        .query_row("SELECT pare_comentarios FROM pares WHERE pare_id = ?1", params![pare_id], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    if old == comments {
+        return Ok(());
+    }
+    tx.execute("UPDATE pares SET pare_comentarios = ?1 WHERE pare_id = ?2", params![comments, pare_id])
+        .map_err(|e| e.to_string())?;
+    record_change(&tx, &pare_id, "Comments", &old, &comments)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn get_chapter_view(state: State<AppState>, book_id: i32, chapter: i32, panel: String) -> Result<Vec<ChapterLine>, String> {
     let conn = open_conn(&state)?;
-    let prefix = format!("{},{},%", book_id, chapter);
+    let ctx = read_context(&conn);
     let col = match panel.as_str() {
         "source" => "pare_texto_origem",
         "ref1" => "pare_texto_consulta1",
         "ref2" => "pare_texto_consulta2",
         _ => "pare_texto_destino",
     };
-    let sql = format!(
-        "SELECT pare_id, {}, pare_texto_origem, pare_situacao FROM pares WHERE pare_id LIKE ?1",
-        col
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params![prefix], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                r.get::<_, Option<i32>>(3)?.unwrap_or(0),
-            ))
+    Ok(chapter_rows(&conn, book_id, chapter, &format!("{}, pare_texto_origem", col))?
+        .into_iter()
+        .map(|(v, mut texts, st, id)| ChapterLine {
+            pare_id: id,
+            label: verse_label(&ctx.versification, book_id, chapter, v),
+            source: texts.pop().unwrap_or_default(),
+            text: texts.pop().unwrap_or_default(),
+            status: st,
         })
-        .map_err(|e| e.to_string())?;
+        .collect())
+}
 
-    let mut lines = Vec::new();
-    for row in rows.flatten() {
-        if let Some((b, c, v)) = parse_ref(&row.0) {
-            if b == book_id && c == chapter {
-                lines.push(ChapterLine {
-                    pare_id: row.0,
-                    verse: v,
-                    text: row.1,
-                    source: row.2,
-                    status: row.3,
-                });
-            }
-        }
+fn stamped_name(name: &str) -> String {
+    let p = Path::new(name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("project");
+    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("tbm");
+    format!("{}_{}UTC.{}", stem, now_stamp(), ext)
+}
+
+#[tauri::command(async)]
+fn prepare_export_project(app: AppHandle, state: State<AppState>) -> Result<(String, String), String> {
+    let src = current_path(&state)?;
+    let name = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+    let out_name = stamped_name(&name);
+    let out = app_dir(&app, "exports")?.join(&out_name);
+    {
+        // Make sure everything is written into the main file before copying.
+        let conn = Connection::open(&src).map_err(|e| e.to_string())?;
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
-    lines.sort_by_key(|x| x.verse);
-    Ok(lines)
+    fs::copy(&src, &out).map_err(|e| e.to_string())?;
+    Ok((out.to_string_lossy().to_string(), out_name))
 }
 
-#[tauri::command]
-fn prepare_export_project(
-    app: AppHandle,
-    state: State<AppState>,
-) -> Result<(String, String), String> {
-    let guard = state.db_path.lock().map_err(|_| "lock poisoned".to_string())?;
-    let src = guard.as_ref().ok_or_else(|| "No project open".to_string())?;
-    let name = state
-        .project_name
-        .lock()
-        .map_err(|_| "lock poisoned".to_string())?
-        .clone();
-    let out = exports_dir(&app)?.join(&name);
-    fs::copy(src, &out).map_err(|e| e.to_string())?;
-    Ok((out.to_string_lossy().to_string(), name))
-}
-
-#[tauri::command]
-fn export_usfm_book(
-    app: AppHandle,
-    state: State<AppState>,
-    book_id: i32,
-) -> Result<(String, String), String> {
+/// One book as USFM, with the printed verse numbers of the project's layout
+/// (Brenton "\v 50a"), notes as \f, headings as \s1 and <CM> as \p.
+#[tauri::command(async)]
+fn export_usfm_book(app: AppHandle, state: State<AppState>, book_id: i32) -> Result<(String, String), String> {
     let conn = open_conn(&state)?;
-    let prefix = format!("{},%", book_id);
+    let ctx = read_context(&conn);
     let mut stmt = conn
         .prepare("SELECT pare_id, pare_texto_destino FROM pares WHERE pare_id LIKE ?1")
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![prefix], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-            ))
+        .query_map(params![format!("{},%", book_id)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default()))
         })
         .map_err(|e| e.to_string())?;
-
     let mut by_chap: BTreeMap<i32, Vec<(i32, String)>> = BTreeMap::new();
     for row in rows.flatten() {
         if let Some((b, c, v)) = parse_ref(&row.0) {
             if b == book_id {
-                by_chap.entry(c).or_default().push((v, strip_tags(&row.1)));
+                by_chap.entry(c).or_default().push((v, row.1));
             }
         }
     }
-
     let code = usfm_code(book_id);
-    let bname = book_name(book_id);
-    let mut usfm = format!("\\id {}\n\\h {}\n\\mt1 {}\n", code, bname, bname);
+    let bname = display_book_name(&ctx.versification, book_id);
+    let mut usfm = format!("\\id {}\n\\usfm 3.0\n\\h {}\n\\toc1 {}\n\\mt1 {}\n", code, bname, bname, bname);
     for (chap, mut verses) in by_chap {
         verses.sort_by_key(|x| x.0);
+        if chap == 0 {
+            // Sirach prologue: introduction paragraphs before chapter 1.
+            for (_, raw) in verses {
+                let (_, body) = verse_to_usfm(&raw);
+                if !body.is_empty() {
+                    usfm.push_str(&format!("\\ip {}\n", body.replace("\n\\p\n", "\n\\ip ")));
+                }
+            }
+            continue;
+        }
         usfm.push_str(&format!("\\c {}\n\\p\n", chap));
-        for (v, txt) in verses {
-            let clean = txt.trim();
-            if !clean.is_empty() {
-                usfm.push_str(&format!("\\v {} {}\n", v, clean));
+        for (v, raw) in verses {
+            let (headings, body) = verse_to_usfm(&raw);
+            for h in headings {
+                usfm.push_str(&format!("\\s1 {}\n\\p\n", h));
+            }
+            if !body.is_empty() {
+                usfm.push_str(&format!(
+                    "\\v {} {}\n",
+                    verse_label(&ctx.versification, book_id, chap, v),
+                    body
+                ));
             }
         }
     }
-
-    let file_name = format!("{:02}_{}.usfm", book_id, code);
-    let out = exports_dir(&app)?.join(&file_name);
+    let file_name = format!("{:02}_{}_{}UTC.usfm", book_id, code, now_stamp());
+    let out = app_dir(&app, "exports")?.join(&file_name);
     fs::write(&out, usfm).map_err(|e| e.to_string())?;
     Ok((out.to_string_lossy().to_string(), file_name))
 }
 
-#[tauri::command]
-fn get_github_config(state: State<AppState>) -> Result<GitHubConfig, String> {
-    let conn = open_conn(&state)?;
-    let repo_url = read_info(&conn, "github.repo");
-    let mut owner = read_info(&conn, "github.owner");
-    let mut repo = read_info(&conn, "github.name");
-    if owner.is_empty() && repo_url.contains("github.com/") {
-        let tail = repo_url.split("github.com/").nth(1).unwrap_or("");
-        let parts: Vec<&str> = tail.trim_end_matches(".git").split('/').collect();
-        if parts.len() >= 2 {
-            owner = parts[0].to_string();
-            repo = parts[1].to_string();
-        }
+/// Moves settings written by TBM for Android 0.1.0-0.1.6 to the desktop's keys,
+/// and the access token out of the project file into the phone's private
+/// storage (a token inside the .tbm went along with every exported copy).
+fn migrate_old_github_settings(app: &AppHandle, conn: &Connection) -> Result<(), String> {
+    let old = |k: &str| read_info(conn, k).trim().to_string();
+    let token = old("github.mobile_token");
+    if !token.is_empty() && read_token(app).is_empty() {
+        write_token(app, &token)?;
     }
-    let branch = {
-        let b = read_info(&conn, "github.branch");
-        if b.is_empty() { "main".to_string() } else { b }
-    };
-    let folder = read_info(&conn, "github.folder");
-    let token = read_info(&conn, "github.mobile_token");
-    Ok(GitHubConfig { owner, repo, branch, folder, token })
-}
-
-#[tauri::command]
-fn save_github_config(state: State<AppState>, cfg: GitHubConfig) -> Result<(), String> {
-    let conn = open_conn(&state)?;
-    write_info(&conn, "github.owner", cfg.owner.trim())?;
-    write_info(&conn, "github.name", cfg.repo.trim())?;
-    write_info(&conn, "github.branch", cfg.branch.trim())?;
-    write_info(&conn, "github.folder", cfg.folder.trim())?;
-    write_info(&conn, "github.mobile_token", cfg.token.trim())?;
+    let (owner, repo) = (old("github.owner"), old("github.name"));
+    if read_info(conn, KEY_GH_REPO_URL).trim().is_empty() && !owner.is_empty() && !repo.is_empty() {
+        write_info(conn, KEY_GH_REPO_URL, &format!("https://github.com/{}/{}", owner, repo))?;
+    }
+    let branch = old("github.branch");
+    if read_info(conn, KEY_GH_BOOK_BRANCH).trim().is_empty() && !branch.is_empty() {
+        write_info(conn, KEY_GH_BOOK_BRANCH, &branch)?;
+    }
+    let folder = old("github.folder");
+    if read_info(conn, KEY_GH_BOOK_FOLDER).trim().is_empty() && !folder.is_empty() {
+        write_info(conn, KEY_GH_BOOK_FOLDER, &folder)?;
+    }
+    for k in OLD_GH_KEYS {
+        delete_info(conn, k)?;
+    }
     Ok(())
 }
 
-#[tauri::command]
-fn github_commit_book(state: State<AppState>, book_id: i32) -> Result<String, String> {
+#[tauri::command(async)]
+fn get_github_config(app: AppHandle, state: State<AppState>) -> Result<GitHubConfig, String> {
     let conn = open_conn(&state)?;
-    let cfg = get_github_config(state)?;
-    if cfg.owner.is_empty() || cfg.repo.is_empty() || cfg.token.is_empty() {
-        return Err("Set GitHub Owner, Repo, and Token in GitHub settings first.".to_string());
+    migrate_old_github_settings(&app, &conn)?;
+    let mut branch = read_info(&conn, KEY_GH_BOOK_BRANCH).trim().to_string();
+    if branch.is_empty() {
+        branch = read_info(&conn, KEY_GH_BRANCH_NAME).trim().to_string();
+    }
+    Ok(GitHubConfig {
+        repo_url: read_info(&conn, KEY_GH_REPO_URL).trim().to_string(),
+        branch,
+        folder: read_info(&conn, KEY_GH_BOOK_FOLDER).trim().to_string(),
+        token: read_token(&app),
+    })
+}
+
+#[tauri::command(async)]
+fn save_github_config(app: AppHandle, state: State<AppState>, cfg: GitHubConfig) -> Result<(), String> {
+    let conn = open_conn(&state)?;
+    let url = cfg.repo_url.trim();
+    let url = if url.is_empty() {
+        String::new()
+    } else {
+        let (o, r) = parse_owner_repo(url)
+            .ok_or_else(|| "Repository: use https://github.com/OWNER/REPO or OWNER/REPO".to_string())?;
+        format!("https://github.com/{}/{}", o, r)
+    };
+    write_info(&conn, KEY_GH_REPO_URL, &url)?;
+    write_info(&conn, KEY_GH_BOOK_BRANCH, cfg.branch.trim())?;
+    write_info(&conn, KEY_GH_BOOK_FOLDER, cfg.folder.trim())?;
+    write_token(&app, &cfg.token)
+}
+
+fn gh_get(url: &str, auth: &str) -> Result<Option<serde_json::Value>, String> {
+    match ureq::get(url)
+        .set("Authorization", auth)
+        .set("Accept", "application/vnd.github+json")
+        .set("User-Agent", "TBM-for-Android")
+        .call()
+    {
+        Ok(resp) => resp.into_json::<serde_json::Value>().map(Some).map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(404, _)) => Ok(None),
+        Err(ureq::Error::Status(code, resp)) => Err(format!(
+            "GitHub returned HTTP {}: {}",
+            code,
+            resp.into_string().unwrap_or_default().chars().take(300).collect::<String>()
+        )),
+        Err(e) => Err(format!("Could not reach GitHub: {}", e)),
+    }
+}
+
+fn commit_book(conn: &Connection, token: &str, book_id: i32) -> Result<String, String> {
+    let ctx = read_context(conn);
+    let repo_url = read_info(conn, KEY_GH_REPO_URL);
+    let (owner, repo) = parse_owner_repo(&repo_url)
+        .ok_or_else(|| "Set the GitHub repository and token in GitHub settings first.".to_string())?;
+    if token.is_empty() {
+        return Err("Set the GitHub repository and token in GitHub settings first.".to_string());
+    }
+    let auth = format!("Bearer {}", token);
+    let api = format!("https://api.github.com/repos/{}/{}", owner, repo);
+
+    let mut branch = read_info(conn, KEY_GH_BOOK_BRANCH).trim().to_string();
+    if branch.is_empty() {
+        branch = read_info(conn, KEY_GH_BRANCH_NAME).trim().to_string();
+    }
+    if branch.is_empty() {
+        let info = gh_get(&api, &auth)?.ok_or_else(|| format!("Repository {}/{} not found (or the token cannot see it).", owner, repo))?;
+        branch = info.get("default_branch").and_then(|v| v.as_str()).unwrap_or("main").to_string();
     }
 
-    let prefix = format!("{},%", book_id);
-    let mut stmt = conn
-        .prepare("SELECT pare_id, pare_texto_destino FROM pares WHERE pare_id LIKE ?1")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params![prefix], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-            ))
-        })
-        .map_err(|e| e.to_string())?;
-
-    let mut entries: Vec<(i32, i32, String)> = Vec::new();
-    for row in rows.flatten() {
-        if let Some((b, c, v)) = parse_ref(&row.0) {
-            if b == book_id {
-                let clean = strip_tags(&row.1).replace(['\r', '\n'], " ").trim().to_string();
-                if !clean.is_empty() {
-                    entries.push((c, v, clean));
+    let (text, count) = build_book_text(conn, &ctx, book_id)?;
+    if count == 0 {
+        return Err("No Work Text verses found in this book to commit.".to_string());
+    }
+    let path = book_repo_path(&read_info(conn, KEY_GH_BOOK_FOLDER), &ctx.versification, book_id);
+    let url = format!("{}/contents/{}", api, encode_path(&path));
+    let existing = gh_get(&format!("{}?ref={}", url, encode_path(&branch)), &auth)?;
+    let mut sha = None;
+    if let Some(json) = existing {
+        sha = json.get("sha").and_then(|s| s.as_str()).map(str::to_string);
+        if let Some(b64) = json.get("content").and_then(|s| s.as_str()) {
+            let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(clean) {
+                if String::from_utf8_lossy(&bytes).replace("\r\n", "\n") == text {
+                    return Ok(format!("No changes: {} on {} already matches this book.", path, branch));
                 }
             }
         }
     }
-    entries.sort_by_key(|x| (x.0, x.1));
-    if entries.is_empty() {
-        return Err("No Work Text verses found in this book to commit.".to_string());
+    let mut payload = serde_json::json!({
+        "message": format!("Update {} from The Bible Maker for Android", tree_book_name(book_id)),
+        "content": base64::engine::general_purpose::STANDARD.encode(text.as_bytes()),
+        "branch": branch,
+    });
+    if let Some(s) = sha {
+        payload["sha"] = serde_json::json!(s);
     }
-
-    let bname = book_name(book_id);
-    let file_title = format!("{:02} {}", book_id, bname);
-    let remote_path = if cfg.folder.trim().is_empty() {
-        file_title.clone()
-    } else {
-        format!("{}/{}", cfg.folder.trim_matches('/'), file_title)
-    };
-
-    let mut body_text = String::new();
-    for (c, v, txt) in entries {
-        body_text.push_str(&format!("{} {}:{} {}\n", bname, c, v, txt));
-    }
-
-    let api_url = format!(
-        "https://api.github.com/repos/{}/{}/contents/{}",
-        cfg.owner, cfg.repo, remote_path.replace(' ', "%20")
-    );
-    let auth_header = format!("Bearer {}", cfg.token);
-
-    let mut existing_sha: Option<String> = None;
-    let get_resp = ureq::get(&format!("{}?ref={}", api_url, cfg.branch))
-        .set("Authorization", &auth_header)
+    match ureq::put(&url)
+        .set("Authorization", &auth)
         .set("Accept", "application/vnd.github+json")
         .set("User-Agent", "TBM-for-Android")
-        .call();
-
-    if let Ok(resp) = get_resp {
-        if let Ok(json) = resp.into_json::<serde_json::Value>() {
-            if let Some(sha) = json.get("sha").and_then(|s| s.as_str()) {
-                existing_sha = Some(sha.to_string());
-            }
-        }
+        .send_json(payload)
+    {
+        Ok(_) => Ok(format!("Committed {} ({} verses) to {}/{} ({})", path, count, owner, repo, branch)),
+        Err(ureq::Error::Status(code, resp)) => Err(format!(
+            "GitHub commit failed (HTTP {}): {}",
+            code,
+            resp.into_string().unwrap_or_default().chars().take(300).collect::<String>()
+        )),
+        Err(e) => Err(format!("Could not reach GitHub: {}", e)),
     }
+}
 
-    let encoded = base64::engine::general_purpose::STANDARD.encode(body_text.as_bytes());
-    let mut payload: HashMap<&str, serde_json::Value> = HashMap::new();
-    payload.insert("message", serde_json::json!(format!("Update {} from TBM Android", bname)));
-    payload.insert("content", serde_json::json!(encoded));
-    payload.insert("branch", serde_json::json!(cfg.branch));
-    if let Some(sha) = existing_sha {
-        payload.insert("sha", serde_json::json!(sha));
-    }
-
-    let put_resp = ureq::put(&api_url)
-        .set("Authorization", &auth_header)
-        .set("Accept", "application/vnd.github+json")
-        .set("User-Agent", "TBM-for-Android")
-        .send_json(serde_json::json!(payload))
-        .map_err(|e| format!("GitHub commit failed: {}", e))?;
-
-    let status = put_resp.status();
-    if status >= 200 && status < 300 {
-        Ok(format!("Committed {} to {}/{} ({})", remote_path, cfg.owner, cfg.repo, cfg.branch))
-    } else {
-        Err(format!("GitHub returned HTTP {}", status))
-    }
+/// Commits the whole book in the desktop's book file format, to the same file
+/// the desktop's book commit writes (same folder, file name and line format).
+#[tauri::command(async)]
+fn github_commit_book(app: AppHandle, state: State<AppState>, book_id: i32) -> Result<String, String> {
+    let conn = open_conn(&state)?;
+    migrate_old_github_settings(&app, &conn)?;
+    commit_book(&conn, &read_token(&app), book_id)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(AppState {
-            db_path: Mutex::new(None),
-            project_name: Mutex::new(String::new()),
-        })
+        .manage(AppState { db_path: Mutex::new(None), project_name: Mutex::new(String::new()) })
         .invoke_handler(tauri::generate_handler![
             open_project_file,
             import_project_bytes,

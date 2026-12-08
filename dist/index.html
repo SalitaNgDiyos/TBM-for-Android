@@ -52,7 +52,7 @@
         </div>
         <div id="workWords" class="word-flow"></div>
         <div id="editBox" class="edit-box hidden">
-          <label class="raw-toggle"><input id="chkRaw" type="checkbox" checked /> Raw tags</label>
+          <p class="edit-note">Tags such as &lt;PF&gt; or notes &lt;RF&gt;…&lt;Rf&gt; are kept as written. Word links stay on their words.</p>
           <textarea id="txtWorkEdit" rows="5" placeholder="Enter Work Text..."></textarea>
           <div class="edit-actions">
             <button id="btnCancelEdit" class="small-btn">Cancel</button>
@@ -77,7 +77,7 @@
 
     <section id="tabRefs" class="tab-panel hidden">
       <div class="card">
-        <div class="card-head"><span class="label">Reference 1</span></div>
+        <div class="card-head"><span id="ref1Label" class="label">Reference 1</span></div>
         <div id="ref1Body" class="ref-text"></div>
       </div>
       <div class="card">
@@ -91,7 +91,7 @@
         <select id="chapPanelSelect">
           <option value="work">Work Text</option>
           <option value="source">Source</option>
-          <option value="ref1">Reference 1</option>
+          <option id="optRef1" value="ref1">Reference 1</option>
           <option value="ref2">Reference 2</option>
           <option value="interlinear">Interlinear</option>
         </select>
@@ -137,11 +137,11 @@
       <hr />
       <div class="more-section">
         <strong>GitHub Book Code Commit</strong>
-        <input id="ghOwner" placeholder="Owner (e.g. SalitaNgDiyos)" />
-        <input id="ghRepo" placeholder="Repository name" />
-        <input id="ghBranch" placeholder="Branch (e.g. master)" />
-        <input id="ghFolder" placeholder="Folder (optional)" />
-        <input id="ghToken" type="password" placeholder="GitHub Personal Access Token" />
+        <p class="edit-note">Same settings as the desktop app's book commit: the book goes to the same file, in the same format.</p>
+        <input id="ghRepo" placeholder="Repository (https://github.com/OWNER/REPO)" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        <input id="ghBranch" placeholder="Branch (empty = the repository's main branch)" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        <input id="ghFolder" placeholder="Folder (optional)" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        <input id="ghToken" type="password" placeholder="GitHub access token (kept on this phone only)" autocapitalize="off" autocorrect="off" spellcheck="false" />
         <div class="edit-actions">
           <button id="btnSaveGh" class="small-btn">Save Settings</button>
           <button id="btnCommitGh" class="primary-btn small">Commit Current Book</button>
@@ -151,6 +151,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="tokenizer.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

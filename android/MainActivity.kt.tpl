@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -12,6 +13,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
   private var web: WebView? = null
@@ -19,6 +21,7 @@ class MainActivity : TauriActivity() {
   private var lastInsets: WindowInsetsCompat? = null
   private var pendingSave: File? = null
   private val saveRequest = 8411
+  private val openRequest = 8412
 
   override fun onCreate(savedInstanceState: Bundle?) {
     WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -49,6 +52,11 @@ class MainActivity : TauriActivity() {
   @Deprecated("Deprecated in Java")
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == openRequest) {
+      val picked = data?.data
+      if (resultCode == Activity.RESULT_OK && picked != null) importPicked(picked)
+      return
+    }
     if (requestCode != saveRequest) return
     val src = pendingSave
     pendingSave = null
@@ -66,6 +74,36 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun js(code: String) = runOnUiThread { web?.evaluateJavascript(code, null) }
+
+  // Copies the picked project into the app's cache on a background thread
+  // (a large project never passes through the web view), then hands the path
+  // to the app, which moves it into its projects folder.
+  private fun importPicked(uri: android.net.Uri) {
+    Thread {
+      try {
+        var name = "project.tbm"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+          if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
+        }
+        name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        val low = name.lowercase()
+        if (!low.endsWith(".tbm") && !low.endsWith(".bib")) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote("Choose a .tbm or .bib project file (picked: " + name + ")") + ")")
+          return@Thread
+        }
+        val dir = File(cacheDir, "import")
+        dir.mkdirs()
+        val out = File(dir, name)
+        contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+          ?: throw Exception("cannot read the file")
+        js("window.__tbmPicked && window.__tbmPicked(" + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ")")
+      } catch (e: Exception) {
+        js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
+      }
+    }.start()
+  }
+
   inner class Bars {
     @JavascriptInterface
     fun set(color: String, lightBackground: Boolean) {
@@ -81,6 +119,21 @@ class MainActivity : TauriActivity() {
   }
 
   inner class Files {
+    @JavascriptInterface
+    fun pickProject() {
+      runOnUiThread {
+        try {
+          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+          }
+          @Suppress("DEPRECATION") startActivityForResult(i, openRequest)
+        } catch (e: Exception) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "no file picker") + ")")
+        }
+      }
+    }
+
     @JavascriptInterface
     fun saveAs(path: String, name: String) {
       runOnUiThread {

@@ -28,6 +28,8 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Build web frontend
         run: npm run build:web
+      - name: Test word-link tokenizer against the desktop parser
+        run: node tests/tokenizer.test.js
       - name: Initialize Tauri Android project
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
@@ -50,6 +52,9 @@ jobs:
           VC=$((100000 + GITHUB_RUN_NUMBER))
           npx tauri android build --apk --target aarch64 --config "{\"bundle\":{\"android\":{\"versionCode\":$VC}}}" 2>&1 | tee /tmp/tauri-build.log
       - name: Sign & verify APK
+        env:
+          KS_B64: ${{ secrets.TBM_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.TBM_ANDROID_KEYSTORE_PASSWORD }}
         run: |
           mkdir -p signed
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
@@ -57,9 +62,21 @@ jobs:
           test -n "$APK"
           V=$(node -p "require('./package.json').version")
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          keytool -genkeypair -v -keystore /tmp/tbm-android.jks -storepass tbmandroid -keypass tbmandroid -alias tbm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=The Bible Maker,O=SalitaNgDiyos,C=PH"
+          # Android installs an update only when it is signed with the same key
+          # as the installed app, so the key must be the same for every build.
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > /tmp/tbm-android.jks
+            PASS="$KS_PASS"
+            echo "SIGNING_KEY=permanent" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secrets TBM_ANDROID_KEYSTORE_B64 / TBM_ANDROID_KEYSTORE_PASSWORD are not set: signing with a one-off key. This APK cannot update an installed copy and the next one will not update it either."
+            PASS=tbmandroid
+            keytool -genkeypair -v -keystore /tmp/tbm-android.jks -storepass "$PASS" -keypass "$PASS" -alias tbm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=The Bible Maker,O=SalitaNgDiyos,C=PH"
+            echo "SIGNING_KEY=temporary" >> "$GITHUB_ENV"
+          fi
           "$BT/zipalign" -p -f 4 "$APK" signed/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v${V}-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
+          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-key-alias tbm --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "signed/TBM-for-Android-v${V}-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
+          rm -f /tmp/tbm-android.jks
           "$BT/apksigner" verify "signed/TBM-for-Android-v${V}-b${GITHUB_RUN_NUMBER}.apk"
           rm -f signed/aligned.apk
           ls -lh signed/
@@ -74,7 +91,13 @@ jobs:
           V=$(node -p "require('./package.json').version")
           gh release delete ci-log -R "$GITHUB_REPOSITORY" --cleanup-tag -y >/dev/null 2>&1 || true
           gh release delete "v${V}" -R "$GITHUB_REPOSITORY" --cleanup-tag -y >/dev/null 2>&1 || true
-          gh release create "v${V}" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TBM for Android v${V}" --notes "The Bible Maker for Android v${V} (build ${GITHUB_RUN_NUMBER})." signed/TBM-for-Android-*.apk
+          NOTES=/tmp/notes.md
+          if [ -f "release-notes/${V}.md" ]; then cp "release-notes/${V}.md" "$NOTES"; else echo "The Bible Maker for Android v${V}." > "$NOTES"; fi
+          printf '\n\nBuild %s.\n' "$GITHUB_RUN_NUMBER" >> "$NOTES"
+          if [ "$SIGNING_KEY" = "temporary" ]; then
+            printf '\n**Signed with a one-off key** (the permanent signing key is not set up yet): uninstall the previous version before installing this one. Save a copy of your projects first (More > Save .tbm / .bib Copy).\n' >> "$NOTES"
+          fi
+          gh release create "v${V}" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TBM for Android v${V}" --notes-file "$NOTES" signed/TBM-for-Android-*.apk
       - name: Publish failure tail if build failed
         if: failure()
         env:

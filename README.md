@@ -1,4 +1,4 @@
-# TBM-for-Android-
+# TBM (The Bible Maker) for Android
 The Bible Maker for Android (Tauri 2 + Rust + SQLite).
 
 ## Milestone 1 Features

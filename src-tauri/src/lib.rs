@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Edmund P. Valdez
 mod dict;
+mod import;
 mod publish;
 mod tbm;
+mod texts;
 
 use crate::tbm::*;
 use base64::Engine;
@@ -20,6 +22,8 @@ struct AppState {
     project_name: Mutex<String>,
     /// Dictionary files in use this session ("lexicon", "morph").
     dicts: Mutex<HashMap<String, PathBuf>>,
+    /// The Bible file read for Project settings -> Texts.
+    import_src: Mutex<Option<import::ImportSource>>,
 }
 
 #[derive(Serialize)]
@@ -74,6 +78,8 @@ struct VerseData {
     /// Links of the other Work Text (pare_pares2), when the project has one.
     pairs2: String,
     status: i32,
+    /// Status of the other Work Text (pare_situacao2).
+    status2: i32,
     comments: String,
     work2_enabled: bool,
     active_work: i32,
@@ -209,12 +215,18 @@ fn same_file_contents(a: &Path, b: &Path) -> bool {
 /// name, keep the phone copy (it may hold edits made on the phone). The three
 /// newest copies per project are kept.
 fn keep_phone_copy(app: &AppHandle, dest: &Path) -> Result<String, String> {
+    keep_copy(app, dest, "phone-copy")
+}
+
+/// Keeps a copy of the project in the app's backups folder (the three newest
+/// copies of each kind are kept).
+fn keep_copy(app: &AppHandle, dest: &Path, tag: &str) -> Result<String, String> {
     let backups = app_dir(app, "backups")?;
     let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("project").to_string();
     let ext = dest.extension().and_then(|s| s.to_str()).unwrap_or("tbm").to_string();
-    let name = format!("{}_phone-copy_{}UTC.{}", stem, now_stamp(), ext);
-    fs::copy(dest, backups.join(&name)).map_err(|e| format!("Could not keep the phone copy: {}", e))?;
-    let prefix = format!("{}_phone-copy_", stem);
+    let name = format!("{}_{}_{}UTC.{}", stem, tag, now_stamp(), ext);
+    fs::copy(dest, backups.join(&name)).map_err(|e| format!("Could not keep a copy of the project: {}", e))?;
+    let prefix = format!("{}_{}_", stem, tag);
     let mut old: Vec<PathBuf> = fs::read_dir(&backups)
         .map_err(|e| e.to_string())?
         .flatten()
@@ -391,9 +403,13 @@ fn get_verse(state: State<AppState>, pare_id: String) -> Result<VerseData, Strin
     let has_pairs2 = conn
         .prepare("SELECT pare_pares2 FROM pares LIMIT 0")
         .is_ok();
+    let has_status2 = conn
+        .prepare("SELECT pare_situacao2 FROM pares LIMIT 0")
+        .is_ok();
     let sql = format!(
-        "SELECT pare_texto_origem, pare_texto_destino, pare_texto_consulta1, pare_texto_consulta2, pare_pares, pare_situacao, pare_comentarios, {} FROM pares WHERE pare_id = ?1",
-        if has_pairs2 { "pare_pares2" } else { "NULL" }
+        "SELECT pare_texto_origem, pare_texto_destino, pare_texto_consulta1, pare_texto_consulta2, pare_pares, pare_situacao, pare_comentarios, {}, {} FROM pares WHERE pare_id = ?1",
+        if has_pairs2 { "pare_pares2" } else { "NULL" },
+        if has_status2 { "pare_situacao2" } else { "NULL" }
     );
     let row = conn
         .query_row(
@@ -412,6 +428,7 @@ fn get_verse(state: State<AppState>, pare_id: String) -> Result<VerseData, Strin
                     pairs: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
                     pairs2: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
                     status: r.get::<_, Option<i32>>(5)?.unwrap_or(0),
+                    status2: r.get::<_, Option<i32>>(8)?.unwrap_or(0),
                     comments: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
                     work2_enabled: ctx.work2_enabled,
                     active_work: ctx.active_work,
@@ -428,11 +445,19 @@ fn get_verse(state: State<AppState>, pare_id: String) -> Result<VerseData, Strin
 /// renumbers them for the new text, because a link points at the n-th piece
 /// of the verse and editing the text moves the pieces.
 #[tauri::command(async)]
-fn save_verse_text(state: State<AppState>, pare_id: String, work_text: String, pairs: Option<String>) -> Result<(), String> {
+fn save_verse_text(state: State<AppState>, pare_id: String, work_text: String, pairs: Option<String>, other: Option<bool>) -> Result<(), String> {
     let mut conn = open_conn(&state)?;
+    // `other`: the Work Text not being worked on (desktop: Destination 2),
+    // kept in pare_texto_consulta1 with its links in pare_pares2.
+    let other = other.unwrap_or(false) && read_context(&conn).work2_enabled;
+    let (col, pcol, field) = if other {
+        ("pare_texto_consulta1", "pare_pares2", "Other Work text")
+    } else {
+        ("pare_texto_destino", "pare_pares", "Work text")
+    };
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let old: String = tx
-        .query_row("SELECT pare_texto_destino FROM pares WHERE pare_id = ?1", params![pare_id], |r| {
+        .query_row(&format!("SELECT {} FROM pares WHERE pare_id = ?1", col), params![pare_id], |r| {
             r.get::<_, Option<String>>(0)
         })
         .map_err(|e| e.to_string())?
@@ -442,37 +467,41 @@ fn save_verse_text(state: State<AppState>, pare_id: String, work_text: String, p
     }
     match &pairs {
         Some(p) => tx.execute(
-            "UPDATE pares SET pare_texto_destino = ?1, pare_pares = ?2 WHERE pare_id = ?3",
+            &format!("UPDATE pares SET {} = ?1, {} = ?2 WHERE pare_id = ?3", col, pcol),
             params![work_text, p, pare_id],
         ),
         None => tx.execute(
-            "UPDATE pares SET pare_texto_destino = ?1 WHERE pare_id = ?2",
+            &format!("UPDATE pares SET {} = ?1 WHERE pare_id = ?2", col),
             params![work_text, pare_id],
         ),
     }
     .map_err(|e| e.to_string())?;
-    record_change(&tx, &pare_id, "Work text", &old, &work_text)?;
+    record_change(&tx, &pare_id, field, &old, &work_text)?;
     tx.commit().map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
-fn save_verse_pairs(state: State<AppState>, pare_id: String, pairs: String, status: Option<i32>) -> Result<(), String> {
+fn save_verse_pairs(state: State<AppState>, pare_id: String, pairs: String, status: Option<i32>, other: Option<bool>) -> Result<(), String> {
     let conn = open_conn(&state)?;
+    let other = other.unwrap_or(false) && read_context(&conn).work2_enabled;
+    let (pcol, scol) = if other { ("pare_pares2", "pare_situacao2") } else { ("pare_pares", "pare_situacao") };
     match status {
         Some(st) => conn.execute(
-            "UPDATE pares SET pare_pares = ?1, pare_situacao = ?2 WHERE pare_id = ?3",
+            &format!("UPDATE pares SET {} = ?1, {} = ?2 WHERE pare_id = ?3", pcol, scol),
             params![pairs, st, pare_id],
         ),
-        None => conn.execute("UPDATE pares SET pare_pares = ?1 WHERE pare_id = ?2", params![pairs, pare_id]),
+        None => conn.execute(&format!("UPDATE pares SET {} = ?1 WHERE pare_id = ?2", pcol), params![pairs, pare_id]),
     }
     .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command(async)]
-fn set_verse_status(state: State<AppState>, pare_id: String, status: i32) -> Result<(), String> {
+fn set_verse_status(state: State<AppState>, pare_id: String, status: i32, other: Option<bool>) -> Result<(), String> {
     let conn = open_conn(&state)?;
-    conn.execute("UPDATE pares SET pare_situacao = ?1 WHERE pare_id = ?2", params![status, pare_id])
+    let other = other.unwrap_or(false) && read_context(&conn).work2_enabled;
+    let scol = if other { "pare_situacao2" } else { "pare_situacao" };
+    conn.execute(&format!("UPDATE pares SET {} = ?1 WHERE pare_id = ?2", scol), params![status, pare_id])
         .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -625,25 +654,68 @@ fn migrate_old_github_settings(app: &AppHandle, conn: &Connection) -> Result<(),
     Ok(())
 }
 
+/// The settings key of a Work Text: the one being worked on keeps the
+/// desktop's key, the other one keeps it with ".inactive" (desktop
+/// destination_slots), so each Work Text has its own GitHub settings.
+fn slot_key(key: &str, other: bool) -> String {
+    if other {
+        format!("{}.inactive", key)
+    } else {
+        key.to_string()
+    }
+}
+
+fn is_other(conn: &Connection, other: Option<bool>) -> bool {
+    other.unwrap_or(false) && read_context(conn).work2_enabled
+}
+
+/// A copy of the project with the other Work Text in front, so the commit and
+/// publish code (which reads the Work Text being worked on, as the desktop's
+/// does) builds the other one. Settings changed in the copy are put back.
+fn other_slot_view(app: &AppHandle, state: &State<AppState>) -> Result<Connection, String> {
+    let path = current_path(state)?;
+    let tmp = app_dir(app, "slotview")?.join("other-work-text.tbm");
+    let _ = fs::remove_file(&tmp);
+    fs::copy(&path, &tmp).map_err(|e| format!("Could not prepare the other Work Text: {}", e))?;
+    let mut conn = Connection::open(&tmp).map_err(|e| e.to_string())?;
+    tbm::switch_active_destination(&mut conn)?;
+    Ok(conn)
+}
+
+fn copy_back_slot_settings(real: &Connection, view: &Connection) -> Result<(), String> {
+    for (active, inactive) in destination_slot_key_pairs() {
+        if !(active.starts_with("github.") || active.starts_with("opcoes.exportar") || active == "export.dest.tagged") {
+            continue;
+        }
+        let v = read_info(view, &active);
+        if v != read_info(real, &inactive) {
+            write_info(real, &inactive, &v)?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command(async)]
-fn get_github_config(app: AppHandle, state: State<AppState>) -> Result<GitHubConfig, String> {
+fn get_github_config(app: AppHandle, state: State<AppState>, other: Option<bool>) -> Result<GitHubConfig, String> {
     let conn = open_conn(&state)?;
     migrate_old_github_settings(&app, &conn)?;
-    let mut branch = read_info(&conn, KEY_GH_BOOK_BRANCH).trim().to_string();
+    let o = is_other(&conn, other);
+    let mut branch = read_info(&conn, &slot_key(KEY_GH_BOOK_BRANCH, o)).trim().to_string();
     if branch.is_empty() {
-        branch = read_info(&conn, KEY_GH_BRANCH_NAME).trim().to_string();
+        branch = read_info(&conn, &slot_key(KEY_GH_BRANCH_NAME, o)).trim().to_string();
     }
     Ok(GitHubConfig {
-        repo_url: read_info(&conn, KEY_GH_REPO_URL).trim().to_string(),
+        repo_url: read_info(&conn, &slot_key(KEY_GH_REPO_URL, o)).trim().to_string(),
         branch,
-        folder: read_info(&conn, KEY_GH_BOOK_FOLDER).trim().to_string(),
+        folder: read_info(&conn, &slot_key(KEY_GH_BOOK_FOLDER, o)).trim().to_string(),
         token: read_token(&app),
     })
 }
 
 #[tauri::command(async)]
-fn save_github_config(app: AppHandle, state: State<AppState>, cfg: GitHubConfig) -> Result<(), String> {
+fn save_github_config(app: AppHandle, state: State<AppState>, cfg: GitHubConfig, other: Option<bool>) -> Result<(), String> {
     let conn = open_conn(&state)?;
+    let o = is_other(&conn, other);
     let url = cfg.repo_url.trim();
     let url = if url.is_empty() {
         String::new()
@@ -652,9 +724,9 @@ fn save_github_config(app: AppHandle, state: State<AppState>, cfg: GitHubConfig)
             .ok_or_else(|| "Repository: use https://github.com/OWNER/REPO or OWNER/REPO".to_string())?;
         format!("https://github.com/{}/{}", o, r)
     };
-    write_info(&conn, KEY_GH_REPO_URL, &url)?;
-    write_info(&conn, KEY_GH_BOOK_BRANCH, cfg.branch.trim())?;
-    write_info(&conn, KEY_GH_BOOK_FOLDER, cfg.folder.trim())?;
+    write_info(&conn, &slot_key(KEY_GH_REPO_URL, o), &url)?;
+    write_info(&conn, &slot_key(KEY_GH_BOOK_BRANCH, o), cfg.branch.trim())?;
+    write_info(&conn, &slot_key(KEY_GH_BOOK_FOLDER, o), cfg.folder.trim())?;
     write_token(&app, &cfg.token)
 }
 
@@ -742,9 +814,15 @@ fn commit_book(conn: &Connection, token: &str, book_id: i32) -> Result<String, S
 /// Commits the whole book in the desktop's book file format, to the same file
 /// the desktop's book commit writes (same folder, file name and line format).
 #[tauri::command(async)]
-fn github_commit_book(app: AppHandle, state: State<AppState>, book_id: i32) -> Result<String, String> {
+fn github_commit_book(app: AppHandle, state: State<AppState>, book_id: i32, other: Option<bool>) -> Result<String, String> {
     let conn = open_conn(&state)?;
     migrate_old_github_settings(&app, &conn)?;
+    if is_other(&conn, other) {
+        let view = other_slot_view(&app, &state)?;
+        let res = commit_book(&view, &read_token(&app), book_id);
+        copy_back_slot_settings(&conn, &view)?;
+        return res;
+    }
     commit_book(&conn, &read_token(&app), book_id)
 }
 
@@ -779,22 +857,23 @@ fn publish_flag(conn: &Connection, key: &str, default: bool) -> bool {
     }
 }
 
-fn read_publish_settings(app: &AppHandle, state: &State<AppState>, conn: &Connection) -> PublishSettings {
+fn read_publish_settings(app: &AppHandle, state: &State<AppState>, conn: &Connection, other: bool) -> PublishSettings {
+    let k = |key: &str| slot_key(key, other);
     let name = state.project_name.lock().map(|g| g.clone()).unwrap_or_default();
     let stem = Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-    let mut base = read_info(conn, "github.base_filename").trim().to_string();
+    let mut base = read_info(conn, &k("github.base_filename")).trim().to_string();
     if base.is_empty() {
         base = clean_base_name(&stem);
     }
     let scope = publish::detect_scope(conn);
     let ext = publish::scope_extension(&scope);
     PublishSettings {
-        repo_url: read_info(conn, KEY_GH_REPO_URL).trim().to_string(),
+        repo_url: read_info(conn, &k(KEY_GH_REPO_URL)).trim().to_string(),
         has_token: !read_token(app).is_empty(),
-        theword: publish_flag(conn, "github.fmt.theword", true),
-        usfm_zip: publish_flag(conn, "github.fmt.usfm_zip", true),
-        release_tag: read_info(conn, "github.release_tag").trim().to_string(),
-        update_release: publish_flag(conn, "github.update_release", true),
+        theword: publish_flag(conn, &k("github.fmt.theword"), true),
+        usfm_zip: publish_flag(conn, &k("github.fmt.usfm_zip"), true),
+        release_tag: read_info(conn, &k("github.release_tag")).trim().to_string(),
+        update_release: publish_flag(conn, &k("github.update_release"), true),
         theword_name: format!("{}{}", base, ext),
         usfm_name: format!("{}.usfm.zip", base),
         base_filename: base,
@@ -803,10 +882,11 @@ fn read_publish_settings(app: &AppHandle, state: &State<AppState>, conn: &Connec
 }
 
 #[tauri::command(async)]
-fn get_publish_settings(app: AppHandle, state: State<AppState>) -> Result<PublishSettings, String> {
+fn get_publish_settings(app: AppHandle, state: State<AppState>, other: Option<bool>) -> Result<PublishSettings, String> {
     let conn = open_conn(&state)?;
     migrate_old_github_settings(&app, &conn)?;
-    Ok(read_publish_settings(&app, &state, &conn))
+    let o = is_other(&conn, other);
+    Ok(read_publish_settings(&app, &state, &conn, o))
 }
 
 #[derive(Serialize)]
@@ -818,9 +898,19 @@ struct PublishResult {
 }
 
 #[tauri::command(async)]
-fn publish_github(app: AppHandle, state: State<AppState>, settings: PublishSettings, notes: Option<String>) -> Result<PublishResult, String> {
-    let conn = open_conn(&state)?;
-    migrate_old_github_settings(&app, &conn)?;
+fn publish_github(app: AppHandle, state: State<AppState>, settings: PublishSettings, notes: Option<String>, other: Option<bool>) -> Result<PublishResult, String> {
+    let real = open_conn(&state)?;
+    migrate_old_github_settings(&app, &real)?;
+    if is_other(&real, other) {
+        let view = other_slot_view(&app, &state)?;
+        let res = publish_on(&app, &view, settings, notes);
+        copy_back_slot_settings(&real, &view)?;
+        return res;
+    }
+    publish_on(&app, &real, settings, notes)
+}
+
+fn publish_on(app: &AppHandle, conn: &Connection, settings: PublishSettings, notes: Option<String>) -> Result<PublishResult, String> {
     let progress = |m: &str| {
         let _ = app.emit("publish-progress", m.to_string());
     };
@@ -1117,6 +1207,170 @@ fn download_update(app: AppHandle, url: String, name: String) -> Result<String, 
     Ok(dest.to_string_lossy().to_string())
 }
 
+// ---------------------------------------------------------------------------
+// Project settings -> Texts (desktop FormProjectProperties, Texts tab)
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+fn texts_overview(state: State<AppState>) -> Result<Vec<texts::TextInfo>, String> {
+    let conn = open_conn(&state)?;
+    texts::overview(&conn)
+}
+
+#[tauri::command(async)]
+fn set_text_title(state: State<AppState>, slot: String, title: String) -> Result<ProjectSummary, String> {
+    let conn = open_conn(&state)?;
+    texts::set_title(&conn, texts::Slot::parse(&slot)?, &title)?;
+    summary_again(&state, &conn)
+}
+
+#[tauri::command(async)]
+fn clear_text(app: AppHandle, state: State<AppState>, slot: String) -> Result<ProjectSummary, String> {
+    keep_copy(&app, &current_path(&state)?, "before-texts")?;
+    let mut conn = open_conn(&state)?;
+    texts::clear_text(&mut conn, texts::Slot::parse(&slot)?)?;
+    summary_again(&state, &conn)
+}
+
+fn summary_again(state: &State<AppState>, conn: &Connection) -> Result<ProjectSummary, String> {
+    let path = current_path(state)?;
+    let name = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+    build_project_summary(conn, &path, &name)
+}
+
+#[derive(Serialize)]
+struct ImportBook {
+    book_id: i32,
+    name: String,
+    verses: usize,
+}
+
+#[derive(Serialize)]
+struct ImportSummary {
+    file_name: String,
+    kind: String,
+    books: Vec<ImportBook>,
+    verses: usize,
+    rules: Vec<import::VerseRule>,
+    description: String,
+}
+
+/// Reads the Bible file(s) chosen in the Texts tab. `files` are (name, path)
+/// pairs of copies the Android picker made in the app's cache.
+#[tauri::command(async)]
+fn import_read(state: State<AppState>, files: Vec<(String, String)>) -> Result<ImportSummary, String> {
+    let conn = open_conn(&state)?;
+    let ctx = read_context(&conn);
+    let mut loaded = Vec::new();
+    for (name, path) in &files {
+        let bytes = fs::read(path).map_err(|e| format!("{}: {}", name, e))?;
+        loaded.push((name.clone(), bytes));
+    }
+    let (keep, labels) = texts::usfm_labels(&conn)?;
+    let res = labels.map(|m| move |b: i32, c: i32, l: &str| m.get(&(b, c, l.to_string())).copied());
+    let resolve: Option<&dyn Fn(i32, i32, &str) -> Option<i32>> = res.as_ref().map(|f| f as &dyn Fn(i32, i32, &str) -> Option<i32>);
+    let src = import::load_files(&loaded, &import::UsfmPlacement { keep_overflow: keep, resolve_label: resolve })?;
+    for (_, path) in &files {
+        let _ = fs::remove_file(path);
+    }
+    let mut per: BTreeMap<i32, usize> = BTreeMap::new();
+    for v in &src.verses {
+        *per.entry(v.book).or_default() += 1;
+    }
+    let mut books: Vec<ImportBook> = per
+        .into_iter()
+        .map(|(b, n)| ImportBook { book_id: b, name: src.book_names.get(&b).cloned().unwrap_or_else(|| display_book_name(&ctx.versification, b)), verses: n })
+        .collect();
+    books.sort_by_key(|b| book_sort_rank(&ctx.versification, b.book_id));
+    let summary = ImportSummary {
+        file_name: src.file_name.clone(),
+        kind: src.kind.clone(),
+        verses: src.verses.len(),
+        books,
+        rules: src.rules.clone(),
+        description: src.description.clone(),
+    };
+    *state.import_src.lock().map_err(|_| "lock poisoned".to_string())? = Some(src);
+    Ok(summary)
+}
+
+/// Without the Android picker (a desktop test): the file's bytes are put in
+/// the cache and its path comes back for `import_read`.
+#[tauri::command(async)]
+fn stage_import_bytes(app: AppHandle, file_name: String, bytes_b64: String) -> Result<String, String> {
+    let raw = base64::engine::general_purpose::STANDARD.decode(bytes_b64.trim()).map_err(|e| format!("Invalid base64 payload: {}", e))?;
+    let clean: String = Path::new(&file_name).file_name().and_then(|s| s.to_str()).unwrap_or("bible").to_string();
+    let dest = app_dir(&app, "bible-import")?.join(format!("{}_{}", now_stamp(), clean));
+    fs::write(&dest, raw).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+fn staged(state: &State<AppState>) -> Result<import::ImportSource, String> {
+    state.import_src.lock().map_err(|_| "lock poisoned".to_string())?.clone().ok_or_else(|| "Choose the Bible file again.".to_string())
+}
+
+#[tauri::command(async)]
+fn import_candidates(state: State<AppState>, slot: String, add: bool) -> Result<texts::Candidates, String> {
+    let conn = open_conn(&state)?;
+    texts::candidates(&conn, texts::Slot::parse(&slot)?, add, &staged(&state)?)
+}
+
+#[derive(Serialize)]
+struct ImportCompare {
+    project: String,
+    file: String,
+}
+
+/// The project's text and the file's text of one verse, for the preview.
+#[tauri::command(async)]
+fn import_compare(state: State<AppState>, slot: String, pare_id: String) -> Result<ImportCompare, String> {
+    let conn = open_conn(&state)?;
+    let slot = texts::Slot::parse(&slot)?;
+    let project: String =
+        conn.query_row(&format!("SELECT coalesce({}, '') FROM pares WHERE pare_id = ?1", slot.column()), params![pare_id], |r| r.get(0)).unwrap_or_default();
+    let src = staged(&state)?;
+    let file = src.verses.iter().find(|v| format!("{},{},{}", v.book, v.chapter, v.verse) == pare_id).map(|v| v.text.clone()).unwrap_or_default();
+    Ok(ImportCompare { project, file })
+}
+
+#[derive(Serialize)]
+struct ImportApplied {
+    result: texts::ApplyResult,
+    summary: ProjectSummary,
+}
+
+/// kind: "whole" (Replace the whole text), "replace" (chosen books, chapters
+/// or verses) or "add" (Add Bible books).
+#[tauri::command(async)]
+fn import_apply(
+    app: AppHandle,
+    state: State<AppState>,
+    slot: String,
+    kind: String,
+    refs: Vec<String>,
+    keep: bool,
+    rules: Vec<bool>,
+    whole_bible: bool,
+    pare_id: String,
+) -> Result<ImportApplied, String> {
+    let src = staged(&state)?;
+    let slot = texts::Slot::parse(&slot)?;
+    keep_copy(&app, &current_path(&state)?, "before-texts")?;
+    let mut conn = open_conn(&state)?;
+    if parse_ref(&pare_id).is_some() {
+        write_info(&conn, KEY_MOBILE_LAST_VERSE, &pare_id)?;
+    }
+    let result = match kind.as_str() {
+        "whole" => texts::replace_whole(&mut conn, slot, &src, keep, &rules)?,
+        "replace" => texts::apply_books(&mut conn, slot, false, &src, &refs, keep, false)?,
+        "add" => texts::apply_books(&mut conn, slot, true, &src, &refs, false, whole_bible)?,
+        _ => return Err(format!("Unknown action {}", kind)),
+    };
+    *state.import_src.lock().map_err(|_| "lock poisoned".to_string())? = None;
+    let summary = summary_again(&state, &conn)?;
+    Ok(ImportApplied { result, summary })
+}
+
 #[cfg(test)]
 mod update_tests {
     use super::*;
@@ -1136,6 +1390,7 @@ pub fn run() {
             db_path: Mutex::new(None),
             project_name: Mutex::new(String::new()),
             dicts: Mutex::new(HashMap::new()),
+            import_src: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             open_project_file,
@@ -1156,6 +1411,14 @@ pub fn run() {
             get_publish_settings,
             publish_github,
             switch_work_text,
+            texts_overview,
+            set_text_title,
+            clear_text,
+            import_read,
+            stage_import_bytes,
+            import_candidates,
+            import_compare,
+            import_apply,
             dictionary_settings,
             activate_dictionary,
             choose_dictionary,

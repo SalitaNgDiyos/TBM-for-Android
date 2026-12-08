@@ -387,6 +387,14 @@ fn kjv_counts() -> &'static Vec<Vec<u32>> {
     T.get_or_init(|| serde_json::from_str(include_str!("kjv_versification.json")).expect("kjv table"))
 }
 
+/// Verses per chapter of a KJV book (1-66).
+pub fn kjv_chapter_lengths(book: i32) -> Option<Vec<i32>> {
+    if !(1..=66).contains(&book) {
+        return None;
+    }
+    Some(kjv_counts()[(book - 1) as usize].iter().map(|&n| n as i32).collect())
+}
+
 pub fn scope_books(scope: &str) -> std::ops::RangeInclusive<i32> {
     match scope {
         "OT" => 1..=39,

@@ -27,6 +27,7 @@ class MainActivity : TauriActivity() {
   private val saveRequest = 8411
   private val openRequest = 8412
   private val dictRequest = 8413
+  private val bibleRequest = 8414
   private var pendingDictKind = ""
   private val openDicts = HashMap<String, ParcelFileDescriptor>()
 
@@ -62,6 +63,11 @@ class MainActivity : TauriActivity() {
     if (requestCode == openRequest) {
       val picked = data?.data
       if (resultCode == Activity.RESULT_OK && picked != null) importPicked(picked)
+      return
+    }
+    if (requestCode == bibleRequest) {
+      if (resultCode == Activity.RESULT_OK && data != null) biblePicked(data)
+      else js("window.__tbmBiblePicked && window.__tbmBiblePicked('[]')")
       return
     }
     if (requestCode == dictRequest) {
@@ -116,8 +122,8 @@ class MainActivity : TauriActivity() {
     }.start()
   }
 
-  private fun displayName(uri: android.net.Uri): String {
-    var name = "dictionary.dct.twm"
+  private fun displayName(uri: android.net.Uri, fallback: String = "dictionary.dct.twm"): String {
+    var name = fallback
     try {
       contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
@@ -159,6 +165,39 @@ class MainActivity : TauriActivity() {
         } catch (_: Exception) {}
         val path = openInPlace(kind, uri)
         js("window.__tbmDictPicked && window.__tbmDictPicked(" + JSONObject.quote(kind) + "," + JSONObject.quote(path) + "," + JSONObject.quote(name) + "," + JSONObject.quote(uri.toString()) + ")")
+      } catch (e: Exception) {
+        js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
+      }
+    }.start()
+  }
+
+  // Bible files for Project settings -> Texts (a theWord module, USFM files or
+  // a .zip): each is copied into the app's cache on a background thread and
+  // the list of copies goes to the app as JSON.
+  private fun biblePicked(data: Intent) {
+    Thread {
+      try {
+        val uris = ArrayList<android.net.Uri>()
+        val clip = data.clipData
+        if (clip != null) {
+          for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+        } else {
+          data.data?.let { uris.add(it) }
+        }
+        val dir = File(cacheDir, "bible-import")
+        dir.mkdirs()
+        val list = org.json.JSONArray()
+        for ((i, uri) in uris.withIndex()) {
+          val name = displayName(uri, "bible.usfm")
+          val out = File(dir, System.currentTimeMillis().toString() + "_" + i + "_" + name)
+          contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+            ?: throw Exception("cannot read " + name)
+          val item = JSONObject()
+          item.put("name", name)
+          item.put("path", out.absolutePath)
+          list.put(item)
+        }
+        js("window.__tbmBiblePicked && window.__tbmBiblePicked(" + JSONObject.quote(list.toString()) + ")")
       } catch (e: Exception) {
         js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
       }
@@ -230,6 +269,22 @@ class MainActivity : TauriActivity() {
         }
         "ok"
       } catch (e: Exception) { e.message ?: "install failed" }
+    }
+
+    @JavascriptInterface
+    fun pickBibleFiles() {
+      runOnUiThread {
+        try {
+          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+          }
+          @Suppress("DEPRECATION") startActivityForResult(i, bibleRequest)
+        } catch (e: Exception) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "no file picker") + ")")
+        }
+      }
     }
 
     @JavascriptInterface

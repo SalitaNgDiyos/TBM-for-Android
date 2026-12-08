@@ -242,3 +242,50 @@ html[data-theme="sky"] {
 .about-card p { margin: 4px 0; font-size: 13.5px; line-height: 1.45; }
 .about-name { font-size: 18px; font-weight: 700; }
 .about-url { word-break: break-all; font-size: 13px; color: var(--accent); }
+
+/* 0.4.5 two Work Texts on screen, word details docked at the bottom */
+.card-dots { gap: 6px; margin-right: 4px; }
+.card-dots .dot { width: 16px; height: 16px; }
+#txtWork2Edit { font-size: var(--edit-fs, 17px); line-height: 1; }
+.details-dock { position: fixed; left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 39; }
+.details-dock .card.details { margin: 0; box-shadow: 0 6px 20px rgba(0,0,0,.28); border: 1px solid var(--border); }
+.details-dock #detailsBody { max-height: 26vh; overflow-y: auto; }
+body.dual .main-area { padding-bottom: calc(92px + var(--dock-h, 0px)); }
+.seg { display: flex; gap: 0; }
+.seg .small-btn { border-radius: 0; min-width: 44px; }
+.seg .small-btn:first-child { border-radius: 8px 0 0 8px; }
+.seg .small-btn:last-child { border-radius: 0 8px 8px 0; }
+.seg .small-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.danger { color: #ef4444; }
+
+/* Project settings -> Texts */
+.texts-card { max-width: 520px; }
+.text-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.text-tabs .small-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.text-preview { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 14px; line-height: 1.35; max-height: 22vh; overflow-y: auto; }
+#txtTextTitle { flex: 1; width: auto; }
+#textsMain .two-btn { margin-top: 10px; }
+.import-head { font-weight: 700; margin: 0 0 6px; }
+.import-info { white-space: pre-wrap; margin-bottom: 8px; }
+.import-warn { background: rgba(245,158,11,.15); border: 1px solid #f59e0b; border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.4; margin-bottom: 8px; }
+.import-tree { max-height: 38vh; overflow-y: auto; margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px; }
+.import-tree:empty { display: none; }
+.it-row { display: flex; align-items: center; gap: 8px; padding: 5px 2px; font-size: 14px; }
+.it-row input[type=checkbox] { width: 20px; height: 20px; flex: none; }
+.it-row .it-name { flex: 1; }
+.it-row .it-count { color: var(--muted); font-size: 12px; }
+.it-row.disabled { color: var(--muted); }
+.it-tog { background: none; border: none; color: var(--muted); font-size: 15px; width: 26px; padding: 0; }
+.it-kids { padding-left: 26px; }
+.it-verses { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px 6px; padding-left: 26px; }
+.it-verse { display: flex; align-items: center; gap: 4px; font-size: 13px; padding: 3px 0; }
+.it-verse input { width: 18px; height: 18px; }
+.it-verse span { cursor: pointer; text-decoration: underline dotted; }
+.import-preview { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; line-height: 1.35; max-height: 24vh; overflow-y: auto; }
+.import-preview b { color: var(--muted); font-size: 12px; display: block; margin-top: 4px; }
+.rule-row { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; margin: 4px 0; word-break: break-all; }
+.rule-row input { width: 18px; height: 18px; flex: none; }
+.ask-modal { z-index: 70; }
+.ask-text { white-space: pre-wrap; font-size: 14px; line-height: 1.45; }
+.ask-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+body.dual .toast { bottom: auto; top: 76px; }

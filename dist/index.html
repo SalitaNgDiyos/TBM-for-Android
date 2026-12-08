@@ -51,10 +51,11 @@
         <div id="sourceWords" class="word-flow"></div>
       </div>
 
-      <div class="card">
+      <div id="workCard" class="card">
         <div class="card-head">
           <span id="workLabel" class="label">Work Text</span>
           <div class="card-actions">
+            <div id="workDots" class="status-dots card-dots hidden" title="Verse status of this Work Text"></div>
             <button id="btnEditToggle" class="small-btn">Edit</button>
           </div>
         </div>
@@ -69,12 +70,31 @@
         </div>
       </div>
 
-      <div class="card details">
+      <div id="work2Card" class="card hidden">
+        <div class="card-head">
+          <span id="work2Label" class="label">Work Text 2</span>
+          <div class="card-actions">
+            <div id="work2Dots" class="status-dots card-dots" title="Verse status of this Work Text"></div>
+            <button id="btnEdit2Toggle" class="small-btn">Edit</button>
+          </div>
+        </div>
+        <div id="work2Words" class="word-flow"></div>
+        <div id="editBox2" class="edit-box hidden">
+          <p class="edit-note">Tags such as &lt;PF&gt; or notes &lt;RF&gt;…&lt;Rf&gt; are kept as written. Word links stay on their words.</p>
+          <textarea id="txtWork2Edit" rows="5" placeholder="Enter Work Text..."></textarea>
+          <div class="edit-actions">
+            <button id="btnCancelEdit2" class="small-btn">Cancel</button>
+            <button id="btnSaveEdit2" class="primary-btn small">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="detailsCard" class="card details">
         <button id="btnDetailsFold" class="card-head fold-head" aria-expanded="true"><span class="label">Word details</span><span id="foldArrow" class="fold-arrow">&#9662;</span></button>
         <div id="detailsBody" class="details-body"><span class="muted">Tap a word.</span></div>
       </div>
 
-      <div class="card">
+      <div id="thirdCard" class="card">
         <div class="card-head">
           <select id="thirdSelect" class="third-select"></select>
         </div>
@@ -118,6 +138,8 @@
     </section>
   </main>
 
+  <div id="detailsDock" class="details-dock hidden"></div>
+
   <div id="dock" class="dock hidden">
     <label class="switch" title="Associate words">
       <input id="chkLinkMode" type="checkbox" />
@@ -157,6 +179,9 @@
           <button id="btnOpen" class="small-btn">Open project…</button>
           <button id="btnTheme" class="small-btn">Theme…</button>
         </div>
+        <button id="btnTexts" class="small-btn full">Project settings &rarr; Texts…</button>
+        <div id="shownRow" class="dict-row hidden"><span class="dict-name">Work Texts shown</span>
+          <div class="seg"><button id="btnShow1" class="small-btn">1</button><button id="btnShow2" class="small-btn">2</button></div></div>
         <button id="btnSwitchWork" class="small-btn full hidden">Switch to Work Text 2</button>
         <button id="btnExportProject" class="primary-btn full">Save .tbm / .bib Copy</button>
         <button id="btnExportUsfm" class="small-btn full">Export Current Book (.usfm)</button>
@@ -185,6 +210,8 @@
       <div class="more-section">
         <strong>GitHub Book Code Commit</strong>
         <p class="edit-note">Same settings as the desktop app's book commit: the book goes to the same file, in the same format.</p>
+        <div id="ghForRow" class="dict-row hidden"><span class="dict-name">Settings of</span>
+          <div class="seg"><button id="btnGhFor1" class="small-btn">Work Text 1</button><button id="btnGhFor2" class="small-btn">Work Text 2</button></div></div>
         <input id="ghRepo" placeholder="Repository (https://github.com/OWNER/REPO)" autocapitalize="off" autocorrect="off" spellcheck="false" />
         <input id="ghBranch" placeholder="Branch (empty = the repository's main branch)" autocapitalize="off" autocorrect="off" spellcheck="false" />
         <input id="ghFolder" placeholder="Folder (optional)" autocapitalize="off" autocorrect="off" spellcheck="false" />
@@ -293,6 +320,56 @@
       <p class="about-url" id="aboutRepo">https://github.com/SalitaNgDiyos/TBM-for-Android</p>
       <div class="edit-actions"><button id="btnCopyRepo" class="small-btn">Copy link</button></div>
       <p>Package: org.salitangdiyos.tbm. New versions are offered inside the app: Menu &rarr; Check for updates.</p>
+    </div>
+  </div>
+
+  <div id="textsModal" class="modal hidden">
+    <div class="modal-card entry-card texts-card">
+      <div class="modal-head">
+        <strong id="textsTitle">Project settings &rarr; Texts</strong>
+        <button id="btnCloseTexts" class="small-btn">Close</button>
+      </div>
+      <div id="textsMain">
+        <div id="textTabs" class="text-tabs"></div>
+        <div class="more-section">
+          <span class="edit-note">Short title</span>
+          <div class="dict-row"><input id="txtTextTitle" autocapitalize="off" spellcheck="false" /><button id="btnApplyTitle" class="small-btn">Apply</button></div>
+          <p id="textStats" class="edit-note"></p>
+          <span class="edit-note">This verse in the project:</span>
+          <div id="textPreview" class="text-preview"></div>
+        </div>
+        <div class="two-btn">
+          <button id="btnReplaceText" class="small-btn">Replace text…</button>
+          <button id="btnAddBooks" class="small-btn">Add Bible books…</button>
+        </div>
+        <button id="btnClearText" class="small-btn full danger">Clear text</button>
+        <p class="edit-note">Bible files: a theWord module (.ont, .ot, .nt), USFM files (.usfm, .sfm; several at once) or a .zip of them. A copy of the project is kept on the phone before every change here.</p>
+      </div>
+      <div id="importPanel" class="hidden">
+        <p id="importHead" class="import-head"></p>
+        <div id="importInfo" class="edit-note import-info"></div>
+        <div id="importWarn" class="import-warn hidden"></div>
+        <div id="importRules" class="hidden"></div>
+        <div id="importTreeTools" class="two-btn hidden">
+          <button id="btnSelAll" class="small-btn">Select all</button>
+          <button id="btnSelNone" class="small-btn">Deselect all</button>
+        </div>
+        <div id="importTree" class="import-tree"></div>
+        <div id="importPreview" class="import-preview hidden"></div>
+        <label id="keepRow" class="pub-row hidden"><input id="chkKeep" type="checkbox" checked /><span>Try to keep the current word links</span></label>
+        <div class="edit-actions">
+          <button id="btnImportCancel" class="small-btn">Cancel</button>
+          <button id="btnImportApply" class="primary-btn">Apply</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="askModal" class="modal hidden ask-modal">
+    <div class="modal-card">
+      <strong id="askTitle"></strong>
+      <p id="askText" class="ask-text"></p>
+      <div id="askButtons" class="ask-buttons"></div>
     </div>
   </div>
 

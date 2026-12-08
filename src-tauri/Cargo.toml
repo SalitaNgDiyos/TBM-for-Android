@@ -1,6 +1,6 @@
 [package]
 name = "tbm_for_android"
-version = "0.4.4"
+version = "0.4.5"
 description = "The Bible Maker for Android"
 license = "AGPL-3.0-or-later"
 authors = ["Edmund Valdez"]
@@ -23,6 +23,7 @@ libc = "0.2"
 base64 = "0.22"
 ureq = { version = "2", default-features = false, features = ["tls", "gzip", "json"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+fancy-regex = "0.14"
 
 [profile.release]
 opt-level = "s"

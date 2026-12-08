@@ -23,6 +23,7 @@
       '2. The next unlinked Source word is selected for you. Tap other Source words to add or remove them: one tap each.',
       '3. Tap the Work Text words that translate it. Each tap adds or removes a word.',
       '4. Tap Confirm (bottom right). The words become linked and the next Source word is selected.',
+      'Shortcut: with one Work Text on screen, tap and hold a Work Text word to mark it and Confirm in one step.',
       'Linked words are shown stronger, unlinked words dimmer. Only the selected word and the words linked to a tapped word are highlighted.',
     ], show: { sel: '#dock .switch', text: 'Turn Associate on to start linking.' } },
     { id: 'unlink', title: 'Unlinking and clearing', body: [
@@ -58,11 +59,25 @@
       'Menu → Save .tbm / .bib Copy puts a copy where you choose. Export Current Book (.usfm) saves the book as USFM.',
       'GitHub Book Code Commit sends the current book to the repository you set up there, in the same format as the desktop app.',
     ] },
-    { id: 'work2', title: 'Switch to Work Text 1 or 2', body: [
+    { id: 'work2', title: 'Work Text 1 and 2: one or both on screen', body: [
       'A project with Work Text 2 turned on (on the PC) has two Work Texts, each with its own word links, status and settings.',
-      'Menu → Switch to Work Text 2 (or 1) makes the other one the Work Text you link and edit, exactly as the PC\'s menu item does. The one you leave moves to the third panel.',
-      'The GitHub settings and Publish settings belong to each Work Text, as on the PC.',
-    ], show: { sel: '#btnMenu', text: 'Open the Menu: Switch to Work Text is under Open project and Theme.' } },
+      'Menu → Work Texts shown: 1 shows one Work Text, as before. Menu → Switch to Work Text 2 (or 1) chooses which one, exactly as the PC\'s menu item does; the other one moves to the third panel.',
+      'Menu → Work Texts shown: 2 puts both on screen: Source, then Work Text 1, then Work Text 2, with the word details in a bar at the bottom of the screen. Your choice is kept on this phone.',
+      'With both on screen, choose a Source word, then tap words in either Work Text (or in both) and tap Confirm: each link is saved to the Work Text whose words you tapped. Unlink removes the Source word\'s links in both.',
+      'Each Work Text has its own status circles and its own Edit button.',
+      'The GitHub settings, Commit Current Book and Publish belong to each Work Text, as on the PC: in Menu → GitHub Book Code Commit, choose "Settings of Work Text 1" or "Work Text 2" first.',
+    ], show: { sel: '#btnMenu', text: 'Open the Menu: Work Texts shown and Switch to Work Text are under Open project and Theme.' } },
+    { id: 'texts', title: 'Project settings → Texts (replace text, add Bible books)', body: [
+      'Menu → Project settings → Texts… is the PC\'s Texts tab. Choose a text at the top: Source, Work Text (1 / 2), Reference 1 or Reference 2.',
+      'Short title: the name shown beside the panel name (for example "Work Text - AMB"). Type it and tap Apply.',
+      'Replace text…: the whole text, or chosen books, chapters or verses. For the whole text, if the text has word links you are asked whether to keep the links of the words that stay the same.',
+      'Add Bible books…: adds books the text does not have yet. Books it already has are greyed out. Adding New Testament books to an Old Testament project (or the other way round) makes it a whole-Bible project, after you agree.',
+      'Choose the file: a theWord module (.ont, .ot, .nt), USFM files (.usfm, .sfm: pick several at once, one per book) or a .zip of them. In an LXX (Brenton) project, \\v 35a in USFM is Brenton\'s verse 35a.',
+      'A list of books opens: tap ▸ to open a book or chapter, tick what to add or replace, and tap a verse number to see the project\'s text beside the file\'s text.',
+      'Clear text empties the whole text (and its word links).',
+      'Before every change here, a copy of the project is kept on the phone (the three newest copies).',
+      'Word documents, MySword, USFX and SWORD files are not read on the phone yet: use the PC for those.',
+    ], show: { sel: '#btnMenu', text: 'Open the Menu: Project settings → Texts is the first button under Save.' } },
     { id: 'publish', title: 'Publish to GitHub (theWord module and USFM zip)', body: [
       'Menu → Publish to GitHub… does what Project → Publish to GitHub does on the PC: it builds the whole project as tagged text in KJV verse order and puts the files on a GitHub release.',
       'It uses the repository and token you saved under Menu → GitHub Book Code Commit.',

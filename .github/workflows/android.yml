@@ -21,36 +21,93 @@ jobs:
           java-version: 17
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: "aarch64-linux-android,armv7-linux-androideabi"
+          targets: "aarch64-linux-android"
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
       - run: npm install --no-audit --no-fund
-      - name: Initialize & Build Android APK
+      - name: Build web frontend
+        run: npm run build:web
+      - name: Test word-link tokenizer against the desktop parser
+        run: node tests/tokenizer.test.js
+      - name: Initialize Tauri Android project
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npx tauri android init --ci
+      - name: Configure Android icons, MainActivity & manifest
+        run: |
           RES=src-tauri/gen/android/app/src/main/res
           cp -r src-tauri/icons/android/. "$RES"/
           MA=$(find src-tauri/gen/android -name MainActivity.kt | head -1)
+          echo "MainActivity: $MA"
           sed 's/__PKG__/org.salitangdiyos.tbm/' android/MainActivity.kt.tpl > "$MA"
           MF=src-tauri/gen/android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.INTERNET' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET" />\n    <application#' "$MF"
+          grep -q 'REQUEST_INSTALL_PACKAGES' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application#' "$MF"
+          grep -q 'TbmUpdateProvider' "$MF" || sed -i 's#</application>#    <provider android:name=".TbmUpdateProvider" android:authorities="org.salitangdiyos.tbm.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/tbm_update_paths" /></provider>\n    </application>#' "$MF"
+          mkdir -p "$RES/xml"
+          cp android/tbm_update_paths.xml "$RES/xml/tbm_update_paths.xml"
+          sed 's/__PKG__/org.salitangdiyos.tbm/' android/TbmUpdateProvider.kt.tpl > "$(dirname "$MA")/TbmUpdateProvider.kt"
           G=src-tauri/gen/android/app/build.gradle.kts
           sed -i '0,/^dependencies {/s//dependencies {\n    implementation("androidx.core:core-ktx:1.13.1")/' "$G"
-
+      - name: Build Release APK (aarch64)
+        run: |
+          set -o pipefail
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           VC=$((100000 + GITHUB_RUN_NUMBER))
-          npx tauri android build --apk --target aarch64 --target armv7 --config "{\"bundle\":{\"android\":{\"versionCode\":$VC}}}"
-
+          npx tauri android build --apk --target aarch64 --config "{\"bundle\":{\"android\":{\"versionCode\":$VC}}}" 2>&1 | tee /tmp/tauri-build.log
+      - name: Sign & verify APK
+        env:
+          KS_B64: ${{ secrets.TBM_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.TBM_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
           mkdir -p signed
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
+          echo "Found APK: $APK"
+          test -n "$APK"
+          V=$(node -p "require('./package.json').version")
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          keytool -genkeypair -v -keystore /tmp/tbm-android.jks -storepass tbmandroid -keypass tbmandroid -alias tbm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=The Bible Maker,O=SalitaNgDiyos,C=PH"
+          # Android installs an update only when it is signed with the same key
+          # as the installed app, so the key must be the same for every build.
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > /tmp/tbm-android.jks
+            PASS="$KS_PASS"
+            echo "SIGNING_KEY=permanent" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secrets TBM_ANDROID_KEYSTORE_B64 / TBM_ANDROID_KEYSTORE_PASSWORD are not set: signing with a one-off key. This APK cannot update an installed copy and the next one will not update it either."
+            PASS=tbmandroid
+            keytool -genkeypair -v -keystore /tmp/tbm-android.jks -storepass "$PASS" -keypass "$PASS" -alias tbm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=The Bible Maker,O=SalitaNgDiyos,C=PH"
+            echo "SIGNING_KEY=temporary" >> "$GITHUB_ENV"
+          fi
           "$BT/zipalign" -p -f 4 "$APK" signed/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v0.1.0-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
-          "$BT/apksigner" verify "signed/TBM-for-Android-v0.1.0-b${GITHUB_RUN_NUMBER}.apk"
+          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-key-alias tbm --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "signed/TBM-for-Android-v${V}-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
+          rm -f /tmp/tbm-android.jks
+          "$BT/apksigner" verify "signed/TBM-for-Android-v${V}-b${GITHUB_RUN_NUMBER}.apk"
           rm -f signed/aligned.apk
+          ls -lh signed/
       - uses: actions/upload-artifact@v4
         with:
           name: tbm-android-apk
           path: signed/TBM-for-Android-*.apk
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          gh release delete ci-log -R "$GITHUB_REPOSITORY" --cleanup-tag -y >/dev/null 2>&1 || true
+          gh release delete "v${V}" -R "$GITHUB_REPOSITORY" --cleanup-tag -y >/dev/null 2>&1 || true
+          NOTES=/tmp/notes.md
+          if [ -f "release-notes/${V}.md" ]; then cp "release-notes/${V}.md" "$NOTES"; else echo "The Bible Maker for Android v${V}." > "$NOTES"; fi
+          printf '\n\nBuild %s.\n' "$GITHUB_RUN_NUMBER" >> "$NOTES"
+          if [ "$SIGNING_KEY" = "temporary" ]; then
+            printf '\n**Signed with a one-off key** (the permanent signing key is not set up yet): uninstall the previous version before installing this one. Save a copy of your projects first (More > Save .tbm / .bib Copy).\n' >> "$NOTES"
+          fi
+          gh release create "v${V}" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TBM for Android v${V}" --notes-file "$NOTES" signed/TBM-for-Android-*.apk
+      - name: Publish failure tail if build failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tail -n 80 /tmp/tauri-build.log > /tmp/ci-err.txt || echo "no log" > /tmp/ci-err.txt
+          gh release delete ci-log -R "$GITHUB_REPOSITORY" --cleanup-tag -y >/dev/null 2>&1 || true
+          gh release create ci-log -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "CI Failure Log" --notes-file /tmp/ci-err.txt

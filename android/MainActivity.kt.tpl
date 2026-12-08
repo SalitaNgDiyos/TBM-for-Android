@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Edmund P. Valdez
+
 package __PKG__
 
 import android.app.Activity
@@ -5,6 +8,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -12,6 +17,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
   private var web: WebView? = null
@@ -19,6 +25,10 @@ class MainActivity : TauriActivity() {
   private var lastInsets: WindowInsetsCompat? = null
   private var pendingSave: File? = null
   private val saveRequest = 8411
+  private val openRequest = 8412
+  private val dictRequest = 8413
+  private var pendingDictKind = ""
+  private val openDicts = HashMap<String, ParcelFileDescriptor>()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -49,6 +59,16 @@ class MainActivity : TauriActivity() {
   @Deprecated("Deprecated in Java")
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == openRequest) {
+      val picked = data?.data
+      if (resultCode == Activity.RESULT_OK && picked != null) importPicked(picked)
+      return
+    }
+    if (requestCode == dictRequest) {
+      val picked = data?.data
+      if (resultCode == Activity.RESULT_OK && picked != null) dictPicked(pendingDictKind, picked)
+      return
+    }
     if (requestCode != saveRequest) return
     val src = pendingSave
     pendingSave = null
@@ -66,6 +86,85 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun js(code: String) = runOnUiThread { web?.evaluateJavascript(code, null) }
+
+  // Copies the picked project into the app's cache on a background thread
+  // (a large project never passes through the web view), then hands the path
+  // to the app, which moves it into its projects folder.
+  private fun importPicked(uri: android.net.Uri) {
+    Thread {
+      try {
+        var name = "project.tbm"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+          if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
+        }
+        name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        val low = name.lowercase()
+        if (!low.endsWith(".tbm") && !low.endsWith(".bib")) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote("Choose a .tbm or .bib project file (picked: " + name + ")") + ")")
+          return@Thread
+        }
+        val dir = File(cacheDir, "import")
+        dir.mkdirs()
+        val out = File(dir, name)
+        contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+          ?: throw Exception("cannot read the file")
+        js("window.__tbmPicked && window.__tbmPicked(" + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ")")
+      } catch (e: Exception) {
+        js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
+      }
+    }.start()
+  }
+
+  private fun displayName(uri: android.net.Uri): String {
+    var name = "dictionary.dct.twm"
+    try {
+      contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
+      }
+    } catch (_: Exception) {}
+    return name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+  }
+
+  // Opens a dictionary where it lies (no copy) and gives SQLite a path to it.
+  private fun openInPlace(kind: String, uri: android.net.Uri): String {
+    val pfd = contentResolver.openFileDescriptor(uri, "r") ?: throw Exception("cannot open the file")
+    openDicts.remove(kind)?.let { try { it.close() } catch (_: Exception) {} }
+    openDicts[kind] = pfd
+    return "/proc/self/fd/" + pfd.fd
+  }
+
+  // A dictionary is read in place, so one copy on the phone can serve every app
+  // that reads it; a .zip is unpacked by the app into its own storage.
+  private fun dictPicked(kind: String, uri: android.net.Uri) {
+    Thread {
+      try {
+        val name = displayName(uri)
+        val low = name.lowercase()
+        if (low.endsWith(".zip")) {
+          val dir = File(cacheDir, "import")
+          dir.mkdirs()
+          val out = File(dir, name)
+          contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+            ?: throw Exception("cannot read the file")
+          js("window.__tbmDictPicked && window.__tbmDictPicked(" + JSONObject.quote(kind) + "," + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ",'')")
+          return@Thread
+        }
+        if (!low.endsWith(".twm")) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote("Choose a theWord dictionary (.dct.twm or .zip), picked: " + name) + ")")
+          return@Thread
+        }
+        try {
+          contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {}
+        val path = openInPlace(kind, uri)
+        js("window.__tbmDictPicked && window.__tbmDictPicked(" + JSONObject.quote(kind) + "," + JSONObject.quote(path) + "," + JSONObject.quote(name) + "," + JSONObject.quote(uri.toString()) + ")")
+      } catch (e: Exception) {
+        js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
+      }
+    }.start()
+  }
+
   inner class Bars {
     @JavascriptInterface
     fun set(color: String, lightBackground: Boolean) {
@@ -81,6 +180,73 @@ class MainActivity : TauriActivity() {
   }
 
   inner class Files {
+    @JavascriptInterface
+    fun pickDictionary(kind: String) {
+      runOnUiThread {
+        try {
+          pendingDictKind = kind
+          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+          }
+          @Suppress("DEPRECATION") startActivityForResult(i, dictRequest)
+        } catch (e: Exception) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "no file picker") + ")")
+        }
+      }
+    }
+
+    // Reopens a dictionary chosen earlier (the app keeps the permission).
+    @JavascriptInterface
+    fun openDictionary(kind: String, uri: String): String {
+      return try { openInPlace(kind, android.net.Uri.parse(uri)) } catch (e: Exception) { "" }
+    }
+
+    // Hands a downloaded update to Android's installer (Android asks the user to confirm).
+    @JavascriptInterface
+    fun installUpdate(path: String): String {
+      return try {
+        val f = File(path).canonicalFile
+        val dir = File(cacheDir, "updates").canonicalFile
+        if (!f.isFile || f.parentFile != dir) return "Update file not found."
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+          runOnUiThread {
+            try {
+              startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                android.net.Uri.parse("package:" + packageName)))
+            } catch (_: Exception) {}
+          }
+          return "needs-permission"
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, packageName + ".updates", f)
+        runOnUiThread {
+          try {
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+              setDataAndType(uri, "application/vnd.android.package-archive")
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+          } catch (_: Exception) {}
+        }
+        "ok"
+      } catch (e: Exception) { e.message ?: "install failed" }
+    }
+
+    @JavascriptInterface
+    fun pickProject() {
+      runOnUiThread {
+        try {
+          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+          }
+          @Suppress("DEPRECATION") startActivityForResult(i, openRequest)
+        } catch (e: Exception) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "no file picker") + ")")
+        }
+      }
+    }
+
     @JavascriptInterface
     fun saveAs(path: String, name: String) {
       runOnUiThread {

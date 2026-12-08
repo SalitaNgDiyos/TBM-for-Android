@@ -1,0 +1,18 @@
+{
+  "name": "tbm-for-android",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The Bible Maker for Android - offline Bible translation, word alignment, and GitHub publishing",
+  "license": "GPL-3.0-or-later",
+  "author": "Edmund Valdez",
+  "scripts": {
+    "build:web": "node scripts/build-web.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.5.0",
+    "@tauri-apps/plugin-dialog": "^2.2.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}

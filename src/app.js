@@ -11,10 +11,15 @@ const state = {
   curChap: 1,
   srcSyn: [],
   dstSyn: [],
+  dst2Syn: [],      // the other Work Text, when both are on screen
   thirdSyn: [],
   pairs: [],
   pairs2: [],
   editing: false,
+  editing2: false,
+  // Both Work Texts on screen (Menu -> Work Texts shown: 2)
+  dual: false,
+  mark2: new Set(), // words of the other Work Text marked for the Source words
   // Association mode (off whenever a project is opened)
   linkMode: false,
   sel: new Set(),   // Source words chosen to link
@@ -22,7 +27,7 @@ const state = {
   phrase: false,    // a phrase was started with tap-and-hold
   done: false,      // every Source word of the verse is linked
   // Reading mode: the tapped word and the words linked to it
-  focus: null,      // { side: 'src' | 'dst', idx }
+  focus: null,      // { side: 'src' | 'dst' | 'dst2', idx }
   thirdChoice: 'ref1',
   detailsSeq: 0,
 };
@@ -234,25 +239,32 @@ function attachTap(el, idx, onTap, onHold) {
 
 function render() {
   const { sa, sb } = linkedSets(state.pairs);
+  const two = linkedSets(state.pairs2);
   let srcHi = new Set();
   let dstHi = new Set();
+  let dst2Hi = new Set();
   let thirdHi = new Set();
   if (state.linkMode) {
     thirdHi = dstLinkedTo(state.sel, state.pairs2);
   } else if (state.focus) {
     if (state.focus.side === 'src') {
-      dstHi = dstLinkedTo(new Set([state.focus.idx]));
-      thirdHi = dstLinkedTo(new Set([state.focus.idx]), state.pairs2);
-    } else {
+      const one = new Set([state.focus.idx]);
+      dstHi = dstLinkedTo(one);
+      dst2Hi = thirdHi = dstLinkedTo(one, state.pairs2);
+    } else if (state.focus.side === 'dst') {
       srcHi = srcLinkedTo(state.focus.idx);
-      thirdHi = dstLinkedTo(srcHi, state.pairs2);
+      dst2Hi = thirdHi = dstLinkedTo(srcHi, state.pairs2);
+    } else {
+      srcHi = srcLinkedTo(state.focus.idx, state.pairs2);
+      dstHi = dstLinkedTo(srcHi);
     }
   }
-  const focusSrc = !state.linkMode && state.focus && state.focus.side === 'src' ? state.focus.idx : -1;
-  const focusDst = !state.linkMode && state.focus && state.focus.side === 'dst' ? state.focus.idx : -1;
+  const focusOf = side => (!state.linkMode && state.focus && state.focus.side === side ? state.focus.idx : -1);
+  const focusSrc = focusOf('src');
+  const srcLinked = state.dual ? new Set([...sa, ...two.sa]) : sa;
 
   renderVerse($('sourceWords'), state.srcSyn, (idx, s) =>
-    (sa.has(idx) ? ' linked' : '') +
+    (srcLinked.has(idx) ? ' linked' : '') +
     (strongsOf(s).length ? ' strong' : '') +
     (state.linkMode && state.sel.has(idx) ? ' selected' : '') +
     (idx === focusSrc ? ' selected' : '') +
@@ -262,38 +274,54 @@ function render() {
   renderVerse($('workWords'), state.dstSyn, (idx, s) =>
     (sb.has(idx) ? ' linked' : (isWord(s) ? ' unlinked' : '')) +
     (state.linkMode && state.mark.has(idx) ? ' marked' : '') +
-    (idx === focusDst ? ' selected' : '') +
+    (idx === focusOf('dst') ? ' selected' : '') +
     (dstHi.has(idx) ? ' paired-hi' : ''),
-  onTapWork, null);
+  onTapWork, state.dual ? null : onHoldWork);
 
-  const work2 = state.verse && state.verse.work2_enabled && state.thirdChoice === 'ref1';
+  if (state.dual) {
+    renderVerse($('work2Words'), state.dst2Syn, (idx, s) =>
+      (two.sb.has(idx) ? ' linked' : (isWord(s) ? ' unlinked' : '')) +
+      (state.linkMode && state.mark2.has(idx) ? ' marked' : '') +
+      (idx === focusOf('dst2') ? ' selected' : '') +
+      (dst2Hi.has(idx) ? ' paired-hi' : ''),
+    onTapWork2, null);
+  }
+
+  const work2 = !state.dual && state.verse && state.verse.work2_enabled && state.thirdChoice === 'ref1';
   renderVerse($('thirdBody'), state.thirdSyn, idx => ' plain' + (work2 && thirdHi.has(idx) ? ' paired-hi' : ''), null, null);
 
   // Strong's count and linked words, as the desktop's count
   const words = state.srcSyn.filter(isWord);
   const strongs = words.reduce((n, s) => n + strongsOf(s).length, 0);
-  const linkedWords = state.srcSyn.reduce((n, s, i) => n + (isWord(s) && sa.has(i) ? 1 : 0), 0);
-  $('strongCount').textContent = `${strongs} Strong's · ${linkedWords}/${words.length} linked`;
+  const linkedIn = set => state.srcSyn.reduce((n, s, i) => n + (isWord(s) && set.has(i) ? 1 : 0), 0);
+  $('strongCount').textContent = state.dual
+    ? `${strongs} Strong's · ${linkedIn(state.project.active_work === 1 ? sa : two.sa)}/${words.length} · ${linkedIn(state.project.active_work === 1 ? two.sa : sa)}/${words.length} linked`
+    : `${strongs} Strong's · ${linkedIn(sa)}/${words.length} linked`;
 
   // Association bar
   // visibility only, so the screen never shifts under the finger
   $('btnConfirm').classList.toggle('invisible', !state.linkMode);
-  $('btnUnlink').classList.toggle('invisible', !(state.linkMode && dstLinkedTo(state.sel).size));
+  const canUnlink = dstLinkedTo(state.sel).size || (state.dual && dstLinkedTo(state.sel, state.pairs2).size);
+  $('btnUnlink').classList.toggle('invisible', !(state.linkMode && canUnlink));
   $('btnConfirm').disabled = !state.sel.size;
+  const target = state.dual ? 'words of Work Text 1 or 2' : 'Work Text words';
   $('linkState').textContent = !state.linkMode
     ? 'Tap a word to see its links'
     : state.done
       ? 'All Source words linked'
       : state.sel.size > 1
-        ? 'Tap more Source words or the Work Text words, then Confirm'
-        : state.sel.size ? 'Tap the Work Text words, then Confirm' : 'Tap a Source word';
+        ? `Tap more Source words or the ${target}, then Confirm`
+        : state.sel.size
+          ? (state.dual ? `Tap the ${target}, then Confirm` : 'Tap the Work Text words, then Confirm (or hold one)')
+          : 'Tap a Source word';
 }
 
 function selectionForDetails() {
   if (state.linkMode) return [...state.sel].sort((a, b) => a - b);
   if (!state.focus) return [];
   if (state.focus.side === 'src') return [state.focus.idx];
-  return [...srcLinkedTo(state.focus.idx)].sort((a, b) => a - b);
+  const pairs = state.focus.side === 'dst2' ? state.pairs2 : state.pairs;
+  return [...srcLinkedTo(state.focus.idx, pairs)].sort((a, b) => a - b);
 }
 
 async function showDetails() {
@@ -304,7 +332,7 @@ async function showDetails() {
     box.innerHTML = '';
     const m = document.createElement('span');
     m.className = 'muted';
-    m.textContent = !state.linkMode && state.focus && state.focus.side === 'dst'
+    m.textContent = !state.linkMode && state.focus && state.focus.side !== 'src'
       ? 'This Work Text word is not linked to a Source word.'
       : 'Tap a word.';
     box.appendChild(m);
@@ -398,13 +426,19 @@ function refresh() {
 // (then from the start of the verse), as the desktop selects it.
 function autoSelect(after) {
   const { sa } = linkedSets(state.pairs);
-  const free = i => isWord(state.srcSyn[i]) && !sa.has(i);
+  const sa2 = linkedSets(state.pairs2).sa;
+  const hasWords = syn => syn.some(isWord);
+  // With both Work Texts on screen, a Source word is done when it is linked in each Work Text that has words.
+  const free = i => isWord(state.srcSyn[i]) && (state.dual
+    ? (hasWords(state.dstSyn) && !sa.has(i)) || (hasWords(state.dst2Syn) && !sa2.has(i))
+    : !sa.has(i));
   let next = -1;
   for (let i = after + 1; i < state.srcSyn.length; i++) if (free(i)) { next = i; break; }
   if (next < 0) for (let i = 0; i <= after && i < state.srcSyn.length; i++) if (free(i)) { next = i; break; }
   state.phrase = false;
-  state.mark = new Set();
   state.sel = new Set(next >= 0 ? [next] : []);
+  state.mark = dstLinkedTo(state.sel);
+  state.mark2 = state.dual ? dstLinkedTo(state.sel, state.pairs2) : new Set();
   state.done = next < 0;
 }
 
@@ -416,16 +450,20 @@ async function onTapSource(idx) {
   }
   state.done = false;
   // One tap per word: tapping adds a Source word to the selection, tapping it again removes it.
+  const one = new Set([idx]);
   if (state.sel.has(idx)) {
     state.sel.delete(idx);
     // Work Text marks that only this word was linked to go with it.
     const keep = dstLinkedTo(state.sel);
-    dstLinkedTo(new Set([idx])).forEach(j => { if (!keep.has(j)) state.mark.delete(j); });
+    dstLinkedTo(one).forEach(j => { if (!keep.has(j)) state.mark.delete(j); });
+    const keep2 = dstLinkedTo(state.sel, state.pairs2);
+    dstLinkedTo(one, state.pairs2).forEach(j => { if (!keep2.has(j)) state.mark2.delete(j); });
   } else {
     state.sel.add(idx);
-    dstLinkedTo(new Set([idx])).forEach(j => state.mark.add(j));
+    dstLinkedTo(one).forEach(j => state.mark.add(j));
+    if (state.dual) dstLinkedTo(one, state.pairs2).forEach(j => state.mark2.add(j));
   }
-  if (!state.sel.size) state.mark = new Set();
+  if (!state.sel.size) { state.mark = new Set(); state.mark2 = new Set(); }
   refresh();
 }
 
@@ -444,21 +482,53 @@ async function onTapWork(idx) {
   render();
 }
 
+// A word of the other Work Text (both on screen): its own marks and links.
+async function onTapWork2(idx) {
+  if (!state.linkMode) {
+    state.focus = { side: 'dst2', idx };
+    refresh();
+    return;
+  }
+  if (!state.sel.size) {
+    toast('Choose a Source word first');
+    return;
+  }
+  if (state.mark2.has(idx)) state.mark2.delete(idx);
+  else state.mark2.add(idx);
+  render();
+}
+
+// Tap and hold a Work Text word = tap it and Confirm (one Work Text on screen).
+async function onHoldWork(idx) {
+  if (state.dual) return;
+  if (!state.linkMode) {
+    await onTapWork(idx);
+    return;
+  }
+  if (!state.sel.size) {
+    toast('Choose a Source word first');
+    return;
+  }
+  state.mark.add(idx);
+  if (navigator.vibrate) { try { navigator.vibrate(15); } catch (_) {} }
+  await confirmLink();
+}
+
 // The desktop's status rule (SyncStatusAndTreeNodes) when links change.
-function statusAfterLinks() {
+function statusAfterLinks(other) {
   const sts = state.project.statuses || [];
   if (!sts.length) return null;
   const first = sts[0].id;
   const associating = sts.length > 1 ? sts[1].id : first;
   const last = sts[sts.length - 1].id;
-  const cur = state.verse.status;
-  const { sa, sb } = linkedSets(state.pairs);
+  const cur = other ? state.verse.status2 : state.verse.status;
+  const { sa, sb } = linkedSets(other ? state.pairs2 : state.pairs);
   const count = (syn, set) => syn.reduce((acc, s, i) => {
     if (isWord(s)) { acc.tot++; if (set.has(i)) acc.n++; }
     return acc;
   }, { n: 0, tot: 0 });
   const src = count(state.srcSyn, sa);
-  const dst = count(state.dstSyn, sb);
+  const dst = count(other ? state.dst2Syn : state.dstSyn, sb);
   let target = cur;
   if (src.n === 0 && dst.n === 0) target = first;
   else if ((src.tot > 0 && src.n === src.tot) || (dst.tot > 0 && dst.n === dst.tot)) {
@@ -467,24 +537,34 @@ function statusAfterLinks() {
   return target !== cur ? target : null;
 }
 
-async function commitPairs() {
-  const xml = Tok.serializePairs(state.pairs);
-  const newStatus = statusAfterLinks();
-  await invoke('save_verse_pairs', { pareId: state.verse.pare_id, pairs: xml, status: newStatus });
-  state.verse.pairs = xml;
-  if (newStatus !== null) updateStatusDots(newStatus);
+async function commitPairs(other) {
+  const xml = Tok.serializePairs(other ? state.pairs2 : state.pairs);
+  const newStatus = statusAfterLinks(other);
+  await invoke('save_verse_pairs', { pareId: state.verse.pare_id, pairs: xml, status: newStatus, other: !!other });
+  if (other) state.verse.pairs2 = xml;
+  else state.verse.pairs = xml;
+  if (newStatus !== null) {
+    if (other) updateStatus2(newStatus);
+    else updateStatusDots(newStatus);
+  }
 }
 
 async function confirmLink() {
   if (!state.linkMode || !state.sel.size) return;
   const a = [...state.sel].sort((x, y) => x - y);
   const b = [...state.mark].sort((x, y) => x - y);
+  const b2 = state.dual ? [...state.mark2].sort((x, y) => x - y) : [];
+  // A word belongs to one link only: links sharing a chosen word are replaced.
+  const relink = (pairs, bb) => pairs.filter(p => !p.a.some(i => a.includes(i)) && !p.b.some(j => bb.includes(j))).concat([{ a, b: bb }]);
   if (b.length) {
-    // A word belongs to one link only: links sharing a chosen word are replaced.
-    state.pairs = state.pairs.filter(p => !p.a.some(i => a.includes(i)) && !p.b.some(j => b.includes(j)));
-    state.pairs.push({ a, b });
-    await commitPairs();
-  } else if (!dstLinkedTo(state.sel).size) {
+    state.pairs = relink(state.pairs, b);
+    await commitPairs(false);
+  }
+  if (b2.length) {
+    state.pairs2 = relink(state.pairs2, b2);
+    await commitPairs(true);
+  }
+  if (!b.length && !b2.length && !dstLinkedTo(state.sel).size && !(state.dual && dstLinkedTo(state.sel, state.pairs2).size)) {
     toast('Skipped: no Work Text word marked');
   }
   autoSelect(a[a.length - 1]);
@@ -495,11 +575,22 @@ async function unlinkSelection() {
   if (!state.sel.size) return;
   const before = state.pairs.length;
   state.pairs = state.pairs.filter(p => !p.a.some(i => state.sel.has(i)));
+  let any = false;
   if (state.pairs.length !== before) {
-    await commitPairs();
-    toast('Unlinked');
+    await commitPairs(false);
+    any = true;
   }
+  if (state.dual) {
+    const before2 = state.pairs2.length;
+    state.pairs2 = state.pairs2.filter(p => !p.a.some(i => state.sel.has(i)));
+    if (state.pairs2.length !== before2) {
+      await commitPairs(true);
+      any = true;
+    }
+  }
+  if (any) toast('Unlinked');
   state.mark = new Set();
+  state.mark2 = new Set();
   state.done = false;
   refresh();
 }
@@ -509,6 +600,7 @@ $('btnUnlink').onclick = () => guarded(unlinkSelection);
 $('btnClearSel').onclick = () => {
   state.sel = new Set();
   state.mark = new Set();
+  state.mark2 = new Set();
   state.phrase = false;
   state.focus = null;
   refresh();
@@ -518,14 +610,15 @@ $('chkLinkMode').onchange = () => {
   state.linkMode = $('chkLinkMode').checked;
   state.focus = null;
   if (state.linkMode && state.verse) autoSelect(-1);
-  else { state.sel = new Set(); state.mark = new Set(); state.phrase = false; state.done = false; }
+  else { state.sel = new Set(); state.mark = new Set(); state.mark2 = new Set(); state.phrase = false; state.done = false; }
   refresh();
 };
 
 // ---- statuses ----------------------------------------------------------------
 
-function renderStatusDots() {
-  const box = $('statusDots');
+// Status circles: the top bar's for the Work Text being worked on; with both
+// Work Texts on screen each card has its own.
+function fillDots(box, other) {
   box.innerHTML = '';
   for (const s of (state.project && state.project.statuses) || []) {
     const d = document.createElement('button');
@@ -536,16 +629,30 @@ function renderStatusDots() {
     d.setAttribute('aria-label', s.caption);
     d.onclick = () => guarded(async () => {
       if (!state.verse) return;
-      await invoke('set_verse_status', { pareId: state.verse.pare_id, status: s.id });
-      updateStatusDots(s.id);
+      await invoke('set_verse_status', { pareId: state.verse.pare_id, status: s.id, other });
+      if (other) updateStatus2(s.id);
+      else updateStatusDots(s.id);
     });
     box.appendChild(d);
   }
 }
 
+function renderStatusDots() {
+  fillDots($('statusDots'), false);
+  fillDots($('workDots'), false);
+  fillDots($('work2Dots'), true);
+}
+
+function updateStatus2(st) {
+  if (state.verse) state.verse.status2 = st;
+  document.querySelectorAll('#work2Dots .dot').forEach(d => {
+    d.classList.toggle('active', Number(d.dataset.status) === st);
+  });
+}
+
 function updateStatusDots(st) {
   state.verse.status = st;
-  document.querySelectorAll('#statusDots .dot').forEach(d => {
+  document.querySelectorAll('#statusDots .dot, #workDots .dot').forEach(d => {
     d.classList.toggle('active', Number(d.dataset.status) === st);
   });
   const def = ((state.project && state.project.statuses) || []).find(s => s.id === st);
@@ -571,7 +678,9 @@ function refLabel(v, which) {
 
 function fillThirdPanel(v) {
   const sel = $('thirdSelect');
-  const opts = [['ref1', refLabel(v, 'ref1')], ['ref2', refLabel(v, 'ref2')]];
+  // With both Work Texts on screen the other one is not repeated here.
+  if (state.dual) state.thirdChoice = 'ref2';
+  const opts = state.dual ? [['ref2', refLabel(v, 'ref2')]] : [['ref1', refLabel(v, 'ref1')], ['ref2', refLabel(v, 'ref2')]];
   sel.innerHTML = '';
   for (const [val, label] of opts) {
     const o = document.createElement('option');
@@ -608,21 +717,26 @@ async function loadVerse(pareId) {
   $('optRef1').textContent = refLabel(v, 'ref1');
   $('optRef2').textContent = refLabel(v, 'ref2');
 
+  $('work2Label').textContent = named(`Work Text ${v.active_work === 2 ? 1 : 2}`, t.ref1);
+
   state.srcSyn = Tok.parseVerse(v.source, v.tokenizer_version);
   state.dstSyn = Tok.parseVerse(v.work_text, v.tokenizer_version);
+  state.dst2Syn = v.work2_enabled ? Tok.parseVerse(v.ref1, v.tokenizer_version) : [];
   state.pairs = Tok.parsePairs(v.pairs);
   state.pairs2 = Tok.parsePairs(v.pairs2);
   fillThirdPanel(v);
   state.focus = null;
   if (state.linkMode) autoSelect(-1);
-  else { state.sel = new Set(); state.mark = new Set(); state.phrase = false; state.done = false; }
+  else { state.sel = new Set(); state.mark = new Set(); state.mark2 = new Set(); state.phrase = false; state.done = false; }
   refresh();
   updateStatusDots(v.status);
+  updateStatus2(v.status2 || 0);
 
   $('ref1Body').textContent = stripTags(v.ref1) || '(empty)';
   $('ref2Body').textContent = stripTags(v.ref2) || '(empty)';
   $('txtComments').value = v.comments || '';
   if (state.editing) $('txtWorkEdit').value = v.work_text;
+  if (state.editing2) $('txtWork2Edit').value = v.ref1;
 
   await loadChapterList();
   await refreshChapterView();
@@ -753,17 +867,52 @@ function switchTab(name) {
     $('tab' + p).classList.toggle('hidden', p.toLowerCase() !== name);
   });
   $('dock').classList.toggle('hidden', name !== 'work' || !state.project);
+  $('detailsDock').classList.toggle('hidden', !(state.dual && name === 'work' && state.project));
   if (name === 'chapter') guarded(refreshChapterView);
+}
+
+// Menu -> Work Texts shown: 1 or 2 (kept on this phone).
+function shownPref() {
+  try { return localStorage.getItem('tbm.workShown') === '2' ? 2 : 1; } catch (_) { return 1; }
+}
+
+// One Work Text, or both stacked (Work Text 1 above Work Text 2) with the
+// word details in a bar at the bottom of the screen.
+function applyLayout() {
+  const p = state.project;
+  state.dual = !!(p && p.work2_enabled && shownPref() === 2);
+  document.body.classList.toggle('dual', state.dual);
+  $('work2Card').classList.toggle('hidden', !state.dual);
+  $('workDots').classList.toggle('hidden', !state.dual);
+  $('statusDots').classList.toggle('hidden', state.dual);
+  const tab = $('tabWork');
+  const a = $('workCard');
+  const b = $('work2Card');
+  if (state.dual && p.active_work === 2) tab.insertBefore(b, a);
+  else tab.insertBefore(b, a.nextSibling);
+  const details = $('detailsCard');
+  if (state.dual) $('detailsDock').appendChild(details);
+  else tab.insertBefore(details, $('thirdCard'));
+  $('detailsDock').classList.toggle('hidden', !(state.dual && !$('tabWork').classList.contains('hidden')));
+  if (!state.dual) { state.mark2 = new Set(); closeEdit2(); }
+  requestAnimationFrame(() => {
+    const h = state.dual ? $('detailsDock').getBoundingClientRect().height : 0;
+    document.documentElement.style.setProperty('--dock-h', h + 'px');
+  });
 }
 
 async function onProjectLoaded(summary) {
   state.project = summary;
   state.editing = false;
+  state.editing2 = false;
   state.linkMode = false; // association is always off when a project opens
   $('chkLinkMode').checked = false;
   $('editBox').classList.add('hidden');
   $('workWords').classList.remove('hidden');
+  $('editBox2').classList.add('hidden');
+  $('work2Words').classList.remove('hidden');
   $('emptyState').classList.add('hidden');
+  applyLayout();
   renderStatusDots();
   switchTab('work');
   await loadVerse(summary.initial_ref);
@@ -774,7 +923,7 @@ async function onProjectLoaded(summary) {
 
 const swipe = { x: 0, y: 0, t: 0, active: false, suppressUntil: 0 };
 $('mainArea').addEventListener('pointerdown', e => {
-  if (!state.verse || state.editing || $('tabWork').classList.contains('hidden')) return;
+  if (!state.verse || state.editing || state.editing2 || $('tabWork').classList.contains('hidden')) return;
   if (e.target.closest('textarea, select, input, button')) return;
   swipe.active = true;
   swipe.x = e.clientX;
@@ -825,7 +974,7 @@ function zoomAt(x, y) {
   const el = document.elementFromPoint(x, y);
   if (!el) return null;
   if (el.closest('#detailsBody, #entryBody')) return ZOOMS.dict;
-  if (el.closest('#editBox')) return ZOOMS.edit;
+  if (el.closest('#editBox, #editBox2')) return ZOOMS.edit;
   if (el.closest('#entryModal')) return null;
   if (el.closest('#mainArea') && !el.closest('#tabNotes')) return ZOOMS.bible;
   return null;
@@ -953,12 +1102,46 @@ $('btnSaveEdit').onclick = () => guarded(async () => {
     const lost = state.pairs.length - remapped.length;
     if (lost > 0) toast(`${lost} link(s) removed: their words were deleted`, 5000);
   }
-  await invoke('save_verse_text', { pareId: v.pare_id, workText: text, pairs });
+  await invoke('save_verse_text', { pareId: v.pare_id, workText: text, pairs, other: false });
   state.editing = false;
   $('editBox').classList.add('hidden');
   $('workWords').classList.remove('hidden');
   await loadVerse(v.pare_id);
   toast('Saved Work Text');
+});
+
+// The other Work Text, when both are on screen: its own edit box.
+function closeEdit2() {
+  state.editing2 = false;
+  $('editBox2').classList.add('hidden');
+  $('work2Words').classList.remove('hidden');
+}
+$('btnEdit2Toggle').onclick = () => {
+  if (!state.verse || !state.dual) return;
+  state.editing2 = !state.editing2;
+  $('editBox2').classList.toggle('hidden', !state.editing2);
+  $('work2Words').classList.toggle('hidden', state.editing2);
+  if (state.editing2) {
+    $('txtWork2Edit').value = state.verse.ref1;
+    $('txtWork2Edit').focus();
+  }
+};
+$('btnCancelEdit2').onclick = closeEdit2;
+$('btnSaveEdit2').onclick = () => guarded(async () => {
+  if (!state.verse) return;
+  const text = $('txtWork2Edit').value;
+  const v = state.verse;
+  let pairs = null;
+  if (text !== v.ref1) {
+    const remapped = Tok.remapAfterEdit(state.dst2Syn, Tok.parseVerse(text, v.tokenizer_version), state.pairs2);
+    pairs = Tok.serializePairs(remapped);
+    const lost = state.pairs2.length - remapped.length;
+    if (lost > 0) toast(`${lost} link(s) removed: their words were deleted`, 5000);
+  }
+  await invoke('save_verse_text', { pareId: v.pare_id, workText: text, pairs, other: true });
+  closeEdit2();
+  await loadVerse(v.pare_id);
+  toast('Saved Work Text ' + (v.active_work === 2 ? 1 : 2));
 });
 
 // ---- navigation ----------------------------------------------------------------
@@ -1129,16 +1312,52 @@ $('btnPickMorph').onclick = () => pickDictionary('morph');
 
 // ---- export and GitHub ---------------------------------------------------------
 
+// GitHub settings, book commit and Publish: each Work Text has its own (desktop:
+// the settings travel with the Work Text when it is switched).
+function ghWork() {
+  const p = state.project;
+  return p && p.work2_enabled ? (state.ghWork || p.active_work) : 1;
+}
+const ghOther = () => !!(state.project && state.project.work2_enabled && ghWork() !== state.project.active_work);
+
+async function loadGitHubSettings() {
+  const cfg = (await invoke('get_github_config', { other: ghOther() })) || {};
+  $('ghRepo').value = cfg.repo_url || '';
+  $('ghBranch').value = cfg.branch || '';
+  $('ghFolder').value = cfg.folder || '';
+  $('ghToken').value = cfg.token || '';
+  $('btnGhFor1').classList.toggle('on', ghWork() === 1);
+  $('btnGhFor2').classList.toggle('on', ghWork() === 2);
+  $('btnCommitGh').textContent = state.project && state.project.work2_enabled ? `Commit Current Book (Work Text ${ghWork()})` : 'Commit Current Book';
+}
+$('btnGhFor1').onclick = () => guarded(async () => { state.ghWork = 1; await loadGitHubSettings(); });
+$('btnGhFor2').onclick = () => guarded(async () => { state.ghWork = 2; await loadGitHubSettings(); });
+
+function showShown() {
+  $('btnShow1').classList.toggle('on', shownPref() === 1);
+  $('btnShow2').classList.toggle('on', shownPref() === 2);
+}
+function setShown(n) {
+  if (state.editing || state.editing2) { toast('Save or cancel the Work Text edit first'); return; }
+  try { localStorage.setItem('tbm.workShown', String(n)); } catch (_) {}
+  showShown();
+  applyLayout();
+  if (state.verse) guarded(() => loadVerse(state.verse.pare_id));
+}
+$('btnShow1').onclick = () => setShown(1);
+$('btnShow2').onclick = () => setShown(2);
+
 $('btnMenu').onclick = () => guarded(async () => {
-  if (state.project) {
-    const cfg = (await invoke('get_github_config')) || {};
-    $('ghRepo').value = cfg.repo_url || '';
-    $('ghBranch').value = cfg.branch || '';
-    $('ghFolder').value = cfg.folder || '';
-    $('ghToken').value = cfg.token || '';
-  }
-  const sw = $('btnSwitchWork');
   const w2 = !!(state.project && state.project.work2_enabled);
+  if (state.project) {
+    state.ghWork = 0;
+    await loadGitHubSettings();
+  }
+  $('ghForRow').classList.toggle('hidden', !w2);
+  $('shownRow').classList.toggle('hidden', !w2);
+  $('btnTexts').classList.toggle('hidden', !state.project);
+  showShown();
+  const sw = $('btnSwitchWork');
   sw.classList.toggle('hidden', !w2);
   if (w2) sw.textContent = state.project.active_work === 2 ? 'Switch to Work Text 1' : 'Switch to Work Text 2';
   showDictStates((await invoke('dictionary_settings')) || []);
@@ -1173,6 +1392,7 @@ async function saveGitHubSettings() {
       folder: $('ghFolder').value,
       token: $('ghToken').value,
     },
+    other: ghOther(),
   });
 }
 
@@ -1184,7 +1404,7 @@ $('btnSaveGh').onclick = () => guarded(async () => {
 $('btnCommitGh').onclick = () => guarded(async () => {
   await saveGitHubSettings();
   toast('Committing to GitHub...', 60000);
-  const msg = await invoke('github_commit_book', { bookId: state.curBook });
+  const msg = await invoke('github_commit_book', { bookId: state.curBook, other: ghOther() });
   toast(msg, 6000);
 });
 
@@ -1206,12 +1426,381 @@ $('btnCommitGh').onclick = () => guarded(async () => {
 // ---- Switch to Work Text 1 or 2 (desktop: Work Text 2 menu) ----
 $('btnSwitchWork').onclick = () => guarded(async () => {
   if (!state.project || !state.project.work2_enabled) return;
-  if (state.editing) { toast('Save or cancel the Work Text edit first'); return; }
+  if (state.editing || state.editing2) { toast('Save or cancel the Work Text edit first'); return; }
   $('moreModal').classList.add('hidden');
   toast('Switching Work Text…', 20000);
   const summary = await invoke('switch_work_text', { pareId: state.verse ? state.verse.pare_id : '' });
   await onProjectLoaded(summary);
   toast('Now working on Work Text ' + summary.active_work, 3500);
+});
+
+// ---- questions with buttons (the Android web view has no confirm()) ----
+function ask(title, text, buttons) {
+  return new Promise(resolve => {
+    $('askTitle').textContent = title;
+    $('askText').textContent = text;
+    const box = $('askButtons');
+    box.innerHTML = '';
+    for (const [id, label, primary] of buttons) {
+      const b = document.createElement('button');
+      b.className = primary ? 'primary-btn small' : 'small-btn';
+      b.textContent = label;
+      b.onclick = () => { $('askModal').classList.add('hidden'); resolve(id); };
+      box.appendChild(b);
+    }
+    $('askModal').classList.remove('hidden');
+  });
+}
+
+// ---- Project settings -> Texts (the desktop's Texts tab) ----
+const texts = { list: [], cur: 'source', kind: null, keep: false, cands: null, sel: new Set(), open: new Set(), summary: null };
+const curText = () => texts.list.find(x => x.slot === texts.cur) || texts.list[0];
+
+async function openTexts() {
+  if (!state.project) return;
+  if (state.editing || state.editing2) { toast('Save or cancel the Work Text edit first'); return; }
+  $('moreModal').classList.add('hidden');
+  texts.list = await invoke('texts_overview');
+  showTextsMain();
+  $('textsModal').classList.remove('hidden');
+}
+$('btnTexts').onclick = () => guarded(openTexts);
+$('btnCloseTexts').onclick = () => { $('textsModal').classList.add('hidden'); };
+
+function showTextsMain() {
+  $('importPanel').classList.add('hidden');
+  $('textsMain').classList.remove('hidden');
+  texts.kind = null;
+  const tabs = $('textTabs');
+  tabs.innerHTML = '';
+  for (const t of texts.list) {
+    const b = document.createElement('button');
+    b.className = 'small-btn' + (t.slot === texts.cur ? ' on' : '');
+    b.textContent = t.label;
+    b.onclick = () => { texts.cur = t.slot; showTextsMain(); };
+    tabs.appendChild(b);
+  }
+  const t = curText();
+  $('txtTextTitle').value = t.title || '';
+  $('textStats').textContent = `${t.label}: ${t.filled} verses with text` + (t.has_links ? ' · has word links' : '');
+  const v = state.verse;
+  const raw = v ? ({ source: v.source, work: v.work_text, ref1: v.ref1, ref2: v.ref2 }[t.slot] || '') : '';
+  $('textPreview').textContent = stripTags(raw).trim() || '(empty)';
+  $('btnReplaceText').textContent = `Replace ${t.label} text…`;
+  $('btnClearText').textContent = `Clear ${t.label} text`;
+}
+
+// After a change: the project, the verse and the Texts tab are shown again.
+async function afterTextsChange(summary, msg) {
+  state.project = summary;
+  applyLayout();
+  renderStatusDots();
+  const here = state.verse ? state.verse.pare_id : summary.initial_ref;
+  await loadVerse(here).catch(() => loadVerse(summary.initial_ref));
+  texts.list = await invoke('texts_overview');
+  showTextsMain();
+  if (msg) toast(msg, 6000);
+}
+
+$('btnApplyTitle').onclick = () => guarded(async () => {
+  const t = curText();
+  const summary = await invoke('set_text_title', { slot: t.slot, title: $('txtTextTitle').value });
+  await afterTextsChange(summary, 'Short title saved');
+});
+
+$('btnClearText').onclick = () => guarded(async () => {
+  const t = curText();
+  const msg = t.has_links
+    ? `Clear the whole ${t.label} text? Its word links go too, and verse statuses go back to the first status. A copy of the project is kept on the phone first.`
+    : `Clear the whole ${t.label} text? A copy of the project is kept on the phone first.`;
+  if (await ask('Clear text', msg, [['no', 'Cancel'], ['yes', 'Clear', true]]) !== 'yes') return;
+  toast('Clearing…', 20000);
+  const summary = await invoke('clear_text', { slot: t.slot });
+  await afterTextsChange(summary, `${t.label} text cleared`);
+});
+
+// Bible files: the Android picker copies them into the app's cache.
+let biblePickResolve = null;
+window.__tbmBiblePicked = json => {
+  const r = biblePickResolve;
+  biblePickResolve = null;
+  let list = [];
+  try { list = JSON.parse(json || '[]'); } catch (_) {}
+  if (r) r(list.map(x => [x.name, x.path]));
+};
+function pickBibleFiles() {
+  return new Promise((resolve, reject) => {
+    if (window.TbmFiles && window.TbmFiles.pickBibleFiles) {
+      biblePickResolve = resolve;
+      window.TbmFiles.pickBibleFiles();
+      return;
+    }
+    // without the Android picker (a desktop test): read the files here
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.multiple = true;
+    inp.onchange = async () => {
+      try {
+        const out = [];
+        for (const f of inp.files) {
+          const bytes = new Uint8Array(await f.arrayBuffer());
+          const parts = [];
+          for (let i = 0; i < bytes.length; i += 0x8000) parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+          out.push([f.name, await invoke('stage_import_bytes', { fileName: f.name, bytesB64: btoa(parts.join('')) })]);
+        }
+        resolve(out);
+      } catch (e) { reject(e); }
+    };
+    inp.click();
+  });
+}
+
+async function readBibleFiles() {
+  const files = await pickBibleFiles();
+  if (!files.length) return null;
+  toast('Reading ' + (files.length === 1 ? files[0][0] : files.length + ' files') + '…', 30000);
+  const summary = await invoke('import_read', { files });
+  $('toast').classList.add('hidden');
+  return summary;
+}
+
+function bookList(summary) {
+  const names = summary.books.map(b => `${b.name} (${b.verses})`);
+  return names.length > 12 ? names.slice(0, 12).join(', ') + `, and ${names.length - 12} more` : names.join(', ');
+}
+
+function showImportPanel(head, info) {
+  $('textsMain').classList.add('hidden');
+  $('importPanel').classList.remove('hidden');
+  $('importHead').textContent = head;
+  $('importInfo').textContent = info;
+  $('importWarn').classList.add('hidden');
+  $('importRules').classList.add('hidden');
+  $('importRules').innerHTML = '';
+  $('importTreeTools').classList.add('hidden');
+  $('importTree').innerHTML = '';
+  $('importPreview').classList.add('hidden');
+  $('keepRow').classList.add('hidden');
+}
+
+$('btnReplaceText').onclick = () => guarded(async () => {
+  const t = curText();
+  const scope = await ask(`Replace ${t.label} text`,
+    `Replace the whole ${t.label} text, or only chosen books, chapters or verses?`,
+    [['cancel', 'Cancel'], ['part', 'Choose books…'], ['whole', 'Whole text', true]]);
+  if (scope === 'cancel') return;
+  if (scope === 'part') { await startBooks(false); return; }
+  let keep = false;
+  if (t.has_links) {
+    const k = await ask('Choose another text',
+      `The ${t.label} text has word links. Keep the links of the words that stay the same?\n\nYes: links stay on words that are unchanged; a word replaced by another word keeps its link.\nNo: all links of this text are removed.`,
+      [['cancel', 'Cancel'], ['no', 'No'], ['yes', 'Yes', true]]);
+    if (k === 'cancel') return;
+    keep = k === 'yes';
+  } else if (await ask('Choose another text', `Replace the whole ${t.label} text with a Bible file?`, [['cancel', 'Cancel'], ['yes', 'Choose file', true]]) !== 'yes') {
+    return;
+  }
+  const sum = await readBibleFiles();
+  if (!sum) return;
+  texts.kind = 'whole';
+  texts.keep = keep;
+  texts.summary = sum;
+  const lines = [`File: ${sum.file_name} (${sum.kind}, ${sum.verses} verses)`];
+  if (sum.description) lines.push(sum.description);
+  lines.push('Books: ' + bookList(sum));
+  lines.push(sum.kind === 'theWord'
+    ? 'The module is placed line by line in KJV verse order, as the PC does.'
+    : 'Each verse goes to its own verse of the project; verses the file does not have become empty.');
+  lines.push(keep ? 'Word links of unchanged words are kept.' : 'Word links of this text are removed.');
+  showImportPanel(`Replace the whole ${t.label} text`, lines.join('\n'));
+  if (sum.rules.length) {
+    const box = $('importRules');
+    box.innerHTML = '<p class="edit-note">Verse rules of the module (applied to each verse; the ones that only change how theWord shows the text are off):</p>';
+    sum.rules.forEach((r, i) => {
+      const row = document.createElement('label');
+      row.className = 'rule-row';
+      row.innerHTML = `<input type="checkbox" data-rule="${i}" ${r.on ? 'checked' : ''} /><span></span>`;
+      row.querySelector('span').textContent = `${r.from}  →  ${r.to}`;
+      box.appendChild(row);
+    });
+    box.classList.remove('hidden');
+  }
+  $('btnImportApply').textContent = 'Replace';
+});
+
+$('btnAddBooks').onclick = () => guarded(() => startBooks(true));
+
+async function startBooks(add) {
+  const t = curText();
+  const sum = await readBibleFiles();
+  if (!sum) return;
+  texts.summary = sum;
+  texts.kind = add ? 'add' : 'replace';
+  const c = await invoke('import_candidates', { slot: t.slot, add });
+  texts.cands = c;
+  texts.open = new Set();
+  texts.sel = new Set();
+  if (!add) for (const b of c.books) for (const ch of b.chapters) for (const v of ch.verses) texts.sel.add(v.ref);
+  const head = add ? `Add Bible books to the ${t.label} text` : `Replace books, chapters or verses of the ${t.label} text`;
+  const hint = add
+    ? `Tick the books (or chapters / verses) to add. Books the ${t.label} text already has are greyed out.`
+    : 'Only verses whose text differs from the project are listed. Tick what to replace.';
+  let info = c.info.concat([hint]).join('\n');
+  if (c.no_place.length) info += '\n  ' + c.no_place.slice(0, 40).join(', ') + (c.no_place.length > 40 ? ', …' : '');
+  showImportPanel(head, info);
+  if (c.warning) {
+    $('importWarn').textContent = c.warning;
+    $('importWarn').classList.remove('hidden');
+  }
+  $('importTreeTools').classList.remove('hidden');
+  $('keepRow').classList.toggle('hidden', add);
+  $('chkKeep').checked = true;
+  $('btnImportApply').textContent = add ? 'Add selected' : 'Replace selected';
+  renderImportTree();
+}
+
+const bookRefs = b => b.chapters.flatMap(ch => ch.verses.map(v => v.ref));
+const chapRefs = ch => ch.verses.map(v => v.ref);
+function setBox(box, refs) {
+  const n = refs.filter(r => texts.sel.has(r)).length;
+  box.checked = n > 0 && n === refs.length;
+  box.indeterminate = n > 0 && n < refs.length;
+}
+
+function renderImportTree() {
+  const tree = $('importTree');
+  tree.innerHTML = '';
+  for (const b of texts.cands.books) {
+    const refs = bookRefs(b);
+    const row = document.createElement('div');
+    row.className = 'it-row' + (b.in_project ? ' disabled' : '');
+    const tog = document.createElement('button');
+    tog.className = 'it-tog';
+    const key = 'b' + b.book_id;
+    tog.textContent = texts.open.has(key) ? '▾' : '▸';
+    tog.onclick = () => { texts.open.has(key) ? texts.open.delete(key) : texts.open.add(key); renderImportTree(); };
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.disabled = b.in_project;
+    setBox(box, refs);
+    box.onchange = () => { refs.forEach(r => (box.checked ? texts.sel.add(r) : texts.sel.delete(r))); renderImportTree(); };
+    const name = document.createElement('span');
+    name.className = 'it-name';
+    name.textContent = b.name + (b.in_project ? '  (already in the project)' : '');
+    const cnt = document.createElement('span');
+    cnt.className = 'it-count';
+    cnt.textContent = refs.length + ' v.';
+    row.append(tog, box, name, cnt);
+    tree.appendChild(row);
+    if (!texts.open.has(key)) continue;
+    const kids = document.createElement('div');
+    kids.className = 'it-kids';
+    for (const ch of b.chapters) {
+      const crefs = chapRefs(ch);
+      const ck = key + 'c' + ch.chapter;
+      const crow = document.createElement('div');
+      crow.className = 'it-row' + (b.in_project ? ' disabled' : '');
+      const ctog = document.createElement('button');
+      ctog.className = 'it-tog';
+      ctog.textContent = texts.open.has(ck) ? '▾' : '▸';
+      ctog.onclick = () => { texts.open.has(ck) ? texts.open.delete(ck) : texts.open.add(ck); renderImportTree(); };
+      const cbox = document.createElement('input');
+      cbox.type = 'checkbox';
+      cbox.disabled = b.in_project;
+      setBox(cbox, crefs);
+      cbox.onchange = () => { crefs.forEach(r => (cbox.checked ? texts.sel.add(r) : texts.sel.delete(r))); renderImportTree(); };
+      const cname = document.createElement('span');
+      cname.className = 'it-name';
+      cname.textContent = ch.label === 'Prologue' ? 'Prologue' : 'Chapter ' + ch.label;
+      const ccnt = document.createElement('span');
+      ccnt.className = 'it-count';
+      ccnt.textContent = crefs.length + ' v.';
+      crow.append(ctog, cbox, cname, ccnt);
+      kids.appendChild(crow);
+      if (texts.open.has(ck)) {
+        const grid = document.createElement('div');
+        grid.className = 'it-verses';
+        for (const v of ch.verses) {
+          const cell = document.createElement('label');
+          cell.className = 'it-verse';
+          const vb = document.createElement('input');
+          vb.type = 'checkbox';
+          vb.disabled = b.in_project;
+          vb.checked = texts.sel.has(v.ref);
+          vb.onchange = () => { vb.checked ? texts.sel.add(v.ref) : texts.sel.delete(v.ref); setBox(cbox, crefs); setBox(box, refs); };
+          const lab = document.createElement('span');
+          lab.textContent = v.label;
+          lab.onclick = e => { e.preventDefault(); guarded(() => previewVerse(b, ch, v)); };
+          cell.append(vb, lab);
+          grid.appendChild(cell);
+        }
+        kids.appendChild(grid);
+      }
+    }
+    tree.appendChild(kids);
+  }
+}
+
+async function previewVerse(b, ch, v) {
+  const c = await invoke('import_compare', { slot: curText().slot, pareId: v.ref });
+  const box = $('importPreview');
+  box.innerHTML = '';
+  const h = document.createElement('div');
+  h.style.fontWeight = '700';
+  h.textContent = `${b.name} ${ch.label}:${v.label}` + (texts.sel.has(v.ref) ? '' : ' (not ticked)');
+  const p1 = document.createElement('b');
+  p1.textContent = 'In the project';
+  const t1 = document.createElement('div');
+  t1.textContent = stripTags(c.project).trim() || '(not in the project yet)';
+  const p2 = document.createElement('b');
+  p2.textContent = 'In the file';
+  const t2 = document.createElement('div');
+  t2.textContent = stripTags(c.file).trim();
+  box.append(h, p1, t1, p2, t2);
+  box.classList.remove('hidden');
+}
+
+$('btnSelAll').onclick = () => {
+  for (const b of texts.cands.books) if (!b.in_project) bookRefs(b).forEach(r => texts.sel.add(r));
+  renderImportTree();
+};
+$('btnSelNone').onclick = () => { texts.sel = new Set(); renderImportTree(); };
+$('btnImportCancel').onclick = () => showTextsMain();
+
+$('btnImportApply').onclick = () => guarded(async () => {
+  const t = curText();
+  const kind = texts.kind;
+  if (!kind) return;
+  let refs = [];
+  let wholeBible = false;
+  let keep = texts.keep;
+  let rules = [];
+  if (kind === 'whole') {
+    rules = [...document.querySelectorAll('#importRules input[data-rule]')].map(x => x.checked);
+  } else {
+    const allowed = new Set(texts.cands.books.filter(b => !b.in_project).flatMap(bookRefs));
+    refs = [...texts.sel].filter(r => allowed.has(r));
+    if (!refs.length) { toast('Nothing is selected.'); return; }
+    keep = kind === 'replace' && $('chkKeep').checked;
+    if (kind === 'add' && texts.cands.scope_change) {
+      const outside = new Set(texts.cands.books.filter(b => b.outside_scope).map(b => b.book_id));
+      if (refs.some(r => outside.has(Number(r.split(',')[0])))) {
+        if (await ask('Change the project to the whole Bible?', texts.cands.scope_change + '\n\nContinue?', [['no', 'No'], ['yes', 'Yes', true]]) !== 'yes') return;
+        wholeBible = true;
+      }
+    }
+  }
+  const btn = $('btnImportApply');
+  btn.disabled = true;
+  toast('Applying…', 60000);
+  try {
+    const res = await invoke('import_apply', {
+      slot: t.slot, kind, refs, keep, rules, wholeBible, pareId: state.verse ? state.verse.pare_id : '',
+    });
+    await afterTextsChange(res.summary, res.result.message + (res.result.added_rows ? ` (${res.result.added_rows} new verse rows)` : ''));
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // ---- About ----
@@ -1246,9 +1835,12 @@ function pubNames() {
 $('pubBase').oninput = pubNames;
 $('btnPublish').onclick = () => guarded(async () => {
   if (!state.project) { toast('Open a project first'); return; }
-  const cfg = await invoke('get_publish_settings');
+  await saveGitHubSettings();
+  state.pubOther = ghOther();
+  const cfg = await invoke('get_publish_settings', { other: state.pubOther });
   state.pubScope = cfg.scope;
-  $('pubRepo').textContent = cfg.repo_url ? cfg.repo_url.replace('https://github.com/', '') + (cfg.has_token ? '' : '  (token missing)') : 'not set: fill in Menu \u2192 GitHub and Save Settings';
+  const which = state.project.work2_enabled ? `Work Text ${ghWork()}: ` : '';
+  $('pubRepo').textContent = which + (cfg.repo_url ? cfg.repo_url.replace('https://github.com/', '') + (cfg.has_token ? '' : '  (token missing)') : 'not set: fill in Menu \u2192 GitHub and Save Settings');
   $('pubTheWord').checked = cfg.theword;
   $('pubUsfm').checked = cfg.usfm_zip;
   $('pubBase').value = cfg.base_filename;
@@ -1274,14 +1866,13 @@ $('btnDoPublish').onclick = async () => {
     if (window.__TAURI__.event && window.__TAURI__.event.listen) {
       unlisten = await window.__TAURI__.event.listen('publish-progress', e => pubLog(String(e.payload)));
     }
-    await saveGitHubSettings();
-    const cfg = await invoke('get_publish_settings');
+    const cfg = await invoke('get_publish_settings', { other: !!state.pubOther });
     cfg.theword = $('pubTheWord').checked;
     cfg.usfm_zip = $('pubUsfm').checked;
     cfg.base_filename = $('pubBase').value;
     cfg.release_tag = $('pubTag').value;
     cfg.update_release = $('pubUpdate').checked;
-    const res = await invoke('publish_github', { settings: cfg, notes: $('pubNotes').value });
+    const res = await invoke('publish_github', { settings: cfg, notes: $('pubNotes').value, other: !!state.pubOther });
     pubLog('Done. Release ' + res.tag + ': ' + res.release_url);
     pubLog('Files: ' + res.files.join(', '));
     (res.warnings || []).forEach(w => pubLog('Warning: ' + w));

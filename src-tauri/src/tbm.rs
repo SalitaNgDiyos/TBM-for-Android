@@ -33,6 +33,9 @@ pub const OLD_GH_KEYS: [&str; 5] = [
 pub struct Profile {
     pub order: Vec<i32>,
     pub labels: HashMap<String, String>,
+    /// Rows that are only part of a KJV verse (desktop KjvPart).
+    #[serde(default)]
+    pub parts: std::collections::HashSet<String>,
 }
 
 /// Verse layouts copied from the desktop app by scripts/gen-profiles.py.
@@ -223,6 +226,12 @@ fn profile(versification: &str) -> Option<&'static Profile> {
 /// Position of the book in the layout's book order (desktop ProfileBookOrderIndex).
 pub fn profile_order_index(versification: &str, book: i32) -> Option<usize> {
     profile(versification)?.order.iter().position(|&b| b == book)
+}
+
+/// True when the row is not the main row of its KJV verse (desktop
+/// ProfileKJVReferenceIsPart): a title, a lettered or repeated text.
+pub fn profile_kjv_part(versification: &str, book: i32, chapter: i32, row: i32) -> bool {
+    profile(versification).map(|p| p.parts.contains(&format!("{},{},{}", book, chapter, row))).unwrap_or(false)
 }
 
 pub fn is_profile_versification(versification: &str) -> bool {

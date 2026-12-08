@@ -38,7 +38,17 @@ def parse(path: Path, prefix: str) -> dict:
                 r"BookID:\s*(\d+);\s*Chapter:\s*(\d+);\s*VerseIndex:\s*(\d+);\s*LabelText:\s*'((?:[^']|'')*)'",
                 m.group(1)):
             labels[f'{b},{c},{i}'] = lbl.replace("''", "'")
-    return {'order': order, 'labels': labels}
+    # rows that are only part of a KJV verse (a title, a lettered or repeated
+    # text): a KJV-ordered Bible places no text of its own there
+    parts = []
+    m = re.search(prefix + r'KjvOverrides\s*:\s*array\[[^\]]*\]\s*of\s*TRahlfsKjvOverrideDef\s*=\s*\((.*?)\n  \);', text, re.S)
+    if m:
+        for b, c, i, part in re.findall(
+                r'BookID:\s*(\d+);\s*Chapter:\s*(\d+);\s*VerseIndex:\s*(\d+);[^)]*?KjvPart:\s*(\d+)',
+                m.group(1)):
+            if int(part):
+                parts.append(f'{b},{c},{i}')
+    return {'order': order, 'labels': labels, 'parts': sorted(set(parts))}
 
 
 def main() -> None:
@@ -50,7 +60,7 @@ def main() -> None:
     dest.write_text(json.dumps(out, ensure_ascii=False, separators=(',', ':'), sort_keys=True) + '\n',
                     encoding='utf-8')
     for key, val in out.items():
-        print(f'{key}: {len(val["order"])} books, {len(val["labels"])} labels')
+        print(f'{key}: {len(val["order"])} books, {len(val["labels"])} labels, {len(val["parts"])} parts')
 
 
 if __name__ == '__main__':

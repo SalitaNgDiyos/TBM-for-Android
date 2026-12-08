@@ -699,7 +699,6 @@ fn github_commit_book(state: State<AppState>, book_id: i32) -> Result<String, St
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             db_path: Mutex::new(None),
             project_name: Mutex::new(String::new()),

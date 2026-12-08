@@ -43,6 +43,10 @@ jobs:
           grep -q 'android.permission.INTERNET' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET" />\n    <application#' "$MF"
           G=src-tauri/gen/android/app/build.gradle.kts
           sed -i '0,/^dependencies {/s//dependencies {\n    implementation("androidx.core:core-ktx:1.13.1")/' "$G"
+      - name: Cargo check (aarch64-linux-android)
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android
       - name: Build Release APK (aarch64)
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
@@ -57,7 +61,7 @@ jobs:
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           keytool -genkeypair -v -keystore /tmp/tbm-android.jks -storepass tbmandroid -keypass tbmandroid -alias tbm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=The Bible Maker,O=SalitaNgDiyos,C=PH"
           "$BT/zipalign" -p -f 4 "$APK" signed/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v0.1.2-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
+          "$BT/apksigner" sign --ks /tmp/tbm-android.jks --ks-pass pass:tbmandroid --key-pass pass:tbmandroid --out "signed/TBM-for-Android-v0.1.3-b${GITHUB_RUN_NUMBER}.apk" signed/aligned.apk
           "$BT/apksigner" verify "signed/TBM-for-Android-v0.1.2-b${GITHUB_RUN_NUMBER}.apk"
           rm -f signed/aligned.apk
           ls -lh signed/

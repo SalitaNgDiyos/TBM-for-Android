@@ -4,9 +4,6 @@
   "description": "Default capabilities for The Bible Maker Android",
   "windows": ["main"],
   "permissions": [
-    "core:default",
-    "dialog:default",
-    "dialog:allow-open",
-    "dialog:allow-save"
+    "core:default"
   ]
 }

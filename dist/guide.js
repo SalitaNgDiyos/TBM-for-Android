@@ -58,6 +58,11 @@
       'Menu → Save .tbm / .bib Copy puts a copy where you choose. Export Current Book (.usfm) saves the book as USFM.',
       'GitHub Book Code Commit sends the current book to the repository you set up there, in the same format as the desktop app.',
     ] },
+    { id: 'work2', title: 'Switch to Work Text 1 or 2', body: [
+      'A project with Work Text 2 turned on (on the PC) has two Work Texts, each with its own word links, status and settings.',
+      'Menu → Switch to Work Text 2 (or 1) makes the other one the Work Text you link and edit, exactly as the PC\'s menu item does. The one you leave moves to the third panel.',
+      'The GitHub settings and Publish settings belong to each Work Text, as on the PC.',
+    ], show: { sel: '#btnMenu', text: 'Open the Menu: Switch to Work Text is under Open project and Theme.' } },
     { id: 'publish', title: 'Publish to GitHub (theWord module and USFM zip)', body: [
       'Menu → Publish to GitHub… does what Project → Publish to GitHub does on the PC: it builds the whole project as tagged text in KJV verse order and puts the files on a GitHub release.',
       'It uses the repository and token you saved under Menu → GitHub Book Code Commit.',

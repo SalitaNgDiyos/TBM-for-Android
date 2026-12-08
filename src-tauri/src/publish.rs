@@ -903,8 +903,8 @@ fn tag_at(s: &str, pos: usize) -> Option<(String, usize)> {
 fn usfm_verse(
     w: &mut Usfm,
     ont: &str,
-    chap: i32,
-    verse: i32,
+    chap: &str,
+    verse: &str,
     prev: &Trail,
     active_indent: &mut i32,
 ) -> (String, Trail) {
@@ -1216,16 +1216,19 @@ fn prop_value(props: &str, key: &str) -> String {
     String::new()
 }
 
-/// BuildUSFMBookFiles: (file name, text) of each book, Paratext style.
-pub fn usfm_books(
-    versification: &str,
-    verses: &[String],
-    refs: &[(i32, i32, i32)],
-    props: &str,
-    fallback_title: &str,
-    has_ot: bool,
-    has_nt: bool,
-) -> Vec<(String, String)> {
+/// One verse for the USFM writer: book, chapter, printed chapter and verse
+/// numbers, the file number of its book, and the tagged text.
+pub struct UsfmItem {
+    pub book: i32,
+    pub chap: i32,
+    pub chap_label: String,
+    pub verse_label: String,
+    pub file_no: i32,
+    pub book_name: String,
+    pub line: String,
+}
+
+fn usfm_title(props: &str, fallback_title: &str) -> String {
     let mut title = prop_value(props, "description").trim().to_string();
     if title.is_empty() {
         title = prop_value(props, "title").trim().to_string();
@@ -1233,27 +1236,91 @@ pub fn usfm_books(
     if title.is_empty() {
         title = fallback_title.to_string();
     }
-    let title = title.replace(['\r', '\n'], " ").trim().to_string();
+    title.replace(['\r', '\n'], " ").trim().to_string()
+}
+
+/// BuildUSFMBookFiles: (file name, text) of each book, Paratext style. A
+/// chapter 0 (the Sirach prologue) becomes introduction paragraphs (\ip).
+pub fn write_usfm_books(items: &[UsfmItem], title: &str) -> Vec<(String, String)> {
     let mut files: Vec<(String, String)> = Vec::new();
     let mut book_lines: Vec<String> = Vec::new();
-    let (mut cur_book, mut cur_chap, mut extra) = (-1, -1, 0);
+    let (mut cur_book, mut cur_chap, mut cur_no) = (-1, -1, 0);
     let mut trail = Trail { bound: "<CM>".to_string(), indent: 0, first: false };
     let mut active = 0;
     let mut writer = Usfm::new();
 
-    let mut flush = |cur_book: i32, extra: i32, lines: &mut Vec<String>, files: &mut Vec<(String, String)>| {
+    let flush = |cur_book: i32, no: i32, lines: &mut Vec<String>, files: &mut Vec<(String, String)>| {
         if cur_book <= 0 {
             return;
         }
-        let text: String = lines.iter().map(|l| format!("{}\r\n", l)).collect();
-        let no = if cur_book <= 39 { cur_book } else if cur_book <= 66 { cur_book + 1 } else { 67 + extra };
+        // LF line ends, as the PC writes them on Linux
+        let text: String = lines.iter().map(|l| format!("{}\n", l)).collect();
         files.push((format!("{:02}-{}.usfm", no, usfm_code(cur_book)), text));
         lines.clear();
     };
 
+    for it in items {
+        let line = it.line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if it.book != cur_book {
+            flush(cur_book, cur_no, &mut book_lines, &mut files);
+            cur_book = it.book;
+            cur_no = it.file_no;
+            cur_chap = -1;
+            let code = usfm_code(it.book);
+            book_lines.push(format!("\\id {} {}", code, title));
+            book_lines.push("\\usfm 3.0".to_string());
+            book_lines.push("\\ide UTF-8".to_string());
+            book_lines.push("\\rem iBiblia: Strong's numbers are written exactly as tagged".to_string());
+            book_lines.push(format!("\\h {}", it.book_name));
+            book_lines.push(format!("\\toc1 {}", it.book_name));
+            book_lines.push(format!("\\toc2 {}", it.book_name));
+            book_lines.push(format!("\\toc3 {}", code));
+            book_lines.push(format!("\\mt1 {}", it.book_name));
+        }
+        if it.chap == 0 {
+            // introduction text before chapter 1, no verse number
+            let (text, _) = usfm_verse(&mut writer, line, "0", "0", &Trail { bound: String::new(), indent: 0, first: false }, &mut 0);
+            let body: Vec<String> = text
+                .lines()
+                .filter(|l| !matches!(l.trim(), "\\p" | "\\m"))
+                .map(|l| match l.strip_prefix("\\v 0 ") {
+                    Some(rest) => format!("\\ip {}", rest),
+                    None => l.to_string(),
+                })
+                .collect();
+            book_lines.extend(body);
+            continue;
+        }
+        if it.chap != cur_chap {
+            cur_chap = it.chap;
+            trail = Trail { bound: "<CM>".to_string(), indent: 0, first: false };
+            active = 0;
+            book_lines.push(format!("\\c {}", it.chap_label));
+        }
+        let (text, t) = usfm_verse(&mut writer, line, &it.chap_label, &it.verse_label, &trail, &mut active);
+        trail = t;
+        book_lines.push(text);
+    }
+    flush(cur_book, cur_no, &mut book_lines, &mut files);
+    files
+}
+
+/// The PC's USFM books in KJV order (canonical file numbers, apocrypha after).
+pub fn usfm_books(
+    verses: &[String],
+    refs: &[(i32, i32, i32)],
+    props: &str,
+    fallback_title: &str,
+    has_ot: bool,
+    has_nt: bool,
+) -> Vec<(String, String)> {
+    let mut items = Vec::new();
+    let (mut cur_book, mut extra) = (-1, 0);
     for (i, line) in verses.iter().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || i >= refs.len() {
+        if line.trim().is_empty() || i >= refs.len() {
             continue;
         }
         let (b, c, v) = refs[i];
@@ -1261,37 +1328,56 @@ pub fn usfm_books(
             continue;
         }
         if b != cur_book {
-            flush(cur_book, extra, &mut book_lines, &mut files);
+            cur_book = b;
             if b >= 67 {
                 extra += 1;
             }
-            cur_book = b;
-            cur_chap = -1;
-            let code = usfm_code(b);
-            let name = tree_book_name(b);
-            let _ = versification;
-            book_lines.push(format!("\\id {} {}", code, title));
-            book_lines.push("\\usfm 3.0".to_string());
-            book_lines.push("\\ide UTF-8".to_string());
-            book_lines.push("\\rem iBiblia: Strong's numbers are written exactly as tagged".to_string());
-            book_lines.push(format!("\\h {}", name));
-            book_lines.push(format!("\\toc1 {}", name));
-            book_lines.push(format!("\\toc2 {}", name));
-            book_lines.push(format!("\\toc3 {}", code));
-            book_lines.push(format!("\\mt1 {}", name));
         }
-        if c != cur_chap {
-            cur_chap = c;
-            trail = Trail { bound: "<CM>".to_string(), indent: 0, first: false };
-            active = 0;
-            book_lines.push(format!("\\c {}", c));
-        }
-        let (text, t) = usfm_verse(&mut writer, line, c, v, &trail, &mut active);
-        trail = t;
-        book_lines.push(text);
+        let no = if b <= 39 { b } else if b <= 66 { b + 1 } else { 67 + extra };
+        items.push(UsfmItem {
+            book: b,
+            chap: c,
+            chap_label: c.to_string(),
+            verse_label: v.to_string(),
+            file_no: no,
+            book_name: tree_book_name(b),
+            line: line.clone(),
+        });
     }
-    flush(cur_book, extra, &mut book_lines, &mut files);
-    files
+    write_usfm_books(&items, &usfm_title(props, fallback_title))
+}
+
+/// USFM in the published versification of an LXX / Catholic layout: the
+/// layout's book order, the project's own chapters and printed verse numbers
+/// (Gen 31:50a stays "\v 50a"), the layout's book names.
+pub fn usfm_books_published(
+    versification: &str,
+    rows: &[(i32, i32, i32, String)],
+    props: &str,
+    fallback_title: &str,
+) -> Vec<(String, String)> {
+    let mut order: Vec<i32> = profiles().get(versification).map(|p| p.order.clone()).unwrap_or_default();
+    for b in 1..=87 {
+        if !order.contains(&b) {
+            order.push(b);
+        }
+    }
+    let mut sorted: Vec<&(i32, i32, i32, String)> = rows.iter().filter(|r| !r.3.trim().is_empty()).collect();
+    // stable: rows keep their own order inside a chapter
+    sorted.sort_by_key(|r| (order.iter().position(|&b| b == r.0).unwrap_or(999), r.1, r.2));
+    let items: Vec<UsfmItem> = sorted
+        .into_iter()
+        .map(|(b, c, v, line)| UsfmItem {
+            book: *b,
+            chap: *c,
+            chap_label: chapter_label(versification, *b, *c),
+            verse_label: verse_label(versification, *b, *c, *v),
+            file_no: order.iter().position(|&x| x == *b).map(|p| p as i32 + 1).unwrap_or(99),
+            book_name: display_book_name(versification, *b),
+            line: line.clone(),
+        })
+        .collect();
+    write_usfm_books(&items, &usfm_title(props, fallback_title))
 }
 
 pub fn usfm_zip(files: &[(String, String)], about: &str) -> Result<Vec<u8>, String> {
@@ -1324,6 +1410,8 @@ pub struct Built {
     pub props: String,
     pub rtl: bool,
     pub versification: String,
+    /// every project row (book, chapter, row, tagged text) in file order
+    pub rows: Vec<(i32, i32, i32, String)>,
 }
 
 fn info_bool(conn: &Connection, key: &str, default: bool) -> bool {
@@ -1369,6 +1457,7 @@ pub fn build_project(conn: &Connection, progress: &dyn Fn(&str)) -> Result<Built
         })
         .map_err(|e| e.to_string())?;
     let mut n = 0;
+    let mut all_rows: Vec<(i32, i32, i32, String)> = Vec::new();
     for row in rows {
         let (id, kjv, source, dest, pairs, comments) = row.map_err(|e| e.to_string())?;
         let rendered = match render_line(&source, &dest, &pairs, &comments, ctx.tokenizer_version, &opts) {
@@ -1379,6 +1468,9 @@ pub fn build_project(conn: &Connection, progress: &dyn Fn(&str)) -> Result<Built
             }
         };
         asm.append(&id, &kjv, &rendered);
+        if let Some((b, c, v)) = parse_ref(&id) {
+            all_rows.push((b, c, v, rendered.clone()));
+        }
         n += 1;
         if n % 3000 == 0 {
             progress(&format!("Built {} verses…", n));
@@ -1396,6 +1488,7 @@ pub fn build_project(conn: &Connection, progress: &dyn Fn(&str)) -> Result<Built
         props,
         rtl,
         versification: ctx.versification,
+        rows: all_rows,
     })
 }
 
@@ -1404,6 +1497,13 @@ pub fn the_word_bytes(b: &Built) -> Vec<u8> {
 }
 
 pub fn usfm_zip_bytes(b: &Built, base: &str) -> Result<Vec<u8>, String> {
+    if is_profile_versification(&b.versification) {
+        let files = usfm_books_published(&b.versification, &b.rows, &b.props, base);
+        if files.is_empty() {
+            return Err("There is no Bible text to export as USFM.".to_string());
+        }
+        return usfm_zip(&files, prop_value(&b.props, "about").trim());
+    }
     let slots = kjv_slots(&b.scope);
     let mut verses: Vec<String> = b.lines.iter().take(slots.len()).cloned().collect();
     let mut refs: Vec<(i32, i32, i32)> = slots.iter().take(verses.len()).copied().collect();
@@ -1420,7 +1520,7 @@ pub fn usfm_zip_bytes(b: &Built, base: &str) -> Result<Vec<u8>, String> {
     }
     let has_ot = matches!(b.scope.as_str(), "OT" | "ONT") || has_apoc;
     let has_nt = matches!(b.scope.as_str(), "NT" | "ONT");
-    let files = usfm_books(&b.versification, &verses, &refs, &b.props, base, has_ot, has_nt);
+    let files = usfm_books(&verses, &refs, &b.props, base, has_ot, has_nt);
     if files.is_empty() {
         return Err("There is no Bible text to export as USFM.".to_string());
     }
@@ -1579,7 +1679,7 @@ mod tests {
         let mut w = Usfm::new();
         let mut act = 0;
         let prev = Trail { bound: "<CM>".into(), indent: 0, first: false };
-        let (t, _) = usfm_verse(&mut w, "<CM><wt>Ang<WG976><WTN-NSF l=\"βίβλος\"> <FR>salita<Fr>", 1, 1, &prev, &mut act);
+        let (t, _) = usfm_verse(&mut w, "<CM><wt>Ang<WG976><WTN-NSF l=\"βίβλος\"> <FR>salita<Fr>", "1", "1", &prev, &mut act);
         assert_eq!(t, "\\p\n\\v 1 \\w Ang|lemma=\"βίβλος\" strong=\"G976\" x-morph=\"N-NSF\"\\w* \\wj salita\\wj*");
     }
 

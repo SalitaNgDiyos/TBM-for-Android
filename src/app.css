@@ -52,8 +52,8 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .hint-pill { font-size: 11px; color: var(--muted); }
 .card-actions { display: flex; gap: 6px; }
 .word-flow { line-height: 1; font-size: var(--bible-fs, 17px); }
-.tok { display: inline; padding: 3px 0; border-radius: 3px; color: var(--w-unlinked); user-select: none; }
-.punct { padding: 3px 0; border-radius: 3px; color: var(--w-unlinked); }
+.tok { display: inline-block; line-height: 1; padding: 0; border-radius: 3px; color: var(--w-unlinked); user-select: none; }
+.punct { display: inline-block; line-height: 1; padding: 0; border-radius: 3px; color: var(--w-unlinked); }
 .punct.linked { color: var(--w-linked); }
 .tok.added { font-style: italic; }
 .tok.unlink-armed { outline: 2px dashed #ef4444; }

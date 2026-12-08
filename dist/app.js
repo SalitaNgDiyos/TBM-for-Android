@@ -235,7 +235,7 @@ function render() {
     (state.linkMode && state.sel.has(idx) ? ' selected' : '') +
     (idx === focusSrc ? ' selected' : '') +
     (srcHi.has(idx) ? ' paired-hi' : ''),
-  onTapSource, onHoldSource);
+  onTapSource, null);
 
   renderVerse($('workWords'), state.dstSyn, (idx, s) =>
     (sb.has(idx) ? ' linked' : (isWord(s) ? ' unlinked' : '')) +
@@ -262,8 +262,8 @@ function render() {
     ? 'Tap a word to see its links'
     : state.done
       ? 'All Source words linked'
-      : state.phrase
-        ? 'Phrase: tap more Source words, then Work Text'
+      : state.sel.size > 1
+        ? 'Tap more Source words or the Work Text words, then Confirm'
         : state.sel.size ? 'Tap the Work Text words, then Confirm' : 'Tap a Source word';
 }
 
@@ -393,28 +393,17 @@ async function onTapSource(idx) {
     return;
   }
   state.done = false;
-  if (state.phrase) {
-    if (state.sel.has(idx)) state.sel.delete(idx);
-    else {
-      state.sel.add(idx);
-      dstLinkedTo(new Set([idx])).forEach(j => state.mark.add(j));
-    }
-    if (!state.sel.size) state.phrase = false;
+  // One tap per word: tapping adds a Source word to the selection, tapping it again removes it.
+  if (state.sel.has(idx)) {
+    state.sel.delete(idx);
+    // Work Text marks that only this word was linked to go with it.
+    const keep = dstLinkedTo(state.sel);
+    dstLinkedTo(new Set([idx])).forEach(j => { if (!keep.has(j)) state.mark.delete(j); });
   } else {
-    state.sel = new Set([idx]);
-    state.mark = dstLinkedTo(state.sel);
+    state.sel.add(idx);
+    dstLinkedTo(new Set([idx])).forEach(j => state.mark.add(j));
   }
-  refresh();
-}
-
-// Tap and hold the first word of a phrase; further words are single taps.
-async function onHoldSource(idx) {
-  if (!state.linkMode) return;
-  state.done = false;
-  state.phrase = true;
-  state.sel = new Set([idx]);
-  state.mark = dstLinkedTo(state.sel);
-  if (navigator.vibrate) navigator.vibrate(20);
+  if (!state.sel.size) state.mark = new Set();
   refresh();
 }
 

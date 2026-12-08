@@ -3,7 +3,9 @@ The Bible Maker for Android (Tauri 2 + Rust + SQLite).
 
 ## Features
 - Open `.tbm` and `.bib` projects from the phone or Drive (copied into the app; a different phone copy of the same name is kept as a backup)
-- Tap-to-associate **Source** and **Work Text** words, saved in the desktop's `pare_pares` format (every piece of a verse counts, exactly like the desktop)
+- **Associate** switch: reading mode shows each word's links, dictionary entry and morph code; linking mode auto-selects the next unlinked Source word, takes phrases (hold the first word, tap the rest) and saves with Confirm, in the desktop's `pare_pares` format
+- TGBEL dictionary and morph-code dictionary read in place on the phone (no copy)
+- Third panel (Reference 1 / other Work Text, Reference 2), desktop paragraph layout, swipe between verses, the project's own statuses
 - Edit **Work Text** (links stay on their words) and **Editorial Comments**; edits appear in the desktop's Project change tracker
 - 4-dot verse status (`pare_situacao`), Book/Chapter/Verse navigator with the layout's printed verse numbers (Brenton, Rahlfs…)
 - **Chapter View** (Work Text, Source, Reference 1/other Work Text, Reference 2, Interlinear)

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Edmund P. Valdez
+mod dict;
 mod tbm;
 
 use crate::tbm::*;
 use base64::Engine;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,6 +17,8 @@ use tauri::{AppHandle, Manager, State};
 struct AppState {
     db_path: Mutex<Option<PathBuf>>,
     project_name: Mutex<String>,
+    /// Dictionary files in use this session ("lexicon", "morph").
+    dicts: Mutex<HashMap<String, PathBuf>>,
 }
 
 #[derive(Serialize)]
@@ -39,6 +42,7 @@ struct ProjectSummary {
     work2_enabled: bool,
     active_work: i32,
     tokenizer_version: i32,
+    statuses: Vec<StatusDef>,
     books: Vec<BookInfo>,
     initial_ref: String,
     /// Set when an older copy of this project on the phone was kept aside.
@@ -64,6 +68,8 @@ struct VerseData {
     ref1: String,
     ref2: String,
     pairs: String,
+    /// Links of the other Work Text (pare_pares2), when the project has one.
+    pairs2: String,
     status: i32,
     comments: String,
     work2_enabled: bool,
@@ -181,6 +187,7 @@ fn build_project_summary(conn: &Connection, path: &Path, name: &str) -> Result<P
         work2_enabled: ctx.work2_enabled,
         active_work: ctx.active_work,
         tokenizer_version: ctx.tokenizer_version,
+        statuses: read_statuses(conn),
         books,
         initial_ref,
         backup_note: String::new(),
@@ -362,9 +369,16 @@ fn get_verse(state: State<AppState>, pare_id: String) -> Result<VerseData, Strin
     let conn = open_conn(&state)?;
     let ctx = read_context(&conn);
     let (b, c, v) = parse_ref(&pare_id).ok_or_else(|| format!("Bad verse reference {}", pare_id))?;
+    let has_pairs2 = conn
+        .prepare("SELECT pare_pares2 FROM pares LIMIT 0")
+        .is_ok();
+    let sql = format!(
+        "SELECT pare_texto_origem, pare_texto_destino, pare_texto_consulta1, pare_texto_consulta2, pare_pares, pare_situacao, pare_comentarios, {} FROM pares WHERE pare_id = ?1",
+        if has_pairs2 { "pare_pares2" } else { "NULL" }
+    );
     let row = conn
         .query_row(
-            "SELECT pare_texto_origem, pare_texto_destino, pare_texto_consulta1, pare_texto_consulta2, pare_pares, pare_situacao, pare_comentarios FROM pares WHERE pare_id = ?1",
+            &sql,
             params![pare_id],
             |r| {
                 Ok(VerseData {
@@ -377,6 +391,7 @@ fn get_verse(state: State<AppState>, pare_id: String) -> Result<VerseData, Strin
                     ref1: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     ref2: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     pairs: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    pairs2: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
                     status: r.get::<_, Option<i32>>(5)?.unwrap_or(0),
                     comments: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
                     work2_enabled: ctx.work2_enabled,
@@ -714,10 +729,173 @@ fn github_commit_book(app: AppHandle, state: State<AppState>, book_id: i32) -> R
     commit_book(&conn, &read_token(&app), book_id)
 }
 
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct DictChoice {
+    /// Where the file is: an Android content URI (read in place) or a plain path.
+    source: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct DictState {
+    kind: String,
+    name: String,
+    source: String,
+    ready: bool,
+    title: String,
+    abbrev: String,
+    entries: i64,
+}
+
+fn dict_settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("dictionaries.json"))
+}
+
+fn read_dict_settings(app: &AppHandle) -> HashMap<String, DictChoice> {
+    dict_settings_file(app)
+        .ok()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn write_dict_settings(app: &AppHandle, s: &HashMap<String, DictChoice>) -> Result<(), String> {
+    let p = dict_settings_file(app)?;
+    fs::write(p, serde_json::to_string_pretty(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+fn check_kind(kind: &str) -> Result<(), String> {
+    if kind == "lexicon" || kind == "morph" {
+        Ok(())
+    } else {
+        Err(format!("Unknown dictionary kind {}", kind))
+    }
+}
+
+fn dict_state(state: &State<AppState>, app: &AppHandle, kind: &str) -> DictState {
+    let choice = read_dict_settings(app).remove(kind).unwrap_or_default();
+    let path = state.dicts.lock().ok().and_then(|m| m.get(kind).cloned());
+    let info = path.as_deref().and_then(|p| dict::describe(p).ok());
+    DictState {
+        kind: kind.to_string(),
+        name: choice.name,
+        source: choice.source,
+        ready: info.is_some(),
+        title: info.as_ref().map(|i| i.title.clone()).unwrap_or_default(),
+        abbrev: info.as_ref().map(|i| i.abbrev.clone()).unwrap_or_default(),
+        entries: info.map(|i| i.entries).unwrap_or(0),
+    }
+}
+
+/// The dictionaries chosen earlier. On Android the app reopens each content
+/// URI and calls `activate_dictionary` with the path it gets.
+#[tauri::command(async)]
+fn dictionary_settings(app: AppHandle, state: State<AppState>) -> Result<Vec<DictState>, String> {
+    // A plain-path dictionary (an unpacked .zip in app storage, or a desktop
+    // test) is opened right away.
+    for (kind, choice) in read_dict_settings(&app) {
+        if !choice.source.starts_with("content:") && Path::new(&choice.source).is_file() {
+            state.dicts.lock().map_err(|_| "lock poisoned".to_string())?.insert(kind, PathBuf::from(&choice.source));
+        }
+    }
+    Ok(vec![dict_state(&state, &app, "lexicon"), dict_state(&state, &app, "morph")])
+}
+
+/// Uses a dictionary for this session (path = a file, or Android's
+/// /proc/self/fd/N for a file read in place).
+#[tauri::command(async)]
+fn activate_dictionary(app: AppHandle, state: State<AppState>, kind: String, path: String) -> Result<DictState, String> {
+    check_kind(&kind)?;
+    dict::describe(Path::new(&path))?;
+    state.dicts.lock().map_err(|_| "lock poisoned".to_string())?.insert(kind.clone(), PathBuf::from(path));
+    Ok(dict_state(&state, &app, &kind))
+}
+
+/// Chooses a dictionary. A .twm is read where it is (`source` = its Android
+/// URI, or its path); a .zip is unpacked into the app's own storage.
+#[tauri::command(async)]
+fn choose_dictionary(
+    app: AppHandle,
+    state: State<AppState>,
+    kind: String,
+    path: String,
+    name: String,
+    source: String,
+) -> Result<DictState, String> {
+    check_kind(&kind)?;
+    let src = PathBuf::from(&path);
+    let (use_path, keep_source) = if name.to_lowercase().ends_with(".zip") {
+        let dest = app_dir(&app, "dictionaries")?.join(format!("{}.dct.twm", kind));
+        dict::extract_twm_from_zip(&src, &dest)?;
+        if path.contains("/cache/import/") {
+            let _ = fs::remove_file(&src);
+        }
+        (dest.clone(), dest.to_string_lossy().to_string())
+    } else {
+        (src.clone(), if source.is_empty() { path.clone() } else { source })
+    };
+    dict::describe(&use_path)?;
+    state.dicts.lock().map_err(|_| "lock poisoned".to_string())?.insert(kind.clone(), use_path);
+    let mut all = read_dict_settings(&app);
+    all.insert(kind.clone(), DictChoice { source: keep_source, name });
+    write_dict_settings(&app, &all)?;
+    Ok(dict_state(&state, &app, &kind))
+}
+
+#[derive(Serialize)]
+struct WordDetails {
+    lexicon_ready: bool,
+    morph_ready: bool,
+    lexicon: Vec<dict::LexEntry>,
+    morph: Vec<dict::MorphEntry>,
+}
+
+/// Dictionary entries for the Strong's numbers and morph codes of the chosen words.
+#[tauri::command(async)]
+fn word_details(state: State<AppState>, strongs: Vec<String>, morphs: Vec<String>) -> Result<WordDetails, String> {
+    let paths = state.dicts.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+    let lex = paths.get("lexicon").and_then(|p| dict::open_dictionary(p).ok());
+    let mor = paths.get("morph").and_then(|p| dict::open_dictionary(p).ok());
+    let mut out = WordDetails { lexicon_ready: lex.is_some(), morph_ready: mor.is_some(), lexicon: vec![], morph: vec![] };
+    for s in strongs {
+        if let Some(n) = dict::normalize_strong(&s) {
+            if let Some(c) = &lex {
+                out.lexicon.push(dict::lookup_lexicon(c, &n));
+            }
+        }
+    }
+    for m in morphs {
+        if let Some(c) = &mor {
+            out.morph.push(dict::lookup_morph(c, m.trim()));
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command(async)]
+fn lexicon_entry(state: State<AppState>, number: String) -> Result<String, String> {
+    let path = state
+        .dicts
+        .lock()
+        .map_err(|_| "lock poisoned".to_string())?
+        .get("lexicon")
+        .cloned()
+        .ok_or_else(|| "Choose the TGBEL dictionary first (More > Dictionaries).".to_string())?;
+    let c = dict::open_dictionary(&path)?;
+    let n = dict::normalize_strong(&number).ok_or_else(|| format!("Not a Strong's number: {}", number))?;
+    dict::lexicon_full(&c, &n).ok_or_else(|| format!("{} is not in the dictionary.", n))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(AppState { db_path: Mutex::new(None), project_name: Mutex::new(String::new()) })
+        .manage(AppState {
+            db_path: Mutex::new(None),
+            project_name: Mutex::new(String::new()),
+            dicts: Mutex::new(HashMap::new()),
+        })
         .invoke_handler(tauri::generate_handler![
             open_project_file,
             import_project_bytes,
@@ -734,6 +912,11 @@ pub fn run() {
             get_github_config,
             save_github_config,
             github_commit_book,
+            dictionary_settings,
+            activate_dictionary,
+            choose_dictionary,
+            word_details,
+            lexicon_entry,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TBM for Android");

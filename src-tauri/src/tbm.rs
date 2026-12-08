@@ -94,6 +94,64 @@ pub fn read_context(conn: &Connection) -> ProjectContext {
     ProjectContext { versification, work2_enabled, active_work, tokenizer_version }
 }
 
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct StatusDef {
+    pub id: i32,
+    pub caption: String,
+    pub color: String,
+    pub order: i32,
+}
+
+/// The project's verse statuses in display order (desktop status_catalog:
+/// `status.catalog` JSON, else the four classic statuses with their names
+/// from `status.description.N`).
+pub fn read_statuses(conn: &Connection) -> Vec<StatusDef> {
+    const COLORS: [&str; 4] = ["#FF0000", "#FFFF00", "#FF8000", "#008000"];
+    const NAMES: [&str; 4] = ["Not associated", "Associating", "Needs review", "Associated"];
+    let legacy = || -> Vec<StatusDef> {
+        (0..4)
+            .map(|i| {
+                let custom = read_info(conn, &format!("status.description.{}", i));
+                StatusDef {
+                    id: i,
+                    caption: if custom.trim().is_empty() { NAMES[i as usize].to_string() } else { custom },
+                    color: COLORS[i as usize].to_string(),
+                    order: i,
+                }
+            })
+            .collect()
+    };
+    let raw = read_info(conn, "status.catalog");
+    if raw.trim().is_empty() {
+        return legacy();
+    }
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return legacy();
+    };
+    let mut out = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        let i = i as i32;
+        let id = it.get("id").and_then(|v| v.as_i64()).map(|v| v as i32).unwrap_or(i);
+        let caption = it.get("caption").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let mut color = it.get("color").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if !(color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit())) {
+            color = COLORS[(i as usize) % 4].to_string();
+        }
+        let order = it.get("display_order").and_then(|v| v.as_i64()).map(|v| v as i32).unwrap_or(i);
+        out.push(StatusDef { id, caption, color, order });
+    }
+    // Same checks as the desktop: at least one, ids >= 0 and unique, names unique and not empty.
+    let mut ids = std::collections::HashSet::new();
+    let mut names = std::collections::HashSet::new();
+    let ok = !out.is_empty()
+        && out.iter().all(|s| s.id >= 0 && !s.caption.is_empty() && ids.insert(s.id) && names.insert(s.caption.to_lowercase()));
+    if !ok {
+        return legacy();
+    }
+    out.sort_by_key(|s| (s.order, s.id));
+    out
+}
+
 pub fn parse_ref(s: &str) -> Option<(i32, i32, i32)> {
     let mut parts = s.split(',');
     let b = parts.next()?.trim().parse::<i32>().ok()?;
@@ -650,6 +708,19 @@ mod tests {
     fn stamp() {
         assert_eq!(utc_stamp(0), "1970-01-01_0000");
         assert_eq!(utc_stamp(1_796_700_000), "2026-12-08_0320");
+    }
+
+    #[test]
+    fn statuses() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE info (id text primary key, valor text);").unwrap();
+        let s = read_statuses(&c);
+        assert_eq!(s.len(), 4);
+        assert_eq!((s[0].caption.as_str(), s[3].caption.as_str(), s[2].color.as_str()), ("Not associated", "Associated", "#FF8000"));
+        c.execute_batch("INSERT INTO info VALUES ('status.catalog','[{\"id\":0,\"caption\":\"Draft\",\"color\":\"#112233\",\"display_order\":1},{\"id\":5,\"caption\":\"New\",\"color\":\"bad\",\"display_order\":0}]');").unwrap();
+        let s = read_statuses(&c);
+        assert_eq!(s.iter().map(|x| (x.id, x.caption.as_str())).collect::<Vec<_>>(), vec![(5, "New"), (0, "Draft")]);
+        assert_eq!(s[0].color, "#FFFF00");
     }
 
     #[test]

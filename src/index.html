@@ -34,10 +34,24 @@
     </section>
 
     <section id="tabWork" class="tab-panel hidden">
+      <div class="link-bar">
+        <label class="switch" title="Associate words">
+          <input id="chkLinkMode" type="checkbox" />
+          <span class="slider"></span>
+          <span class="switch-label">Associate</span>
+        </label>
+        <div class="card-actions">
+          <button id="btnUnlink" class="small-btn invisible">Unlink</button>
+          <button id="btnClearSel" class="small-btn">Clear</button>
+          <button id="btnConfirm" class="primary-btn small invisible">Confirm</button>
+        </div>
+      </div>
+      <div id="linkState" class="link-hint"></div>
+
       <div class="card">
         <div class="card-head">
           <span class="label">Source</span>
-          <span id="pairHint" class="hint-pill">Tap a word to link</span>
+          <span id="strongCount" class="hint-pill"></span>
         </div>
         <div id="sourceWords" class="word-flow"></div>
       </div>
@@ -47,7 +61,6 @@
           <span id="workLabel" class="label">Work Text</span>
           <div class="card-actions">
             <button id="btnEditToggle" class="small-btn">Edit</button>
-            <button id="btnClearSel" class="small-btn">Clear Sel</button>
           </div>
         </div>
         <div id="workWords" class="word-flow"></div>
@@ -61,13 +74,21 @@
         </div>
       </div>
 
-      <div class="status-bar">
-        <div class="status-dots" title="Verse status">
-          <button class="dot s0" data-status="0" aria-label="Not started"></button>
-          <button class="dot s1" data-status="1" aria-label="In progress"></button>
-          <button class="dot s2" data-status="2" aria-label="Needs review"></button>
-          <button class="dot s3" data-status="3" aria-label="Associated"></button>
+      <div class="card details">
+        <div class="card-head"><span class="label">Word details</span></div>
+        <div id="detailsBody" class="details-body"><span class="muted">Tap a word.</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <select id="thirdSelect" class="third-select"></select>
         </div>
+        <div id="thirdBody" class="word-flow third-flow"></div>
+      </div>
+
+      <div class="status-bar">
+        <div id="statusDots" class="status-dots" title="Verse status"></div>
+        <span id="statusName" class="hint-pill"></span>
         <div class="verse-nav">
           <button id="btnPrevVerse" class="small-btn">&lsaquo; Prev</button>
           <button id="btnNextVerse" class="small-btn">Next &rsaquo;</button>
@@ -136,6 +157,13 @@
       </div>
       <hr />
       <div class="more-section">
+        <strong>Dictionaries</strong>
+        <p class="edit-note">A .dct.twm file is read where it is on the phone (no copy), so one copy can serve other apps too. A .zip is unpacked into this app.</p>
+        <div class="dict-row"><span id="dictLexicon" class="dict-name">TGBEL dictionary: not chosen</span><button id="btnPickLexicon" class="small-btn">Choose…</button></div>
+        <div class="dict-row"><span id="dictMorph" class="dict-name">Morph codes: not chosen</span><button id="btnPickMorph" class="small-btn">Choose…</button></div>
+      </div>
+      <hr />
+      <div class="more-section">
         <strong>GitHub Book Code Commit</strong>
         <p class="edit-note">Same settings as the desktop app's book commit: the book goes to the same file, in the same format.</p>
         <input id="ghRepo" placeholder="Repository (https://github.com/OWNER/REPO)" autocapitalize="off" autocorrect="off" spellcheck="false" />
@@ -147,6 +175,16 @@
           <button id="btnCommitGh" class="primary-btn small">Commit Current Book</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div id="entryModal" class="modal hidden">
+    <div class="modal-card entry-card">
+      <div class="modal-head">
+        <strong id="entryTitle">Dictionary</strong>
+        <button id="btnCloseEntry" class="small-btn">Close</button>
+      </div>
+      <div id="entryBody" class="entry-body"></div>
     </div>
   </div>
 

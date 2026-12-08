@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -22,6 +23,9 @@ class MainActivity : TauriActivity() {
   private var pendingSave: File? = null
   private val saveRequest = 8411
   private val openRequest = 8412
+  private val dictRequest = 8413
+  private var pendingDictKind = ""
+  private val openDicts = HashMap<String, ParcelFileDescriptor>()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -55,6 +59,11 @@ class MainActivity : TauriActivity() {
     if (requestCode == openRequest) {
       val picked = data?.data
       if (resultCode == Activity.RESULT_OK && picked != null) importPicked(picked)
+      return
+    }
+    if (requestCode == dictRequest) {
+      val picked = data?.data
+      if (resultCode == Activity.RESULT_OK && picked != null) dictPicked(pendingDictKind, picked)
       return
     }
     if (requestCode != saveRequest) return
@@ -104,6 +113,55 @@ class MainActivity : TauriActivity() {
     }.start()
   }
 
+  private fun displayName(uri: android.net.Uri): String {
+    var name = "dictionary.dct.twm"
+    try {
+      contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
+      }
+    } catch (_: Exception) {}
+    return name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+  }
+
+  // Opens a dictionary where it lies (no copy) and gives SQLite a path to it.
+  private fun openInPlace(kind: String, uri: android.net.Uri): String {
+    val pfd = contentResolver.openFileDescriptor(uri, "r") ?: throw Exception("cannot open the file")
+    openDicts.remove(kind)?.let { try { it.close() } catch (_: Exception) {} }
+    openDicts[kind] = pfd
+    return "/proc/self/fd/" + pfd.fd
+  }
+
+  // A dictionary is read in place, so one copy on the phone can serve every app
+  // that reads it; a .zip is unpacked by the app into its own storage.
+  private fun dictPicked(kind: String, uri: android.net.Uri) {
+    Thread {
+      try {
+        val name = displayName(uri)
+        val low = name.lowercase()
+        if (low.endsWith(".zip")) {
+          val dir = File(cacheDir, "import")
+          dir.mkdirs()
+          val out = File(dir, name)
+          contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+            ?: throw Exception("cannot read the file")
+          js("window.__tbmDictPicked && window.__tbmDictPicked(" + JSONObject.quote(kind) + "," + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ",'')")
+          return@Thread
+        }
+        if (!low.endsWith(".twm")) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote("Choose a theWord dictionary (.dct.twm or .zip), picked: " + name) + ")")
+          return@Thread
+        }
+        try {
+          contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {}
+        val path = openInPlace(kind, uri)
+        js("window.__tbmDictPicked && window.__tbmDictPicked(" + JSONObject.quote(kind) + "," + JSONObject.quote(path) + "," + JSONObject.quote(name) + "," + JSONObject.quote(uri.toString()) + ")")
+      } catch (e: Exception) {
+        js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
+      }
+    }.start()
+  }
+
   inner class Bars {
     @JavascriptInterface
     fun set(color: String, lightBackground: Boolean) {
@@ -119,6 +177,29 @@ class MainActivity : TauriActivity() {
   }
 
   inner class Files {
+    @JavascriptInterface
+    fun pickDictionary(kind: String) {
+      runOnUiThread {
+        try {
+          pendingDictKind = kind
+          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+          }
+          @Suppress("DEPRECATION") startActivityForResult(i, dictRequest)
+        } catch (e: Exception) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "no file picker") + ")")
+        }
+      }
+    }
+
+    // Reopens a dictionary chosen earlier (the app keeps the permission).
+    @JavascriptInterface
+    fun openDictionary(kind: String, uri: String): String {
+      return try { openInPlace(kind, android.net.Uri.parse(uri)) } catch (e: Exception) { "" }
+    }
+
     @JavascriptInterface
     fun pickProject() {
       runOnUiThread {

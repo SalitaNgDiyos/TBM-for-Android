@@ -1,6 +1,6 @@
 [package]
 name = "tbm_for_android"
-version = "0.1.7"
+version = "0.2.0"
 description = "The Bible Maker for Android"
 license = "GPL-3.0-or-later"
 authors = ["Edmund Valdez"]
@@ -21,6 +21,7 @@ serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 base64 = "0.22"
 ureq = { version = "2", default-features = false, features = ["tls", "gzip", "json"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.release]
 opt-level = "s"

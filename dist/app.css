@@ -45,8 +45,12 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .hint-pill { font-size: 11px; color: var(--muted); }
 .card-actions { display: flex; gap: 6px; }
-.word-flow { display: flex; flex-wrap: wrap; gap: 6px 5px; line-height: 1.5; font-size: 17px; }
-.tok { padding: 2px 6px; border-radius: 6px; border: 1px solid transparent; user-select: none; }
+.word-flow { line-height: 2.1; font-size: 17px; }
+.tok { display: inline-block; line-height: 1.5; padding: 1px 5px; border-radius: 6px; border: 1px solid transparent; user-select: none; }
+.punct { padding: 1px 1px; border-radius: 4px; color: var(--muted); }
+.punct.linked { background: var(--linked-bg); }
+.tok.added { font-style: italic; }
+.tok.unlink-armed { outline: 2px dashed #ef4444; }
 .tok.linked { background: var(--linked-bg); border-color: var(--border); }
 .tok.selected { background: var(--sel-bg); color: var(--sel-text); }
 .tok.paired-hi { outline: 2px solid var(--accent); }
@@ -55,7 +59,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
   width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 15px; font-family: inherit;
 }
 .edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-.raw-toggle { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.edit-note { font-size: 12px; color: var(--muted); margin: 0; line-height: 1.4; }
 .status-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 4px; }
 .status-dots { display: flex; gap: 10px; align-items: center; }
 .dot { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
@@ -83,3 +87,9 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .v-btn.s3 { border-left: 4px solid #22c55e; }
 .more-section { display: flex; flex-direction: column; gap: 8px; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1f2937; color: #fff; padding: 9px 14px; border-radius: 20px; font-size: 13px; z-index: 90; max-width: 90%; text-align: center; }
+/* Draw drop-downs ourselves so they follow the Night/Sepia colours on every WebView. */
+.nav-selectors select, .chapter-controls select {
+  -webkit-appearance: none; appearance: none; padding-right: 30px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2398a2b3' stroke-width='2'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center;
+}

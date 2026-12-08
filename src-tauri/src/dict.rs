@@ -18,6 +18,38 @@ pub struct DictInfo {
     pub entries: i64,
 }
 
+/// One piece of formatted text inside a paragraph.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct DictRun {
+    pub t: String,
+    pub b: bool,
+    pub i: bool,
+    pub u: bool,
+    pub sup: bool,
+    /// size in half-points, as the RTF gives it (20 = the body size)
+    pub sz: u16,
+    /// 0 = body font, 1 = Greek font, 2 = Hebrew font
+    pub font: u8,
+    /// "#rrggbb" when the entry sets a colour
+    pub color: Option<String>,
+}
+
+/// A paragraph with the indents and spacing the PC shows (twips: 20 = 1 pt).
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct DictPara {
+    pub li: i32,
+    pub fi: i32,
+    pub sb: i32,
+    pub sa: i32,
+    pub runs: Vec<DictRun>,
+}
+
+impl DictPara {
+    pub fn plain(&self) -> String {
+        self.runs.iter().map(|r| r.t.as_str()).collect::<String>().trim().to_string()
+    }
+}
+
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct LexEntry {
     pub number: String,
@@ -25,6 +57,8 @@ pub struct LexEntry {
     pub headword: String,
     pub part_of_speech: String,
     pub short: String,
+    /// the first definition lines, laid out like the PC
+    pub short_paras: Vec<DictPara>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -221,6 +255,326 @@ pub fn rtf_to_text(rtf: &str) -> String {
     out
 }
 
+// ---- RTF with its layout: paragraphs, indents, bold, italic, fonts, colours ----
+
+#[derive(Clone)]
+struct Fmt {
+    b: bool,
+    i: bool,
+    u: bool,
+    sup: bool,
+    font: usize,
+    cf: usize,
+    fs: u16,
+}
+
+impl Fmt {
+    fn plain() -> Fmt {
+        Fmt { b: false, i: false, u: false, sup: false, font: 0, cf: 0, fs: 20 }
+    }
+}
+
+fn cp1252(b: u8) -> char {
+    match b {
+        0x80 => '€',
+        0x85 => '…',
+        0x91 => '\u{2018}',
+        0x92 => '\u{2019}',
+        0x93 => '\u{201C}',
+        0x94 => '\u{201D}',
+        0x95 => '•',
+        0x96 => '–',
+        0x97 => '—',
+        0x99 => '™',
+        _ => b as char,
+    }
+}
+
+/// Index just past the group that opens at `open` (the position of '{').
+fn group_end(chars: &[char], open: usize) -> usize {
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 1, // skips an escaped brace
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    chars.len()
+}
+
+fn digits_after(s: &str, key: &str) -> Option<i32> {
+    let p = s.find(key)? + key.len();
+    let rest = &s[p..];
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '-')).unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// Font number -> 0 body, 1 Greek, 2 Hebrew (from \fcharset161 / \fcharset177).
+fn font_kinds(chars: &[char]) -> std::collections::HashMap<usize, u8> {
+    let mut map = std::collections::HashMap::new();
+    let text: String = chars.iter().collect();
+    let Some(start) = text.find("{\\fonttbl") else { return map };
+    let byte_to_char = |b: usize| text[..b].chars().count();
+    let open = byte_to_char(start);
+    let close = group_end(chars, open);
+    let table: String = chars[open..close].iter().collect();
+    for part in table.split("{\\f").skip(1) {
+        let num: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(n) = num.parse::<usize>() {
+            let kind = match digits_after(part, "\\fcharset") {
+                Some(161) => 1,
+                Some(177) => 2,
+                _ => 0,
+            };
+            map.insert(n, kind);
+        }
+    }
+    map
+}
+
+fn colour_table(chars: &[char]) -> Vec<Option<String>> {
+    let text: String = chars.iter().collect();
+    let Some(start) = text.find("{\\colortbl") else { return vec![None] };
+    let open = text[..start].chars().count();
+    let close = group_end(chars, open);
+    let table: String = chars[open..close].iter().collect();
+    let body = table.trim_start_matches("{\\colortbl").trim_end_matches('}');
+    body.split(';')
+        .map(|seg| {
+            let (r, g, b) = (digits_after(seg, "\\red")?, digits_after(seg, "\\green")?, digits_after(seg, "\\blue")?);
+            Some(format!("#{:02x}{:02x}{:02x}", r.clamp(0, 255), g.clamp(0, 255), b.clamp(0, 255)))
+        })
+        .collect()
+}
+
+/// Reads theWord's RTF into paragraphs, keeping the layout the PC shows.
+pub fn rtf_paragraphs(rtf: &str) -> Vec<DictPara> {
+    let chars: Vec<char> = rtf.chars().collect();
+    let kinds = font_kinds(&chars);
+    let colours = colour_table(&chars);
+    let mut paras: Vec<DictPara> = Vec::new();
+    let mut cur = DictPara { sa: 0, ..Default::default() };
+    let mut stack: Vec<(Fmt, bool)> = Vec::new(); // format and "skip this group"
+    let mut fmt = Fmt::plain();
+    let mut skip = false;
+    let mut uc: usize = 1;
+    let mut i = 0;
+    let push_char = |cur: &mut DictPara, fmt: &Fmt, ch: char| {
+        let color = colours.get(fmt.cf).cloned().flatten();
+        let font = kinds.get(&fmt.font).copied().unwrap_or(0);
+        if let Some(last) = cur.runs.last_mut() {
+            if last.b == fmt.b && last.i == fmt.i && last.u == fmt.u && last.sup == fmt.sup
+                && last.sz == fmt.fs && last.font == font && last.color == color
+            {
+                last.t.push(ch);
+                return;
+            }
+        }
+        cur.runs.push(DictRun { t: ch.to_string(), b: fmt.b, i: fmt.i, u: fmt.u, sup: fmt.sup, sz: fmt.fs, font, color });
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '{' => {
+                stack.push((fmt.clone(), skip));
+                if !skip {
+                    let rest: String = chars[i + 1..chars.len().min(i + 14)].iter().collect();
+                    if rest.starts_with("\\fonttbl") || rest.starts_with("\\colortbl") || rest.starts_with("\\*")
+                        || rest.starts_with("\\stylesheet") || rest.starts_with("\\info")
+                    {
+                        skip = true;
+                    }
+                }
+                i += 1;
+            }
+            '}' => {
+                if let Some((f, s)) = stack.pop() {
+                    fmt = f;
+                    skip = s;
+                }
+                i += 1;
+            }
+            '\\' => {
+                i += 1;
+                if i >= chars.len() {
+                    break;
+                }
+                let n = chars[i];
+                if n == '\\' || n == '{' || n == '}' {
+                    if !skip {
+                        push_char(&mut cur, &fmt, n);
+                    }
+                    i += 1;
+                    continue;
+                }
+                if n == '\'' {
+                    if i + 2 < chars.len() {
+                        let h: String = chars[i + 1..i + 3].iter().collect();
+                        if !skip {
+                            if let Ok(b) = u8::from_str_radix(&h, 16) {
+                                push_char(&mut cur, &fmt, cp1252(b));
+                            }
+                        }
+                        i += 3;
+                    } else {
+                        i += 1;
+                    }
+                    continue;
+                }
+                if n == '~' {
+                    if !skip {
+                        push_char(&mut cur, &fmt, '\u{a0}');
+                    }
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect();
+                let nstart = i;
+                if i < chars.len() && (chars[i] == '-' || chars[i].is_ascii_digit()) {
+                    i += 1;
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+                let num: Option<i32> = chars[nstart..i].iter().collect::<String>().parse().ok();
+                if i < chars.len() && chars[i] == ' ' {
+                    i += 1;
+                }
+                if word == "uc" {
+                    uc = num.unwrap_or(1).max(0) as usize;
+                    continue;
+                }
+                if skip {
+                    continue;
+                }
+                let on = num != Some(0);
+                match word.as_str() {
+                    "par" => {
+                        paras.push(std::mem::take(&mut cur));
+                    }
+                    "pard" => {
+                        cur.li = 0;
+                        cur.fi = 0;
+                        cur.sb = 0;
+                        cur.sa = 0;
+                    }
+                    "li" => cur.li = num.unwrap_or(0),
+                    "fi" => cur.fi = num.unwrap_or(0),
+                    "sb" => cur.sb = num.unwrap_or(0),
+                    "sa" => cur.sa = num.unwrap_or(0),
+                    "plain" => fmt = Fmt::plain(),
+                    "b" => fmt.b = on,
+                    "i" => fmt.i = on,
+                    "ul" => fmt.u = on,
+                    "ulnone" => fmt.u = false,
+                    "super" => fmt.sup = true,
+                    "nosupersub" => fmt.sup = false,
+                    "f" => fmt.font = num.unwrap_or(0).max(0) as usize,
+                    "fs" => fmt.fs = num.unwrap_or(20).clamp(6, 120) as u16,
+                    "cf" => fmt.cf = num.unwrap_or(0).max(0) as usize,
+                    "tab" => push_char(&mut cur, &fmt, ' '),
+                    "line" => push_char(&mut cur, &fmt, '\n'),
+                    "u" => {
+                        if let Some(v) = num {
+                            let v = if v < 0 { v + 65536 } else { v } as u32;
+                            if let Some(ch) = char::from_u32(v) {
+                                push_char(&mut cur, &fmt, ch);
+                            }
+                        }
+                        i = (i + uc).min(chars.len()); // the fallback characters
+                    }
+                    _ => {}
+                }
+            }
+            '\r' | '\n' => i += 1,
+            _ => {
+                if !skip {
+                    push_char(&mut cur, &fmt, c);
+                }
+                i += 1;
+            }
+        }
+    }
+    if !cur.runs.is_empty() {
+        paras.push(cur);
+    }
+    // Trim the line ends and drop a run of empty paragraphs at either end.
+    for p in paras.iter_mut() {
+        if let Some(l) = p.runs.last_mut() {
+            l.t = l.t.trim_end().to_string();
+        }
+        p.runs.retain(|r| !r.t.is_empty());
+    }
+    while paras.last().map_or(false, |p| p.runs.is_empty()) {
+        paras.pop();
+    }
+    while paras.first().map_or(false, |p| p.runs.is_empty()) {
+        paras.remove(0);
+    }
+    paras
+}
+
+/// A topic with its layout; plain lines when the entry holds no RTF.
+pub fn topic_paragraphs(conn: &Connection, id: i64) -> Vec<DictPara> {
+    let rtf: Option<Vec<u8>> = conn
+        .query_row("SELECT data FROM content WHERE topic_id = ?1", params![id], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten();
+    if let Some(bytes) = rtf {
+        let s = String::from_utf8_lossy(&bytes);
+        if s.trim_start().starts_with("{\\rtf") {
+            let paras = rtf_paragraphs(&s);
+            if paras.iter().any(|p| !p.runs.is_empty()) {
+                return paras;
+            }
+        }
+    }
+    topic_text(conn, id)
+        .lines()
+        .map(|l| DictPara {
+            sa: 120,
+            runs: vec![DictRun { t: l.to_string(), sz: 20, ..Default::default() }],
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// The paragraphs of the first definition, as the PC lays them out.
+pub fn short_paragraphs(paras: &[DictPara]) -> Vec<DictPara> {
+    let Some(start) = paras.iter().position(|p| p.plain().ends_with("Definition:")) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut chars = 0usize;
+    for p in &paras[start + 1..] {
+        let t = p.plain();
+        if t.is_empty() {
+            continue;
+        }
+        if t.ends_with("Definition:") || t.starts_with("OT (LXX)") || t.starts_with("NT ") {
+            break;
+        }
+        chars += t.chars().count();
+        out.push(p.clone());
+        if out.len() >= 6 || chars > 360 {
+            break;
+        }
+    }
+    out
+}
+
 /// "WG2316" / "G2316" / "g02316x" -> "G2316".
 pub fn normalize_strong(raw: &str) -> Option<String> {
     let s = raw.trim().trim_start_matches(['W', 'w']);
@@ -279,13 +633,17 @@ pub fn short_entry(text: &str, number: &str) -> LexEntry {
 
 pub fn lookup_lexicon(conn: &Connection, number: &str) -> LexEntry {
     match topic_id(conn, number) {
-        Some(id) => short_entry(&topic_text(conn, id), number),
+        Some(id) => {
+            let mut e = short_entry(&topic_text(conn, id), number);
+            e.short_paras = short_paragraphs(&topic_paragraphs(conn, id));
+            e
+        }
         None => LexEntry { number: number.to_string(), ..Default::default() },
     }
 }
 
-pub fn lexicon_full(conn: &Connection, number: &str) -> Option<String> {
-    topic_id(conn, number).map(|id| topic_text(conn, id))
+pub fn lexicon_full(conn: &Connection, number: &str) -> Option<Vec<DictPara>> {
+    topic_id(conn, number).map(|id| topic_paragraphs(conn, id))
 }
 
 pub fn lookup_morph(conn: &Connection, code: &str) -> MorphEntry {
@@ -335,6 +693,21 @@ mod tests {
     }
 
     #[test]
+    fn rtf_layout() {
+        let rtf = "{\\rtf1\\ansi\\uc0{\\fonttbl{\\f0\\fnil Segoe UI;}{\\f1\\fnil\\fcharset161 Gentium;}}{\\colortbl;\\red128\\green0\\blue0;}\n\\pard\\sb0\\sa120\\li0\\fi0 {\\plain\\f1\\fs24\\b\\cf1 \\u952 \\u949 }{\\plain\\f0\\fs20  (theos)}\\par\n\\pard\\sb0\\sa120\\li720\\fi-360 {\\plain\\f0\\fs20 2a) God\\u8217 s}\\par}";
+        let p = rtf_paragraphs(rtf);
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].runs[0].t, "θε");
+        assert!(p[0].runs[0].b);
+        assert_eq!(p[0].runs[0].font, 1);
+        assert_eq!(p[0].runs[0].sz, 24);
+        assert_eq!(p[0].runs[0].color.as_deref(), Some("#800000"));
+        assert_eq!(p[0].plain(), "θε (theos)");
+        assert_eq!((p[1].li, p[1].fi, p[1].sa), (720, -360, 120));
+        assert_eq!(p[1].plain(), "2a) God\u{2019}s");
+    }
+
+    #[test]
     fn rtf_reader() {
         let t = rtf_to_text("{\\rtf1{\\fonttbl{\\f0 Segoe UI;}}\\b Theos\\b0\\par 1) a god \\u952?x\\par}");
         assert_eq!(clean_lines(&t), vec!["Theos".to_string(), "1) a god θx".to_string()]);
@@ -349,6 +722,17 @@ mod tests {
             assert!(e.found, "G2316 not found");
             println!("{:?}", e);
             println!("{:?}", lookup_lexicon(&c, "G3588"));
+            let full = lexicon_full(&c, "G2316").unwrap();
+            assert!(full.len() > 10, "paragraphs: {}", full.len());
+            assert_eq!(full[0].runs[0].font, 1, "headword is in the Greek font");
+            assert!(full.iter().any(|p| p.li == 720 && p.fi == -360), "indented senses");
+            assert!(!lookup_lexicon(&c, "G2316").short_paras.is_empty());
+            println!("paras {} first {:?}", full.len(), full[0]);
+            if let Ok(dir) = std::env::var("TBM_DUMP_DIR") {
+                std::fs::write(format!("{}/entry_G2316.json", dir), serde_json::to_string(&full).unwrap()).unwrap();
+                let lex: Vec<LexEntry> = ["G746", "G2316", "G3588", "G3056"].iter().map(|n| lookup_lexicon(&c, n)).collect();
+                std::fs::write(format!("{}/lex.json", dir), serde_json::to_string(&lex).unwrap()).unwrap();
+            }
             println!("{:?}", lookup_lexicon(&c, "G13150"));
             println!("{:?}", describe(Path::new(&p)).unwrap());
         }

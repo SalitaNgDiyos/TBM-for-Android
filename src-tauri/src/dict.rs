@@ -91,16 +91,24 @@ unsafe extern "C" fn path_as_given(
 type OpenFn = unsafe extern "C" fn(*const std::os::raw::c_char, std::os::raw::c_int, std::os::raw::c_int) -> std::os::raw::c_int;
 static mut REAL_OPEN: Option<OpenFn> = None;
 
-// SQLite opens every file with O_NOFOLLOW; "/proc/self/fd/N" is a link, so
-// that flag is dropped for these handle paths only.
+// For "/proc/self/fd/N" SQLite is handed a copy of the handle N the phone
+// granted. Opening the file again (through the link or its real path) is
+// refused on Android, so it is never opened a second time. Only read-only
+// opens of exactly that form are served this way; everything else is a
+// normal open.
 unsafe extern "C" fn open_allowing_fd(
     path: *const std::os::raw::c_char,
     flags: std::os::raw::c_int,
     mode: std::os::raw::c_int,
 ) -> std::os::raw::c_int {
-    let mut flags = flags;
-    if std::ffi::CStr::from_ptr(path).to_bytes().starts_with(b"/proc/self/fd/") {
-        flags &= !libc::O_NOFOLLOW;
+    let name = std::ffi::CStr::from_ptr(path).to_bytes();
+    if let Some(num) = name.strip_prefix(b"/proc/self/fd/") {
+        let read_only = flags & libc::O_ACCMODE == libc::O_RDONLY && flags & libc::O_CREAT == 0;
+        if read_only && !num.is_empty() && num.iter().all(u8::is_ascii_digit) {
+            if let Ok(n) = std::str::from_utf8(num).unwrap_or("").parse::<libc::c_int>() {
+                return libc::fcntl(n, libc::F_DUPFD_CLOEXEC, 0);
+            }
+        }
     }
     match REAL_OPEN {
         Some(f) => f(path, flags, mode),
@@ -784,6 +792,10 @@ mod tests {
              create table content(topic_id,data); insert into content values(1,'{\\rtf1 Verb\\par}');").unwrap();
         let f = std::fs::File::open(&p).unwrap();
         let fd = format!("/proc/self/fd/{}", f.as_raw_fd());
+        // As on Android: the handle is granted, but opening the file again is
+        // refused (seen only when the test runs as an ordinary user, not root).
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o000)).unwrap();
         let c = open_dictionary(Path::new(&fd)).unwrap();
         let file: String = c.query_row("select file from pragma_database_list", [], |r| r.get(0)).unwrap();
         assert_eq!(file, fd, "SQLite must keep the handle path");

@@ -1168,13 +1168,14 @@ $('mainArea').addEventListener('pointerup', e => {
 $('mainArea').addEventListener('pointercancel', () => { swipe.active = false; });
 
 // ---- pinch to zoom ---------------------------------------------------------------
-// Two fingers on a verse panel change the Bible text size; on the dictionary
+// Two fingers on a verse panel change the Bible text size; on a commentary, the commentary text size; on the dictionary
 // panel or an open entry they change the dictionary text size. Each is
 // remembered on this phone. Ctrl + mouse wheel (or a trackpad pinch) does the same.
 
 const ZOOMS = {
   bible: { key: 'tbm.zoom.bible', css: '--bible-fs', def: 17, min: 11, max: 42, cur: 17 },
   dict: { key: 'tbm.zoom.dict', css: '--dict-fs', def: 14, min: 10, max: 34, cur: 14 },
+  cmt: { key: 'tbm.zoom.cmt', css: '--cmt-fs', def: 14, min: 9, max: 36, cur: 14 },
   edit: { key: 'tbm.zoom.edit', css: '--edit-fs', def: 17, min: 10, max: 40, cur: 17 },
 };
 
@@ -1198,6 +1199,7 @@ function saveZoom(z) {
 function zoomAt(x, y) {
   const el = document.elementFromPoint(x, y);
   if (!el) return null;
+  if (el.closest('#cmtBody')) return ZOOMS.cmt;
   if (el.closest('#detailsBody, #entryBody, #digEntry')) return ZOOMS.dict;
   if (el.closest('#editBox, #editBox2')) return ZOOMS.edit;
   if (el.closest('#entryModal')) return null;

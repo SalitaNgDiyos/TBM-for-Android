@@ -196,13 +196,17 @@ async function digRenderBibles() {
   head.textContent = r.label;
   body.appendChild(head);
   let first = null, last = null;
-  // Paragraph marks from the Rust side: E000 paragraph, E001 new line, E010-17 indent, E020-27 first-line indent.
+  // Marks from the Rust side: E000 paragraph, E001 new line, E010-17 indent, E020-27 first-line indent,
+  // E030-43 text styles (on/off pairs: Jesus' words, added words, OT quotation, underline, b i u s sup sub),
+  // E044-46 heading (level 1-3) start, E047 heading end.
+  const STYLES = ['fr', 'fi', 'fo', 'fu', 'b', 'i', 'u', 's', 'sup', 'sub'];
   let para = null, pInd = 0, pFirst = 0;
   const style = el => { el.style.paddingLeft = (pInd * 18) + 'px'; el.style.textIndent = (pFirst * 18) + 'px'; };
   for (const [label, text] of verses) {
     const n = parseInt(label, 10);
     const hit = n >= r.v && n <= r.vend;
-    let piece = null, lead = true;
+    let piece = null, lead = true, head = null;
+    const fx = new Set(); // styles open in this verse
     const startPiece = () => {
       if (!para) { para = document.createElement('div'); para.className = 'dpar'; style(para); body.appendChild(para); }
       piece = document.createElement('span');
@@ -211,16 +215,32 @@ async function digRenderBibles() {
       para.appendChild(piece);
       if (hit) { if (!first) first = piece; last = piece; }
     };
-    for (const m of text.matchAll(/([\uE000\uE001\uE010-\uE017\uE020-\uE027])|([^\uE000\uE001\uE010-\uE017\uE020-\uE027]+)/g)) {
+    const put = (host, t) => {
+      if (!fx.size) { host.appendChild(document.createTextNode(t)); return; }
+      const sp = document.createElement('span');
+      sp.className = [...fx].map(k => 'fx-' + k).join(' ');
+      sp.textContent = t;
+      host.appendChild(sp);
+    };
+    for (const m of text.matchAll(/([-])|([^-]+)/g)) {
       if (m[1]) {
         const c = m[1].charCodeAt(0);
         if (c === 0xE000 || c === 0xE001) { para = null; piece = null; pInd = 0; pFirst = 0; }
         else if (c >= 0xE010 && c <= 0xE017) { pInd = c - 0xE010; if (para && !para.textContent.trim()) style(para); else if (para) { para = null; piece = null; } }
-        else { pFirst = c - 0xE020; if (para && !para.textContent.trim()) style(para); else if (para) { para = null; piece = null; } }
+        else if (c >= 0xE020 && c <= 0xE027) { pFirst = c - 0xE020; if (para && !para.textContent.trim()) style(para); else if (para) { para = null; piece = null; } }
+        else if (c >= 0xE030 && c <= 0xE043) { const k = STYLES[(c - 0xE030) >> 1]; if ((c - 0xE030) % 2 === 0) fx.add(k); else fx.delete(k); }
+        else if (c >= 0xE044 && c <= 0xE046) {
+          head = document.createElement('div');
+          head.className = 'dhead h' + (c - 0xE043);
+          body.appendChild(head);
+          para = null; piece = null;
+        } else if (c === 0xE047) { head = null; para = null; piece = null; }
+      } else if (head) {
+        put(head, m[2]);
       } else {
         let t = m[2];
         if (!piece) { t = t.replace(/^\s+/, ''); if (!t) continue; startPiece(); }
-        piece.appendChild(document.createTextNode(t));
+        put(piece, t);
       }
     }
     if (piece) piece.appendChild(document.createTextNode(' '));

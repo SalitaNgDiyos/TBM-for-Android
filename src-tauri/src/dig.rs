@@ -34,38 +34,63 @@ pub fn first(n: u32) -> char {
     char::from_u32(0xE020 + n.min(7)).unwrap_or(LINE)
 }
 
-/// theWord paragraph tags (<CM> <CI> <CL> <PI1> <PF1> ...) to paragraph marks.
+// Inline style marks (on = STYLE + 2k, off = on + 1): 0 <FR> words of Jesus, 1 <FI> added words,
+// 2 <FO> OT quotation, 3 <FU> underline, 4 <b>, 5 <i>, 6 <u>, 7 <s>, 8 <sup>, 9 <sub>.
+// Heading marks: HEAD + level-1 (1-3) opens a heading (<TS> <TS1> <TS2> <TS3>), HEAD_END closes it (<Ts>).
+pub const STYLE: u32 = 0xE030;
+pub const HEAD: u32 = 0xE044;
+pub const HEAD_END: char = '\u{E047}';
+const STYLE_TAGS: [(&str, &str); 10] = [
+    ("FR", "Fr"), ("FI", "Fi"), ("FO", "Fo"), ("FU", "Fu"), ("b", "/b"), ("i", "/i"), ("u", "/u"), ("s", "/s"), ("sup", "/sup"), ("sub", "/sub"),
+];
+
+/// theWord paragraph, heading and text-style tags to marks that the Dig tab draws
+/// (<CM> <CI> <CL> <PI1> <PF1> <TS1>..<Ts> <FR>..<Fr> <FI> <FO> <FU> <b> <i> <u> <s> <sup> <sub> ...).
 fn theword_marks(s: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"<(CM|CI|CL|PI[0-7]?|Pi|PF[0-7]?)>").unwrap());
+    let re = RE.get_or_init(|| {
+        let styles: Vec<String> = STYLE_TAGS.iter().flat_map(|(a, b)| [a.to_string(), b.to_string()]).collect();
+        Regex::new(&format!(r"<(CM|CI|CL|PI[0-7]?|Pi|PF[0-7]?|TS[1-3]?|Ts|{})>", styles.join("|").replace('/', "\\/"))).unwrap()
+    });
     re.replace_all(s, |c: &fancy_regex::Captures| {
         let t = c.get(1).map(|m| m.as_str()).unwrap_or("");
         match t {
             "CM" | "CI" => PARA.to_string(),
             "CL" => LINE.to_string(),
             "Pi" => ind(0).to_string(),
+            "Ts" => HEAD_END.to_string(),
+            _ if t.starts_with("TS") => char::from_u32(HEAD + t[2..].parse::<u32>().unwrap_or(1).clamp(1, 3) - 1).unwrap_or(LINE).to_string(),
             _ if t.starts_with("PI") => ind(t[2..].parse().unwrap_or(1)).to_string(),
-            _ => first(t[2..].parse().unwrap_or(1)).to_string(),
+            _ if t.starts_with("PF") => first(t[2..].parse().unwrap_or(1)).to_string(),
+            _ => STYLE_TAGS
+                .iter()
+                .enumerate()
+                .find_map(|(k, (a, b))| {
+                    if t == *a {
+                        char::from_u32(STYLE + 2 * k as u32)
+                    } else if t == *b {
+                        char::from_u32(STYLE + 2 * k as u32 + 1)
+                    } else {
+                        None
+                    }
+                })
+                .map(|c| c.to_string())
+                .unwrap_or_default(),
         }
     })
     .to_string()
 }
 
 fn is_mark(c: char) -> bool {
-    ('\u{E000}'..='\u{E027}').contains(&c)
+    ('\u{E000}'..='\u{E047}').contains(&c)
 }
 
-/// Verse text as plain words: notes, headings and every tag removed.
-pub fn plain(s: &str) -> String {
-    plain_fmt(s).chars().filter(|c| !is_mark(*c)).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Like `plain`, but the paragraph marks stay in the text.
-pub fn plain_fmt(s: &str) -> String {
+/// Removes every `open ... close` block (a note, a heading); only real tags count
+/// (<RF>, <RF q=a>, <TS1>), not other words that start the same.
+fn drop_blocks(s: &str, pairs: &[(&str, &str)]) -> String {
     let mut t = s.to_string();
-    for (open, close) in [("<RF", "<Rf>"), ("<TS", "<Ts>"), ("<NB", "<Nb>")] {
+    for (open, close) in pairs {
         while let Some(a) = t.find(open) {
-            // only real tags (<RF>, <RF q=a>, <TS1>), not other words that start the same
             let rest = &t[a + open.len()..];
             let ok = rest.chars().next().map_or(false, |c| c == '>' || c == ' ' || c.is_ascii_digit());
             if !ok {
@@ -80,6 +105,17 @@ pub fn plain_fmt(s: &str) -> String {
             }
         }
     }
+    t
+}
+
+/// Verse text as plain words: notes, headings and every tag removed.
+pub fn plain(s: &str) -> String {
+    plain_fmt(&drop_blocks(s, &[("<TS", "<Ts>")])).chars().filter(|c| !is_mark(*c)).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Like `plain`, but the paragraph, heading and style marks stay in the text.
+pub fn plain_fmt(s: &str) -> String {
+    let t = drop_blocks(s, &[("<RF", "<Rf>"), ("<NB", "<Nb>")]);
     let t = import::strip_all_tags(&theword_marks(&t));
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -588,6 +624,22 @@ mod tests {
     }
 
     #[test]
+    fn theword_style_and_heading_tags_become_marks() {
+        let on = |k: u32| char::from_u32(STYLE + 2 * k).unwrap();
+        let off = |k: u32| char::from_u32(STYLE + 2 * k + 1).unwrap();
+        let t = plain_fmt("<TS2>Head<Ts><CM>He said, <FR>Let there be<Fr> <FI>a<Fi> <FO>light<Fo> <b>b</b><i>i</i><u>u</u><s>s</s><sup>p</sup><sub>q</sub><FU>w<Fu>");
+        assert!(t.starts_with(&format!("{}Head{}{}He said, ", char::from_u32(HEAD + 1).unwrap(), HEAD_END, PARA)));
+        assert!(t.contains(&format!("{}Let there be{}", on(0), off(0))));
+        assert!(t.contains(&format!("{}a{}", on(1), off(1))));
+        assert!(t.contains(&format!("{}light{}", on(2), off(2))));
+        assert!(t.contains(&format!("{}w{}", on(3), off(3))));
+        for k in 4..10 {
+            assert!(t.contains(on(k)) && t.contains(off(k)), "style {}", k);
+        }
+        assert_eq!(plain("<FR>Let<Fr> <b>it</b> be"), "Let it be");
+    }
+
+    #[test]
     fn usfx_reads_verses() {
         let mut m = Module { title: "t".into(), chapters: BTreeMap::new() };
         read_usfx(&mut m, r#"<usfx><book id="JHN"><c id="3"/><p><v id="16"/>For God so <w>loved</w> the world<f>note</f>.<ve/><v id="17"/>Not to condemn.<ve/></p></book></usfx>"#);
@@ -621,7 +673,8 @@ mod tests {
         std::fs::write(&nt, format!("{}\nshort.title=TNT\n", lines.join("\n"))).unwrap();
         let m = load(&nt.to_string_lossy()).unwrap();
         assert_eq!(m.title, "TNT");
-        assert_eq!(chapter(&m, 40, 1)[0], ("1".to_string(), "The book of Jesus.".to_string()));
+        // the heading stays as heading marks so the Dig tab can draw it
+        assert_eq!(chapter(&m, 40, 1)[0], ("1".to_string(), format!("{}Head{}The book of Jesus.", char::from_u32(HEAD).unwrap(), HEAD_END)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

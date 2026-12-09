@@ -237,6 +237,33 @@ struct RowState {
     status2: i32,
 }
 
+/// Gives several verses a new text in one go (desktop TProject.ApplyVerseTexts)
+/// and writes one change-log entry. Returns (verses applied, verses changed).
+pub fn apply_verse_texts(
+    conn: &mut Connection,
+    slot: Slot,
+    items: &[(String, String)],
+    keep: bool,
+    category: &str,
+    summary: &str,
+    extra: &str,
+) -> Result<(usize, usize), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let mut ap = Applier::new(&tx, slot, keep);
+    for (id, text) in items {
+        ap.set(&tx, id, text)?;
+    }
+    if ap.touches_links() && ap.changed > 0 {
+        mark_memory_dirty(&tx)?;
+    }
+    if ap.changed > 0 {
+        let details = if extra.is_empty() { ap.details() } else { format!("{}\n{}", extra, ap.details()) };
+        log_project_change(&tx, category, summary, &details)?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok((ap.applied, ap.changed))
+}
+
 /// One verse gets a new text (desktop TCurrentVerseWorkspace.SetCurrentVerseText).
 /// `keep` = "keep the associations". Returns true when anything changed.
 fn set_verse_text(

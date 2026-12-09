@@ -864,7 +864,7 @@ function switchTab(name) {
     $('tab' + p).classList.toggle('hidden', p.toLowerCase() !== name);
   });
   $('dock').classList.toggle('hidden', name !== 'work' || !state.project);
-  $('detailsDock').classList.toggle('hidden', !(state.dual && name === 'work' && state.project));
+  $('detailsDock').classList.toggle('hidden', !(detailsInDock() && name === 'work' && state.project));
   if (name === 'chapter') guarded(refreshChapterView);
 }
 
@@ -884,6 +884,25 @@ async function loadPanelOrder() {
   try { raw = await invoke('get_panel_order'); } catch (_) {}
   const l = String(raw).split(',').map(Number);
   panelOrder.list = l.length === 4 && [0, 1, 2, 3].every(n => l.includes(n)) ? l : [0, 1, 2, 3];
+}
+
+// ---- where the word details sit (movable like a panel) ----
+// "auto": under the Work Text, or in the bar at the bottom when both Work Texts
+// are on screen. "dock": always the bottom bar. "after:N": under the panel of slot N.
+const detailsPos = { v: 'auto' };
+async function loadDetailsPos() {
+  try { detailsPos.v = await invoke('get_details_pos'); } catch (_) { detailsPos.v = 'auto'; }
+}
+function detailsAfter() {
+  const m = /^after:(\d)$/.exec(detailsPos.v);
+  if (!m) return null;
+  const hit = cardSlots().find(c => c[1] === Number(m[1]) && !c[0].classList.contains('hidden'));
+  return hit ? hit[0] : null;
+}
+function detailsInDock() {
+  if (detailsPos.v === 'dock') return true;
+  if (/^after:/.test(detailsPos.v) && detailsAfter()) return false;
+  return state.dual;
 }
 
 // The slot each card on the Link tab stands for.
@@ -910,12 +929,22 @@ function placePanels() {
     anchor = el;
   }
   const details = $('detailsCard');
-  if (state.dual) $('detailsDock').appendChild(details);
-  else tab.insertBefore(details, $('workCard').nextSibling);
+  const after = detailsAfter();
+  if (detailsInDock()) $('detailsDock').appendChild(details);
+  else tab.insertBefore(details, (after || $('workCard')).nextSibling);
   addGrips();
 }
 
 function addGrips() {
+  const dc = $('detailsCard');
+  if (!dc.querySelector(':scope > .grip')) {
+    const g = document.createElement('span');
+    g.className = 'grip details-grip';
+    g.textContent = '≡';
+    g.title = 'Drag under a panel, or to the bottom bar';
+    g.addEventListener('pointerdown', detailsGripDown);
+    dc.insertBefore(g, dc.firstChild);
+  }
   for (const [el] of cardSlots()) {
     if (el.querySelector(':scope > .card-head > .grip')) continue;
     const head = el.querySelector(':scope > .card-head');
@@ -985,6 +1014,62 @@ function gripUp() {
   }
 }
 
+// Dragging the word details: drop it under any panel, or low on the screen to
+// put it back in the bottom bar.
+function detailsGripDown(e) {
+  if (!panelOrder.rearrange) return;
+  e.preventDefault();
+  panelOrder.drag = { details: true, moved: false };
+  e.currentTarget.setPointerCapture(e.pointerId);
+  $('detailsCard').classList.add('dragging');
+  window.addEventListener('pointermove', detailsGripMove);
+  window.addEventListener('pointerup', detailsGripUp);
+  window.addEventListener('pointercancel', detailsGripUp);
+}
+
+function detailsGripMove(e) {
+  const d = panelOrder.drag;
+  if (!d || !d.details) return;
+  const low = e.clientY > window.innerHeight - 110;
+  let want = detailsPos.v;
+  if (low) want = 'dock';
+  else {
+    const over = cardSlots().find(([el]) => {
+      if (el.classList.contains('hidden')) return false;
+      const r = el.getBoundingClientRect();
+      return e.clientY >= r.top && e.clientY <= r.bottom;
+    });
+    if (over) want = 'after:' + over[1];
+  }
+  if (want === detailsPos.v) return;
+  detailsPos.v = want;
+  d.moved = true;
+  placePanels();
+  applyDetailsVisibility();
+  $('detailsCard').classList.add('dragging');
+}
+
+function applyDetailsVisibility() {
+  $('detailsDock').classList.toggle('hidden', !(detailsInDock() && !$('tabWork').classList.contains('hidden')));
+  const h = detailsInDock() ? $('detailsDock').getBoundingClientRect().height : 0;
+  document.documentElement.style.setProperty('--dock-h', h + 'px');
+}
+
+function detailsGripUp() {
+  const d = panelOrder.drag;
+  window.removeEventListener('pointermove', detailsGripMove);
+  window.removeEventListener('pointerup', detailsGripUp);
+  window.removeEventListener('pointercancel', detailsGripUp);
+  $('detailsCard').classList.remove('dragging');
+  panelOrder.drag = null;
+  if (d && d.moved) {
+    guarded(async () => {
+      await invoke('set_details_pos', { pos: detailsPos.v });
+      toast('Word details position saved to project.');
+    });
+  }
+}
+
 // One Work Text, or both stacked (Work Text 1 above Work Text 2) with the
 // word details in a bar at the bottom of the screen.
 function applyLayout() {
@@ -995,10 +1080,10 @@ function applyLayout() {
   $('workDots').classList.toggle('hidden', !state.dual);
   $('statusDots').classList.toggle('hidden', state.dual);
   placePanels();
-  $('detailsDock').classList.toggle('hidden', !(state.dual && !$('tabWork').classList.contains('hidden')));
+  $('detailsDock').classList.toggle('hidden', !(detailsInDock() && !$('tabWork').classList.contains('hidden')));
   if (!state.dual) { state.mark2 = new Set(); closeEdit2(); }
   requestAnimationFrame(() => {
-    const h = state.dual ? $('detailsDock').getBoundingClientRect().height : 0;
+    const h = detailsInDock() ? $('detailsDock').getBoundingClientRect().height : 0;
     document.documentElement.style.setProperty('--dock-h', h + 'px');
   });
 }
@@ -1015,6 +1100,7 @@ async function onProjectLoaded(summary) {
   $('work2Words').classList.remove('hidden');
   $('emptyState').classList.add('hidden');
   await loadPanelOrder();
+  await loadDetailsPos();
   setRearrange(false);
   applyLayout();
   renderStatusDots();

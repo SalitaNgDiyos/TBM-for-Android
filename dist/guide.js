@@ -48,7 +48,18 @@
       'Menu → Rearrange Bible panels puts a grip (≡) on every panel of the Link tab.',
       'Drag a grip onto another panel and the two swap places at once. Tap Done when the order suits you.',
       'The order is saved in the project (the same setting the PC uses), so it shows on the PC too.',
+      'Word details has a grip too: drag it under any panel, or low on the screen to put it back in the bottom bar. Its place is saved in the project.',
     ], show: { sel: '#btnRearrange', text: 'Start rearranging here.' } },
+    { id: 'find', title: 'Find & Replace, Go to verse', body: [
+      'Menu → Find & Replace (or Ctrl+F; Ctrl+H opens the Replace tab). Look in the Work Text, Source, the references, Comments, all texts, or only the unassociated words. Choose Normal, Extended (\\n \\t \\xHH) or Regular expression mode, Match case, Whole words and Wrap around.',
+      'Find next and Find prev jump to the verse; a small bar at the bottom steps through the results. Find all lists every verse.',
+      'Replace changes one verse, Replace all changes every match (a copy of the project is saved first). Keep word links keeps the links on words that stay. Undo and Redo bring the old texts back.',
+      'Menu → Go to verse (or Ctrl+G, or Type a reference inside the verse picker): type jn 3 16, 1co 13:4, ps 23, 3 16 (this book) or :16 (this chapter). English, Tagalog and the project\'s own book names work.',
+    ], show: { sel: '#btnFind', text: 'Find & Replace is here.' } },
+    { id: 'changelog', title: 'Project change log', body: [
+      'Menu → Project change log shows what was changed in the project: texts edited, replaced, imported, links and status. Search it, filter by category, tap an entry to see the lines that changed.',
+      'Add note writes your own line into the log. Copy puts the entry (or the filtered list) on the clipboard. Export saves a text report or a CSV file.',
+    ], show: { sel: '#btnChangeLog', text: 'The change log is here.' } },
     { id: 'tabs', title: 'Link, Chapter and Notes', body: [
       'Link: the working screen (Source, Work Text, Word details and the third panel; the third panel shows either reference text).',
       'Chapter: the whole chapter in the panel you choose, with the current verse marked. Tap a verse to go there.',

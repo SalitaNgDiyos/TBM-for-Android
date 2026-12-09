@@ -85,10 +85,10 @@
       'Menu → Work Texts shown: 2 puts both on screen: Source, then Work Text 1, then Work Text 2, with the word details in a bar at the bottom of the screen. Your choice is kept on this phone.',
       'With both on screen, choose a Source word, then tap words in either Work Text (or in both) and tap Confirm: each link is saved to the Work Text whose words you tapped. Unlink removes the Source word\'s links in both.',
       'Each Work Text has its own status circles and its own Edit button.',
-      'The GitHub settings, Commit Current Book and Publish belong to each Work Text, as on the PC: in Menu → GitHub Book Code Commit, choose "Settings of Work Text 1" or "Work Text 2" first.',
-    ], show: { sel: '#btnMenu', text: 'Open the Menu: Work Texts shown and Switch to Work Text are under Open project and Theme.' } },
-    { id: 'texts', title: 'Project settings → Texts (replace text, add Bible books)', body: [
-      'Menu → Project settings → Texts… is the PC\'s Texts tab. Choose a text at the top: Source, Work Text (1 / 2), Reference 1 or Reference 2.',
+      'The GitHub settings, Commit Current Book and Publish belong to each Work Text, as on the PC: in Menu → GitHub settings, choose "Settings of Work Text 1" or "Work Text 2" first.',
+    ], show: { sel: '#btnMenu', text: 'Open the Menu: Work Texts and Switch to Work Text are under View.' } },
+    { id: 'texts', title: 'Texts & books (replace text, add Bible books)', body: [
+      'Menu → Texts & books is the PC\'s Texts tab. Choose a text at the top: Source, Work Text (1 / 2), Reference 1 or Reference 2.',
       'Short title: the name shown beside the panel name (for example "Work Text - AMB"). Type it and tap Apply.',
       'Replace text…: the whole text, or chosen books, chapters or verses. For the whole text, if the text has word links you are asked whether to keep the links of the words that stay the same.',
       'Add Bible books…: adds books the text does not have yet. Books it already has are greyed out. Adding New Testament books to an Old Testament project (or the other way round) makes it a whole-Bible project, after you agree.',
@@ -97,17 +97,17 @@
       'Clear text empties the whole text (and its word links).',
       'Before every change here, a copy of the project is kept on the phone (the three newest copies).',
       'Word documents, MySword, USFX and SWORD files are not read on the phone yet: use the PC for those.',
-    ], show: { sel: '#btnMenu', text: 'Open the Menu: Project settings → Texts is the first button under Save.' } },
+    ], show: { sel: '#btnMenu', text: 'Open the Menu: Texts & books is under Project.' } },
     { id: 'publish', title: 'Publish to GitHub (theWord module and USFM zip)', body: [
       'Menu → Publish to GitHub… does what Project → Publish to GitHub does on the PC: it builds the whole project as tagged text in KJV verse order and puts the files on a GitHub release.',
-      'It uses the repository and token you saved under Menu → GitHub Book Code Commit.',
+      'It uses the repository and token you saved under Menu → GitHub settings.',
       'Tick the files you want: the theWord module (.ot / .nt / .ont) and the USFM zip. The names follow the "File name" box, as on the PC.',
       'Release tag: leave it empty to use the latest release, or type a tag. With Update release on, files of the same name on the release are replaced, so the PC and the phone fill the same release.',
       'Publishing builds about 30,000 verses and uploads the files, so give it a minute and keep the app open. The log under the button shows each step.',
-    ], show: { sel: '#btnMenu', text: 'Open the Menu, then tap Publish to GitHub… (below the GitHub settings).' } },
+    ], show: { sel: '#btnMenu', text: 'Open the Menu, then tap Publish to GitHub (under Project). The repository is set in GitHub settings.' } },
     { id: 'about', title: 'About The Bible Maker', body: [
       'Menu → About shows the version, the author, the credits, the licence (AGPL-3.0-or-later) and where the source code lives.',
-    ], show: { sel: '#btnMenu', text: 'Open the Menu, then tap About (next to the User Guide).' } },
+    ], show: { sel: '#btnMenu', text: 'Open the Menu, then tap About (bottom left).' } },
     { id: 'update', title: 'Updating the app', body: [
       'At every start the app checks for a newer version. If there is one it shows what\'s new and asks first.',
       'Tap Download and install, then confirm in Android\'s installer. The first time, Android asks you to allow installs from TBM.',

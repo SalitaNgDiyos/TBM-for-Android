@@ -276,7 +276,7 @@ function render() {
     (state.linkMode && state.mark.has(idx) ? ' marked' : '') +
     (idx === focusOf('dst') ? ' selected' : '') +
     (dstHi.has(idx) ? ' paired-hi' : ''),
-  onTapWork, state.dual ? null : onHoldWork);
+  onTapWork, idx => onHoldWork(idx, false));
 
   if (state.dual) {
     renderVerse($('work2Words'), state.dst2Syn, (idx, s) =>
@@ -284,7 +284,7 @@ function render() {
       (state.linkMode && state.mark2.has(idx) ? ' marked' : '') +
       (idx === focusOf('dst2') ? ' selected' : '') +
       (dst2Hi.has(idx) ? ' paired-hi' : ''),
-    onTapWork2, null);
+    onTapWork2, idx => onHoldWork(idx, true));
   }
 
   const work2 = !state.dual && state.verse && state.verse.work2_enabled && state.thirdChoice === 'ref1';
@@ -313,7 +313,9 @@ function render() {
         ? `Tap more Source words or the ${target}, then Confirm`
         : state.sel.size
           ? (state.dual ? `Tap the ${target}, then Confirm` : 'Tap the Work Text words, then Confirm (or hold one)')
-          : 'Tap a Source word';
+          : (state.mark.size || state.mark2.size)
+            ? 'Now tap the Source word'
+            : 'Tap a Source word, or a Work Text word first';
 }
 
 function selectionForDetails() {
@@ -440,6 +442,7 @@ function autoSelect(after) {
   state.mark = dstLinkedTo(state.sel);
   state.mark2 = state.dual ? dstLinkedTo(state.sel, state.pairs2) : new Set();
   state.done = next < 0;
+  state.autoSel = next >= 0;   // chosen by the app, not by a tap
 }
 
 async function onTapSource(idx) {
@@ -449,6 +452,7 @@ async function onTapSource(idx) {
     return;
   }
   state.done = false;
+  state.autoSel = false;
   // One tap per word: tapping adds a Source word to the selection, tapping it again removes it.
   const one = new Set([idx]);
   if (state.sel.has(idx)) {
@@ -467,19 +471,28 @@ async function onTapSource(idx) {
   refresh();
 }
 
+// Tapping a Work Text word first (Associate on) is allowed: the Source word chosen
+// by the app is dropped, so the next Source word you tap is the one that gets linked.
+function startWorkFirst() {
+  if (state.autoSel) {
+    state.sel = new Set();
+    state.mark = new Set();
+    state.mark2 = new Set();
+    state.autoSel = false;
+    state.done = false;
+  }
+}
+
 async function onTapWork(idx) {
   if (!state.linkMode) {
     state.focus = { side: 'dst', idx };
     refresh();
     return;
   }
-  if (!state.sel.size) {
-    toast('Choose a Source word first');
-    return;
-  }
+  startWorkFirst();
   if (state.mark.has(idx)) state.mark.delete(idx);
   else state.mark.add(idx);
-  render();
+  refresh();
 }
 
 // A word of the other Work Text (both on screen): its own marks and links.
@@ -489,27 +502,26 @@ async function onTapWork2(idx) {
     refresh();
     return;
   }
-  if (!state.sel.size) {
-    toast('Choose a Source word first');
-    return;
-  }
+  startWorkFirst();
   if (state.mark2.has(idx)) state.mark2.delete(idx);
   else state.mark2.add(idx);
-  render();
+  refresh();
 }
 
-// Tap and hold a Work Text word = tap it and Confirm (one Work Text on screen).
-async function onHoldWork(idx) {
-  if (state.dual) return;
+// Tap and hold a Work Text word = add it to the marked words and Confirm
+// (several Source and Work Text words may already be selected; works in either Work Text).
+async function onHoldWork(idx, other) {
   if (!state.linkMode) {
-    await onTapWork(idx);
+    await (other ? onTapWork2(idx) : onTapWork(idx));
     return;
   }
+  startWorkFirst();
+  (other ? state.mark2 : state.mark).add(idx);
   if (!state.sel.size) {
-    toast('Choose a Source word first');
+    toast('Now tap the Source word');
+    refresh();
     return;
   }
-  state.mark.add(idx);
   if (navigator.vibrate) { try { navigator.vibrate(15); } catch (_) {} }
   await confirmLink();
 }
@@ -607,9 +619,20 @@ $('btnClearSel').onclick = () => {
 };
 
 $('chkLinkMode').onchange = () => {
+  const f = state.focus;
   state.linkMode = $('chkLinkMode').checked;
   state.focus = null;
-  if (state.linkMode && state.verse) autoSelect(-1);
+  if (state.linkMode && state.verse && f) {
+    // The word tapped before turning Associate on stays selected; no jump to the next word until Confirm.
+    state.sel = new Set(); state.mark = new Set(); state.mark2 = new Set();
+    state.phrase = false; state.done = false; state.autoSel = false;
+    if (f.side === 'src') {
+      state.sel.add(f.idx);
+      state.mark = dstLinkedTo(state.sel);
+      state.mark2 = state.dual ? dstLinkedTo(state.sel, state.pairs2) : new Set();
+    } else if (f.side === 'dst') state.mark.add(f.idx);
+    else state.mark2.add(f.idx);
+  } else if (state.linkMode && state.verse) autoSelect(-1);
   else { state.sel = new Set(); state.mark = new Set(); state.mark2 = new Set(); state.phrase = false; state.done = false; }
   refresh();
 };

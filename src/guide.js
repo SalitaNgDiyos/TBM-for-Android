@@ -52,8 +52,8 @@
     ], show: { sel: '#btnRearrange', text: 'Start rearranging here.' } },
     { id: 'dig', title: 'Dig: dictionary and reference Bibles', body: [
       'Select a Source word on the Link tab, then open Dig. The upper part shows its dictionary entry (the one Menu → Dictionaries uses). With several Strong\'s numbers on the word, tap the number you want.',
-      'Verse references in the entry are live: tap one and the three Bible panels below show that chapter with the verse marked.',
-      'Each panel has Select Bible. Pick a text of the project (Source, Work Text, Reference 1 or 2) or a Bible file from the phone: theWord (.ont .ot .nt), e-Sword (.bblx .bbli .bbl), USFM or USFX (including the deuterocanon books), also zipped or .gz. The files are only read, nothing is imported into the project, and each panel remembers its choice.',
+      'Pinch on the entry to change its text size. Verse references in the entry are live: tap one and the Bible below shows that chapter with the verse marked, in the middle of the panel.',
+      'The reference Bibles are in three tabs; each tab has Select Bible. Pick a text of the project (Source, Work Text, Reference 1 or 2) or a Bible file from the phone: theWord (.ont .ot .nt), e-Sword (.bblx .bbli .bbl), USFM or USFX (including the deuterocanon books), also zipped or .gz. The files are only read, nothing is imported into the project, and each tab remembers its choice.',
     ], show: { sel: '.tab[data-tab=dig]', text: 'Dig is here.' } },
     { id: 'find', title: 'Find & Replace, Go to verse', body: [
       'Menu → Find & Replace (or Ctrl+F; Ctrl+H opens the Replace tab). Look in the Work Text, Source, the references, Comments, all texts, or only the unassociated words. Choose Normal, Extended (\\n \\t \\xHH) or Regular expression mode, Match case, Whole words and Wrap around.',

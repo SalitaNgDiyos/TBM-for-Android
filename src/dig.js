@@ -5,7 +5,7 @@
 // references) above three reference Bible panels. Loaded after app.js and tools.js.
 'use strict';
 
-const dig = { num: null, shownNum: null, ref: null, sel: [null, null, null], titles: {}, pickFor: 0, chips: [], word: '' };
+const dig = { num: null, shownNum: null, ref: null, sel: [null, null, null], tab: 0, titles: {}, pickFor: 0, chips: [], word: '' };
 const REF_RE = /((?:[1-4]\s?)?[A-Za-z][A-Za-z]{1,11})\.?\s+(\d{1,3}):(\d{1,3})(?:[-–](\d{1,3}))?/g;
 
 function digLoadSel() {
@@ -14,6 +14,7 @@ function digLoadSel() {
     if (Array.isArray(l) && l.length === 3) dig.sel = l;
   } catch (_) {}
 }
+function digLoadTab() { try { const t = parseInt(localStorage.getItem('tbm.digTab'), 10); if (t >= 0 && t <= 2) dig.tab = t; } catch (_) {} }
 function digSaveSel() { try { localStorage.setItem('tbm.digSel', JSON.stringify(dig.sel)); } catch (_) {} }
 function digRecent() { try { return JSON.parse(localStorage.getItem('tbm.digFiles') || '[]'); } catch (_) { return []; } }
 function digRememberFile(f) {
@@ -116,16 +117,28 @@ async function digShowEntry() {
   }
 }
 
-// ---- the three Bible panels ----
+// ---- the three reference Bibles, in tabs ----
 function digBuildPanels() {
   const host = $('digBibles');
   if (host.children.length) return;
+  const card = document.createElement('div');
+  card.className = 'card dig-bible';
+  card.innerHTML = '<div class="seg dig-tabs" id="digTabs"></div>' +
+    '<div class="card-head"><span class="label" id="digLabel">Bible 1</span><button class="small-btn" id="digSel">Select Bible</button></div>' +
+    '<div class="dig-body word-flow" id="digBody"></div>';
+  host.appendChild(card);
+  $('digSel').onclick = () => digOpenPick(dig.tab);
+}
+
+function digDrawTabs() {
+  const box = $('digTabs');
+  box.innerHTML = '';
   for (let i = 0; i < 3; i++) {
-    const card = document.createElement('div');
-    card.className = 'card dig-bible';
-    card.innerHTML = `<div class="card-head"><span class="label" id="digLabel${i}">Bible ${i + 1}</span><button class="small-btn" id="digSel${i}">Select Bible</button></div><div class="dig-body word-flow" id="digBody${i}"></div>`;
-    host.appendChild(card);
-    $('digSel' + i).onclick = () => digOpenPick(i);
+    const b = document.createElement('button');
+    b.className = 'small-btn' + (i === dig.tab ? ' on' : '');
+    b.textContent = dig.sel[i] ? digNameOf(dig.sel[i]) : `Bible ${i + 1}`;
+    b.onclick = () => { dig.tab = i; try { localStorage.setItem('tbm.digTab', String(i)); } catch (_) {} guarded(digRenderBibles); };
+    box.appendChild(b);
   }
 }
 
@@ -146,44 +159,46 @@ function digNameOf(sel) {
   return sel.kind === 'project' ? digProjectName(sel.scope) : sel.title || sel.name || 'Bible';
 }
 
-async function digRenderPanel(i) {
-  const sel = dig.sel[i], body = $('digBody' + i);
-  $('digLabel' + i).textContent = sel ? digNameOf(sel) : `Bible ${i + 1}`;
-  $('digSel' + i).textContent = sel ? 'Change' : 'Select Bible';
-  if (!sel) { body.innerHTML = '<span class="muted">Select a Bible for this panel.</span>'; return; }
+// The chapter of the tapped reference in the open tab, the verse in the middle.
+async function digRenderBibles() {
+  digBuildPanels();
+  digDrawTabs();
+  const i = dig.tab, sel = dig.sel[i], body = $('digBody');
+  $('digLabel').textContent = sel ? digNameOf(sel) : `Bible ${i + 1}`;
+  $('digSel').textContent = sel ? 'Change' : 'Select Bible';
+  if (!sel) { body.innerHTML = '<span class="muted">Select a Bible for this tab.</span>'; return; }
   if (!dig.ref) { body.innerHTML = '<span class="muted">Tap a verse reference in the dictionary entry.</span>'; return; }
   const r = dig.ref;
   let verses;
   try { verses = await invoke('dig_chapter', { source: digSourceOf(sel), book: r.book, chapter: r.chap }); }
   catch (e) { body.textContent = String(e); return; }
-  if (dig.ref !== r) return; // another reference was tapped meanwhile
+  if (dig.ref !== r || dig.tab !== i) return; // another reference or tab meanwhile
   body.innerHTML = '';
   if (!verses.length) { body.innerHTML = `<span class="muted">${esc(r.label)} is not in this Bible.</span>`; return; }
   const head = document.createElement('div');
   head.className = 'dig-ref';
   head.textContent = r.label;
   body.appendChild(head);
-  let first = null;
+  let first = null, last = null;
   for (const [label, text] of verses) {
     const n = parseInt(label, 10);
     const sp = document.createElement('span');
     sp.className = 'dv' + (n >= r.v && n <= r.vend ? ' hit' : '');
     sp.innerHTML = `<sup>${esc(label)}</sup> ${esc(text)} `;
     body.appendChild(sp);
-    if (!first && sp.classList.contains('hit')) first = sp;
+    if (sp.classList.contains('hit')) { if (!first) first = sp; last = sp; }
   }
-  if (first) body.scrollTop = Math.max(0, first.offsetTop - body.offsetTop - 22);
-}
-
-async function digRenderBibles() {
-  digBuildPanels();
-  await Promise.all([0, 1, 2].map(digRenderPanel));
+  if (first) {
+    const br = body.getBoundingClientRect(), fr = first.getBoundingClientRect(), lr = last.getBoundingClientRect();
+    const mid = (fr.top + lr.bottom) / 2 - br.top + body.scrollTop;
+    body.scrollTop = Math.max(0, mid - body.clientHeight / 2);
+  }
 }
 
 // ---- Select Bible ----
 function digOpenPick(i) {
   dig.pickFor = i;
-  $('digPickTitle').textContent = `Select Bible for panel ${i + 1}`;
+  $('digPickTitle').textContent = `Select Bible for tab ${i + 1}`;
   const list = $('digPickList');
   list.innerHTML = '';
   const add = (label, fn, cur) => {
@@ -194,7 +209,7 @@ function digOpenPick(i) {
     list.appendChild(b);
   };
   const cur = dig.sel[i];
-  const set = sel => { dig.sel[i] = sel; digSaveSel(); $('digPickModal').classList.add('hidden'); return digRenderPanel(i); };
+  const set = sel => { dig.sel[i] = sel; digSaveSel(); $('digPickModal').classList.add('hidden'); return digRenderBibles(); };
   const v = state.verse;
   const scopes = ['source', 'work'];
   if (v && (v.work2_enabled || v.ref1)) scopes.push('ref1');
@@ -221,6 +236,7 @@ $('btnCloseDigPick').onclick = () => $('digPickModal').classList.add('hidden');
 // Opening the tab: the entry follows the selected Source word.
 window.digShow = async function () {
   digLoadSel();
+  digLoadTab();
   digBuildPanels();
   await digShowEntry();
   await digRenderBibles();

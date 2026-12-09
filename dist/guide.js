@@ -37,6 +37,17 @@
       'Tap the dictionary line to open the full entry, laid out as on the PC.',
       'Choose the dictionaries in Menu → Dictionaries. A .dct.twm file is read where it is on the phone, with no copy.',
     ], show: { sel: '#detailsBody', text: 'Word details appear here when you tap a word.' } },
+    { id: 'memory', title: 'Past translations (association memory)', body: [
+      'Under Word details, "Past translations" lists how the selected Source word was translated before in this project, most used first, with the number of times (the desktop\'s Translation Memory).',
+      'Select (the default): tap a translation and its words are marked in the Work Text (Associate turns on with that Source word); tap Confirm to link them.',
+      'Replace: highlight the Work Text word or words first (or let the app use the words already linked to the Source word), then tap a translation: those words are replaced by it and linked to the Source word. Other links stay on their words.',
+      'A green "+N linked" count comes from linked projects (next topic).',
+    ], show: { sel: '#detailsCard', text: 'Past translations are under Word details.' } },
+    { id: 'linkedmem', title: 'Linked association memory', body: [
+      'Menu → Linked association memory attaches other .tbm or .bib projects on the phone (for example the AMB New Testament while you work on the Old Testament). Their links are added to the past translations, shown in green.',
+      'The files are only read, never changed, and they are read where they are, so links saved in them later show up by themselves. Each row says how many links it remembers; ▲ ▼ change the order, Remove takes it off.',
+      'The list is kept in the project for this phone. The PC keeps its own list of files on the computer; the screen tells you which ones it has.',
+    ], show: { sel: '#btnMenu', text: 'Open the Menu, then Linked association memory.' } },
     { id: 'zoom', title: 'Pinch to zoom', body: [
       'Pinch two fingers on a verse panel to change the Bible text size.',
       'Pinch on Word details or an open dictionary entry to change the dictionary text size, morph codes included.',
@@ -56,6 +67,8 @@
       'Select a Source word on the Link tab, then open Dig. The upper part shows its dictionary entry (the one Menu → Dictionaries uses). With several Strong\'s numbers on the word, tap the number you want.',
       'Pinch on the entry to change its text size. Verse references in the entry are live: tap one and the Bible below shows that chapter with the verse marked, in the middle of the panel.',
       'The reference Bibles are in three tabs; each tab has Select Bible. Pick a text of the project (Source, Work Text, Reference 1 or 2) or a Bible file from the phone: theWord (.ont .ot .nt), e-Sword (.bblx .bbli .bbl), USFM or USFX (including the deuterocanon books), also zipped or .gz. The files are only read, nothing is imported into the project, and each tab remembers its choice.',
+      'Tap the title of the dictionary entry (▾) to fold it away and give the Bibles and commentaries more room; tap it again to open it. The phone remembers it.',
+      'Commentaries: under the Bibles, "+ Add" chooses a theWord commentary (.cmt.twm, also zipped or .gz). Up to seven are kept, each in its own tab; Remove takes the open one off. A commentary shows its notes on the verse you tapped in Dig, else on the verse open on the Link tab: verse notes first, then notes on a passage, then on the chapter. Verse references in a note are live too.',
       'Paragraphs and indents of the chosen Bible (new paragraphs, poetry lines, indented lines) are shown as in the original; a Bible without such marks stays one flowing paragraph.',
     ], show: { sel: '.tab[data-tab=dig]', text: 'Dig is here.' } },
     { id: 'find', title: 'Find & Replace, Go to verse', body: [

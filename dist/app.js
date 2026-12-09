@@ -420,6 +420,7 @@ $('btnCloseEntry').onclick = () => $('entryModal').classList.add('hidden');
 function refresh() {
   render();
   guarded(showDetails);
+  if (window.memShow) guarded(window.memShow);
 }
 
 // ---- association -------------------------------------------------------------
@@ -1138,6 +1139,7 @@ async function onProjectLoaded(summary) {
   applyLayout();
   renderStatusDots();
   switchTab('work');
+  if (window.memOnProject) await window.memOnProject();
   await loadVerse(summary.initial_ref);
   toast(summary.backup_note ? summary.backup_note : `Opened ${summary.name}`, summary.backup_note ? 9000 : 0);
 }

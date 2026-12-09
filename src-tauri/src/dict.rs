@@ -209,6 +209,16 @@ fn topic_id(conn: &Connection, subject: &str) -> Option<i64> {
     .flatten()
 }
 
+/// A column stored as a blob or as text (modules written by other tools use either).
+fn bytes_of(r: &rusqlite::Row) -> rusqlite::Result<Vec<u8>> {
+    use rusqlite::types::ValueRef;
+    Ok(match r.get_ref(0)? {
+        ValueRef::Blob(b) => b.to_vec(),
+        ValueRef::Text(t) => t.to_vec(),
+        _ => Vec::new(),
+    })
+}
+
 /// Plain text of a topic, one line per paragraph, without the RTF font-table
 /// residue some entries start with.
 pub fn topic_text(conn: &Connection, id: i64) -> String {
@@ -224,7 +234,7 @@ pub fn topic_text(conn: &Connection, id: i64) -> String {
         }
         _ => {
             let rtf: Option<Vec<u8>> = conn
-                .query_row("SELECT data FROM content WHERE topic_id = ?1", params![id], |r| r.get(0))
+                .query_row("SELECT data FROM content WHERE topic_id = ?1", params![id], |r| bytes_of(r))
                 .optional()
                 .ok()
                 .flatten();
@@ -615,7 +625,7 @@ pub fn rtf_paragraphs(rtf: &str) -> Vec<DictPara> {
 /// A topic with its layout; plain lines when the entry holds no RTF.
 pub fn topic_paragraphs(conn: &Connection, id: i64) -> Vec<DictPara> {
     let rtf: Option<Vec<u8>> = conn
-        .query_row("SELECT data FROM content WHERE topic_id = ?1", params![id], |r| r.get(0))
+        .query_row("SELECT data FROM content WHERE topic_id = ?1", params![id], |r| bytes_of(r))
         .optional()
         .ok()
         .flatten();

@@ -5,6 +5,7 @@ mod dict;
 mod dig;
 mod find;
 mod import;
+mod memory;
 mod publish;
 mod tbm;
 mod texts;
@@ -370,6 +371,210 @@ fn dig_chapter(state: State<AppState>, source: String, book: i32, chapter: i32) 
     }
     let m = dig::load(&source)?;
     Ok(dig::chapter(&m, book, chapter))
+}
+
+// ---- Association memory and linked association memory (desktop: Translation
+// Memory panel, Project -> Linked Association Memory) ----
+
+const KEY_LINKED_MEMORY_PHONE: &str = "mobile.association.memory.linked_projects";
+const KEY_LINKED_MEMORY_PC: &str = "association.memory.linked_projects";
+
+#[derive(Serialize)]
+struct LinkedEntry {
+    name: String,
+    path: String,
+    source: String,
+}
+
+#[derive(Serialize)]
+struct LinkedList {
+    items: Vec<LinkedEntry>,
+    /// The PC's own list (paths on the computer, not readable on the phone).
+    pc: Vec<String>,
+}
+
+#[tauri::command(async)]
+fn linked_memory_list(state: State<AppState>) -> Result<LinkedList, String> {
+    let conn = open_conn(&state)?;
+    let items = memory::parse_list(&read_info(&conn, KEY_LINKED_MEMORY_PHONE))
+        .into_iter()
+        .map(|(name, path, source)| LinkedEntry { name, path, source })
+        .collect();
+    let pc = read_info(&conn, KEY_LINKED_MEMORY_PC).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    Ok(LinkedList { items, pc })
+}
+
+#[tauri::command(async)]
+fn linked_memory_save(state: State<AppState>, items: Vec<(String, String, String)>) -> Result<(), String> {
+    let conn = open_conn(&state)?;
+    let old = memory::parse_list(&read_info(&conn, KEY_LINKED_MEMORY_PHONE));
+    for (_, p, _) in &old {
+        if !items.iter().any(|(_, q, _)| q == p) {
+            memory::forget(Path::new(p));
+        }
+    }
+    write_info(&conn, KEY_LINKED_MEMORY_PHONE, &memory::join_list(&items))?;
+    let names: Vec<String> = items.iter().map(|(n, _, _)| n.clone()).collect();
+    if names.is_empty() {
+        texts::log_project_change(&conn, "Settings", "Cleared linked association memory projects on Android", "")
+    } else {
+        texts::log_project_change(
+            &conn,
+            "Settings",
+            &format!("Updated linked association memory on Android ({} project(s))", names.len()),
+            &names.join("\n"),
+        )
+    }
+}
+
+#[derive(Serialize)]
+struct LinkedCheck {
+    ok: bool,
+    pairs: u32,
+    error: String,
+}
+
+/// Reads a project to be linked and tells how many links it remembers.
+#[tauri::command(async)]
+fn linked_memory_check(state: State<AppState>, path: String) -> Result<LinkedCheck, String> {
+    let p = PathBuf::from(&path);
+    if let Ok(cur) = current_path(&state) {
+        if fs::canonicalize(&cur).ok() == fs::canonicalize(&p).ok() && fs::canonicalize(&p).is_ok() {
+            return Ok(LinkedCheck { ok: false, pairs: 0, error: "This is the project that is open; it cannot be linked to itself.".into() });
+        }
+    }
+    Ok(match memory::index_for(&p) {
+        Ok(i) => LinkedCheck { ok: true, pairs: i.pairs, error: String::new() },
+        Err(e) => LinkedCheck { ok: false, pairs: 0, error: e },
+    })
+}
+
+#[derive(Serialize)]
+struct Suggestions {
+    alternatives: Vec<memory::Alternative>,
+    own_pairs: u32,
+}
+
+/// Past translations of a Source word (`key`: desktop GetSuggestionKey(plStrong)),
+/// from this project and the linked projects (`linked`: readable paths).
+#[tauri::command(async)]
+fn memory_suggestions(state: State<AppState>, key: String, linked: Vec<String>) -> Result<Suggestions, String> {
+    let own = memory::index_for(&current_path(&state)?)?;
+    let others: Vec<std::sync::Arc<memory::Index>> = linked.iter().filter_map(|p| memory::index_for(Path::new(p)).ok()).collect();
+    Ok(Suggestions { alternatives: memory::alternatives(&own, &others, &key.to_lowercase()), own_pairs: own.pairs })
+}
+
+// ---- theWord commentaries in the Dig tab ----
+
+#[derive(Serialize)]
+struct CmtInfo {
+    path: String,
+    title: String,
+    abbrev: String,
+}
+
+fn cmt_describe(path: &Path) -> Result<CmtInfo, String> {
+    let c = dict::open_dictionary(path)?;
+    let n: i64 = c
+        .query_row("SELECT count(*) FROM bible_refs", [], |r| r.get(0))
+        .map_err(|_| "This file is not a theWord commentary (.cmt.twm): it has no verse index.".to_string())?;
+    if n == 0 {
+        return Err("This commentary has no entries.".into());
+    }
+    let cfg = |k: &str| -> String {
+        c.query_row("SELECT value FROM config WHERE name = ?1", params![k], |r| r.get::<_, Option<String>>(0)).ok().flatten().unwrap_or_default()
+    };
+    Ok(CmtInfo { path: path.to_string_lossy().to_string(), title: cfg("title"), abbrev: cfg("abbrev") })
+}
+
+/// Keeps a chosen commentary in the app's own folder (a .zip or .gz is unpacked).
+#[tauri::command(async)]
+fn cmt_open(app: AppHandle, name: String, from: String) -> Result<CmtInfo, String> {
+    let dir = app_dir(&app, "commentaries")?.join(now_stamp());
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let safe: String = name.chars().filter(|c| c.is_alphanumeric() || " ._-".contains(*c)).collect();
+    let low = safe.to_lowercase();
+    let to = if low.ends_with(".zip") {
+        let out = dir.join(low.trim_end_matches(".zip").to_string());
+        dict::extract_twm_from_zip(Path::new(&from), &out)?;
+        out
+    } else if low.ends_with(".gz") {
+        let out = dir.join(safe.trim_end_matches(".gz").trim_end_matches(".GZ").to_string());
+        let f = fs::File::open(&from).map_err(|e| e.to_string())?;
+        let mut d = flate2::read::GzDecoder::new(f);
+        let mut w = fs::File::create(&out).map_err(|e| e.to_string())?;
+        std::io::copy(&mut d, &mut w).map_err(|e| e.to_string())?;
+        out
+    } else {
+        let out = dir.join(if safe.is_empty() { "commentary.cmt.twm".to_string() } else { safe });
+        fs::copy(&from, &out).map_err(|e| e.to_string())?;
+        out
+    };
+    match cmt_describe(&to) {
+        Ok(i) => Ok(i),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&dir);
+            Err(e)
+        }
+    }
+}
+
+#[tauri::command(async)]
+fn cmt_load(path: String) -> Result<CmtInfo, String> {
+    cmt_describe(Path::new(&path))
+}
+
+#[derive(Serialize)]
+struct CmtEntry {
+    label: String,
+    level: String,
+    paras: Vec<dict::DictPara>,
+}
+
+/// The entries of a commentary for a verse (or range): verse notes first, then
+/// notes on a passage that takes it in, then notes on the whole chapter.
+#[tauri::command(async)]
+fn cmt_entries(path: String, book: i32, chapter: i32, verse: i32, verse_end: i32) -> Result<Vec<CmtEntry>, String> {
+    let c = dict::open_dictionary(Path::new(&path))?;
+    let mut st = c
+        .prepare("SELECT topic_id, coalesce(ci,0), coalesce(fvi,0), coalesce(tvi,0) FROM bible_refs WHERE bi = ?1 AND (ci = ?2 OR ci = 0)")
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(i64, i32, i32, i32)> = st
+        .query_map(params![book, chapter], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .collect();
+    let ve = verse_end.max(verse);
+    let mut hits: Vec<(u8, i32, i32, i64, i32, i32)> = Vec::new();
+    for (id, ci, f, t) in rows {
+        let t = t.max(f);
+        let (rank, label) = if ci == 0 {
+            continue;
+        } else if f == 0 {
+            (2u8, 0)
+        } else if f <= ve && t >= verse {
+            (if f == t { 0 } else { 1 }, f)
+        } else {
+            continue;
+        };
+        hits.push((rank, label, t - f, id, f, t));
+    }
+    hits.sort();
+    hits.dedup_by_key(|h| h.3);
+    let name = tree_book_name(book);
+    Ok(hits
+        .into_iter()
+        .take(40)
+        .map(|(rank, _, _, id, f, t)| CmtEntry {
+            label: match rank {
+                2 => format!("{} {}", name, chapter),
+                _ if f == t => format!("{} {}:{}", name, chapter, f),
+                _ => format!("{} {}:{}-{}", name, chapter, f, t),
+            },
+            level: ["verse", "passage", "chapter"][rank as usize].to_string(),
+            paras: dict::topic_paragraphs(&c, id),
+        })
+        .collect())
 }
 
 // ---- Project change log (desktop Project change log) ----
@@ -1784,6 +1989,13 @@ pub fn run() {
             save_github_config,
             github_commit_book,
             github_status,
+            linked_memory_list,
+            linked_memory_save,
+            linked_memory_check,
+            memory_suggestions,
+            cmt_open,
+            cmt_load,
+            cmt_entries,
             github_commit_verse,
             set_auto_commit,
             get_publish_settings,
@@ -1812,6 +2024,36 @@ pub fn run() {
 #[cfg(test)]
 mod panel_order_tests {
     use super::clean_panel_order;
+
+    #[test]
+    fn commentary_entries_for_a_verse() {
+        let dir = std::env::temp_dir().join(format!("tbm-cmt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.cmt.twm");
+        let _ = std::fs::remove_file(&p);
+        let c = rusqlite::Connection::open(&p).unwrap();
+        c.execute_batch(
+            r"CREATE TABLE config (name TEXT PRIMARY KEY, value TEXT);
+             INSERT INTO config VALUES ('type','2'),('title','Test Commentary'),('abbrev','TC');
+             CREATE TABLE bible_refs (topic_id INTEGER PRIMARY KEY, bi INTEGER, ci INTEGER, fvi INTEGER, tvi INTEGER, content_type TEXT);
+             CREATE TABLE content (topic_id INTEGER PRIMARY KEY, data BLOB, data2 BLOB);
+             INSERT INTO bible_refs VALUES (1,1,1,3,3,'rtf'),(2,1,1,1,5,'rtf'),(3,1,1,0,0,'rtf'),(4,1,1,7,7,'rtf'),(5,1,2,3,3,'rtf'),(6,1,0,0,0,'rtf');
+             INSERT INTO content VALUES (1,'{\rtf1\ansi\f0\fs20 Let there be light.}',NULL),(2,'{\rtf1 Days one to five.}',NULL),(3,'{\rtf1 Chapter one.}',NULL),(4,'{\rtf1 Seven.}',NULL),(5,'{\rtf1 Other chapter.}',NULL),(6,'{\rtf1 Book intro.}',NULL);",
+        )
+        .unwrap();
+        drop(c);
+        let info = super::cmt_describe(&p).unwrap();
+        assert_eq!((info.title.as_str(), info.abbrev.as_str()), ("Test Commentary", "TC"));
+        let e = super::cmt_entries(p.to_string_lossy().to_string(), 1, 1, 3, 3).unwrap();
+        let labels: Vec<(String, String)> = e.iter().map(|x| (x.label.clone(), x.level.clone())).collect();
+        assert_eq!(labels, vec![
+            ("Genesis 1:3".to_string(), "verse".to_string()),
+            ("Genesis 1:1-5".to_string(), "passage".to_string()),
+            ("Genesis 1".to_string(), "chapter".to_string()),
+        ]);
+        assert!(e[0].paras.iter().flat_map(|p| p.runs.iter()).any(|r| r.t.contains("Let there be light")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn diff_line_count_counts_changed_and_extra_lines() {

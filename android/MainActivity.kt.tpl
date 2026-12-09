@@ -28,6 +28,7 @@ class MainActivity : TauriActivity() {
   private val openRequest = 8412
   private val dictRequest = 8413
   private val bibleRequest = 8414
+  private val linkRequest = 8415
   private var pendingDictKind = ""
   private val openDicts = HashMap<String, ParcelFileDescriptor>()
 
@@ -68,6 +69,11 @@ class MainActivity : TauriActivity() {
     if (requestCode == bibleRequest) {
       if (resultCode == Activity.RESULT_OK && data != null) biblePicked(data)
       else js("window.__tbmBiblePicked && window.__tbmBiblePicked('[]')")
+      return
+    }
+    if (requestCode == linkRequest) {
+      val picked = data?.data
+      if (resultCode == Activity.RESULT_OK && picked != null) linkPicked(picked)
       return
     }
     if (requestCode == dictRequest) {
@@ -165,6 +171,28 @@ class MainActivity : TauriActivity() {
         } catch (_: Exception) {}
         val path = openInPlace(kind, uri)
         js("window.__tbmDictPicked && window.__tbmDictPicked(" + JSONObject.quote(kind) + "," + JSONObject.quote(path) + "," + JSONObject.quote(name) + "," + JSONObject.quote(uri.toString()) + ")")
+      } catch (e: Exception) {
+        js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
+      }
+    }.start()
+  }
+
+  // A project linked as association memory is read in place (live and read-only),
+  // like a dictionary; the app keeps the permission to reopen it.
+  private fun linkPicked(uri: android.net.Uri) {
+    Thread {
+      try {
+        val name = displayName(uri, "project.tbm")
+        val low = name.lowercase()
+        if (!low.endsWith(".tbm") && !low.endsWith(".bib")) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote("Choose a .tbm or .bib project (picked: " + name + ")") + ")")
+          return@Thread
+        }
+        try {
+          contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {}
+        val path = openInPlace("link:" + uri.toString(), uri)
+        js("window.__tbmLinkedPicked && window.__tbmLinkedPicked(" + JSONObject.quote(path) + "," + JSONObject.quote(name) + "," + JSONObject.quote(uri.toString()) + ")")
       } catch (e: Exception) {
         js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
       }
@@ -269,6 +297,22 @@ class MainActivity : TauriActivity() {
         }
         "ok"
       } catch (e: Exception) { e.message ?: "install failed" }
+    }
+
+    @JavascriptInterface
+    fun pickLinkedProject() {
+      runOnUiThread {
+        try {
+          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+          }
+          @Suppress("DEPRECATION") startActivityForResult(i, linkRequest)
+        } catch (e: Exception) {
+          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "no file picker") + ")")
+        }
+      }
     }
 
     @JavascriptInterface

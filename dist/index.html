@@ -93,6 +93,12 @@
       <div id="detailsCard" class="card details">
         <button id="btnDetailsFold" class="card-head fold-head" aria-expanded="true"><span class="label">Word details</span><span id="foldArrow" class="fold-arrow">&#9662;</span></button>
         <div id="detailsBody" class="details-body"><span class="muted">Tap a word.</span></div>
+        <div id="memBox" class="mem-box hidden">
+          <div class="mem-head"><span class="label">Past translations</span>
+            <div class="seg mem-mode"><button id="btnMemSelect" class="small-btn on">Select</button><button id="btnMemReplace" class="small-btn">Replace</button></div></div>
+          <div id="memChips" class="mem-chips"></div>
+          <div id="memNote" class="mem-note"></div>
+        </div>
       </div>
 
       <div id="thirdCard" class="card">
@@ -106,11 +112,12 @@
 
     <section id="tabDig" class="tab-panel hidden">
       <div class="card dig-dict">
-        <div class="card-head"><span id="digTitle" class="label">Dictionary</span></div>
+        <button id="btnDigFold" class="card-head fold-head" aria-expanded="true"><span id="digTitle" class="label">Dictionary</span><span id="digFoldArrow" class="fold-arrow">&#9662;</span></button>
         <div id="digChips" class="dig-chips"></div>
         <div id="digEntry" class="dig-entry details-body"><span class="muted">Select a Source word on the Link tab, then come here.</span></div>
       </div>
       <div id="digBibles"></div>
+      <div id="digCmts"></div>
     </section>
 
     <section id="tabChapter" class="tab-panel hidden">
@@ -286,6 +293,7 @@
 
         <div class="dlab">Settings</div>
       <button id="btnDictionaries" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></svg></span><span class="dtt">Dictionaries</span></button>
+      <button id="btnLinkedMem" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 15l6-6"/><path d="M11 6l1.5-1.5a4 4 0 0 1 5.7 5.7L16.5 12"/><path d="M13 18l-1.5 1.5a4 4 0 0 1-5.7-5.7L7.5 12"/></svg></span><span class="dtt">Linked association memory</span></button>
       <button id="btnGithub" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 6"/></svg></span><span class="dtt">GitHub settings</span></button>
       <button id="btnGuide" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14"/><circle cx="12" cy="17" r=".6"/></svg></span><span class="dtt">User Guide</span></button>
 
@@ -311,6 +319,22 @@
       </div>
       
       </div>
+    </div>
+  </div>
+
+  <div id="linkedModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>Linked association memory</strong>
+        <button id="btnCloseLinked" class="small-btn">Close</button>
+      </div>
+      <p class="edit-note">Attach other .tbm or .bib projects as live, read-only sources for the past translations shown under Word details. The files are never changed, and links saved in them show up by themselves.</p>
+      <div id="linkedList" class="linked-list"></div>
+      <div class="edit-actions">
+        <button id="btnLinkedAdd" class="small-btn">Add project…</button>
+        <button id="btnLinkedRefresh" class="small-btn">Refresh</button>
+      </div>
+      <p id="linkedPc" class="edit-note"></p>
     </div>
   </div>
 
@@ -497,6 +521,7 @@
   <script src="lookup.js"></script>
   <script src="tools.js"></script>
   <script src="dig.js"></script>
+  <script src="memory.js"></script>
   <script src="guide.js"></script>
 </body>
 </html>

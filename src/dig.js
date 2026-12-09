@@ -5,7 +5,8 @@
 // references) above three reference Bible panels. Loaded after app.js and tools.js.
 'use strict';
 
-const dig = { num: null, shownNum: null, ref: null, sel: [null, null, null], tab: 0, titles: {}, pickFor: 0, chips: [], word: '' };
+const dig = { num: null, shownNum: null, ref: null, sel: [null, null, null], tab: 0, titles: {}, pickFor: 0, chips: [], word: '', cmts: [], cmtTab: 0 };
+const DIG_MAX_CMTS = 7;
 const REF_RE = /((?:[1-4]\s?)?[A-Za-z][A-Za-z]{1,11})\.?\s+(\d{1,3}):(\d{1,3})(?:[-–](\d{1,3}))?/g;
 
 function digLoadSel() {
@@ -64,14 +65,29 @@ function digLinkRefs(box) {
   }
 }
 
-$('digEntry').addEventListener('click', e => {
+// A tapped verse reference (in the entry or in a commentary) shows in the Bibles and the commentaries.
+function digRefClick(e) {
   const a = e.target.closest('a.vref');
   if (!a) return;
-  document.querySelectorAll('#digEntry a.vref.cur').forEach(x => x.classList.remove('cur'));
+  document.querySelectorAll('#tabDig a.vref.cur').forEach(x => x.classList.remove('cur'));
   a.classList.add('cur');
   dig.ref = { book: Number(a.dataset.book), chap: Number(a.dataset.chap), v: Number(a.dataset.v), vend: Number(a.dataset.vend), label: a.dataset.label };
   guarded(digRenderBibles);
-});
+  if (e.currentTarget.id !== 'cmtBody') guarded(digRenderCmts);
+}
+$('digEntry').addEventListener('click', digRefClick);
+
+// ---- the entry folds away (remembered on the phone) ----
+function digSetFold(folded, save) {
+  const card = document.querySelector('.dig-dict');
+  card.classList.toggle('folded', folded);
+  $('tabDig').classList.toggle('entry-folded', folded);
+  $('btnDigFold').setAttribute('aria-expanded', String(!folded));
+  $('digFoldArrow').innerHTML = folded ? '&#9656;' : '&#9662;';
+  if (save) { try { localStorage.setItem('tbm.digFolded', folded ? '1' : '0'); } catch (_) {} }
+}
+$('btnDigFold').onclick = () => digSetFold(!document.querySelector('.dig-dict').classList.contains('folded'), true);
+try { digSetFold(localStorage.getItem('tbm.digFolded') === '1', false); } catch (_) {}
 
 async function digShowEntry() {
   const syn = digWordSyn();
@@ -123,7 +139,7 @@ function digBuildPanels() {
   if (host.children.length) return;
   const card = document.createElement('div');
   card.className = 'card dig-bible';
-  card.innerHTML = '<div class="seg dig-tabs" id="digTabs"></div>' +
+  card.innerHTML = '<div class="dig-sec">Bibles</div><div class="atags" id="digTabs"></div>' +
     '<div class="card-head"><span class="label" id="digLabel">Bible 1</span><button class="small-btn" id="digSel">Select Bible</button></div>' +
     '<div class="dig-body word-flow" id="digBody"></div>';
   host.appendChild(card);
@@ -135,7 +151,7 @@ function digDrawTabs() {
   box.innerHTML = '';
   for (let i = 0; i < 3; i++) {
     const b = document.createElement('button');
-    b.className = 'small-btn' + (i === dig.tab ? ' on' : '');
+    b.className = 'atag' + (i === dig.tab ? ' on' : '') + (dig.sel[i] ? '' : ' empty');
     b.textContent = dig.sel[i] ? digNameOf(dig.sel[i]) : `Bible ${i + 1}`;
     b.onclick = () => { dig.tab = i; try { localStorage.setItem('tbm.digTab', String(i)); } catch (_) {} guarded(digRenderBibles); };
     box.appendChild(b);
@@ -261,4 +277,124 @@ window.digShow = async function () {
   digBuildPanels();
   await digShowEntry();
   await digRenderBibles();
+  digLoadCmts();
+  await digRenderCmts();
 };
+
+// ---- theWord commentaries, in up to seven tabs under the Bibles ----
+function digLoadCmts() {
+  try {
+    const l = JSON.parse(localStorage.getItem('tbm.digCmts') || '[]');
+    if (Array.isArray(l)) dig.cmts = l.filter(x => x && x.path).slice(0, DIG_MAX_CMTS);
+    const t = parseInt(localStorage.getItem('tbm.digCmtTab'), 10);
+    dig.cmtTab = t >= 0 && t < dig.cmts.length ? t : 0;
+  } catch (_) {}
+}
+function digSaveCmts() {
+  try {
+    localStorage.setItem('tbm.digCmts', JSON.stringify(dig.cmts));
+    localStorage.setItem('tbm.digCmtTab', String(dig.cmtTab));
+  } catch (_) {}
+}
+
+function digBuildCmts() {
+  const host = $('digCmts');
+  if (host.children.length) return;
+  const card = document.createElement('div');
+  card.className = 'card dig-cmt';
+  card.innerHTML = '<div class="dig-sec">Commentaries</div><div class="atags cmt" id="cmtTabs"></div>' +
+    '<div class="card-head"><span class="label" id="cmtLabel">Commentary</span><button class="small-btn" id="cmtRemove">Remove</button></div>' +
+    '<div class="dig-cmt-body details-body" id="cmtBody"></div>';
+  host.appendChild(card);
+  $('cmtBody').addEventListener('click', digRefClick);
+  $('cmtRemove').onclick = () => {
+    if (!dig.cmts.length) return;
+    dig.cmts.splice(dig.cmtTab, 1);
+    dig.cmtTab = Math.max(0, Math.min(dig.cmtTab, dig.cmts.length - 1));
+    digSaveCmts();
+    guarded(digRenderCmts);
+  };
+}
+
+function digCmtName(c) { return c.abbrev || c.title || c.name || 'Commentary'; }
+
+function digDrawCmtTabs() {
+  const box = $('cmtTabs');
+  box.innerHTML = '';
+  dig.cmts.forEach((c, i) => {
+    const b = document.createElement('button');
+    b.className = 'atag' + (i === dig.cmtTab ? ' on' : '');
+    b.textContent = digCmtName(c);
+    b.onclick = () => { dig.cmtTab = i; digSaveCmts(); guarded(digRenderCmts); };
+    box.appendChild(b);
+  });
+  if (dig.cmts.length < DIG_MAX_CMTS) {
+    const add = document.createElement('button');
+    add.className = 'atag add';
+    add.textContent = '+ Add';
+    add.onclick = () => guarded(digAddCmt);
+    box.appendChild(add);
+  }
+}
+
+async function digAddCmt() {
+  const files = await pickBibleFiles();
+  if (!files.length) return;
+  const [name, from] = files[0];
+  toast('Reading ' + name + '…', 30000);
+  try {
+    const info = await invoke('cmt_open', { name, from });
+    dig.cmts.push({ path: info.path, title: info.title, abbrev: info.abbrev, name });
+    dig.cmtTab = dig.cmts.length - 1;
+    digSaveCmts();
+    toast('Added ' + (info.title || name));
+  } catch (e) {
+    toast(String(e), 6000);
+    return;
+  }
+  await digRenderCmts();
+}
+
+// The verse the commentaries follow: the reference tapped in Dig, else the verse open on the Link tab.
+function digCmtVerse() {
+  if (dig.ref) return dig.ref;
+  if (!state.verse) return null;
+  const [b, c, v] = state.verse.pare_id.split(',').map(x => parseInt(x, 10));
+  return { book: b, chap: c, v, vend: v, label: `${state.verse.book_name} ${state.verse.chapter_label}:${state.verse.label}` };
+}
+
+async function digRenderCmts() {
+  digBuildCmts();
+  digDrawCmtTabs();
+  const body = $('cmtBody');
+  const c = dig.cmts[dig.cmtTab];
+  $('cmtRemove').classList.toggle('hidden', !c);
+  if (!c) {
+    $('cmtLabel').textContent = 'Commentary';
+    body.innerHTML = '<span class="muted">Tap "+ Add" to choose a theWord commentary (.cmt.twm) from the phone. Up to seven can be kept here.</span>';
+    return;
+  }
+  $('cmtLabel').textContent = c.title || digCmtName(c);
+  const r = digCmtVerse();
+  if (!r) { body.innerHTML = '<span class="muted">Open a verse first.</span>'; return; }
+  const tab = dig.cmtTab;
+  let entries;
+  try { entries = await invoke('cmt_entries', { path: c.path, book: r.book, chapter: r.chap, verse: r.v, verseEnd: r.vend }); }
+  catch (e) { body.textContent = String(e); return; }
+  if (tab !== dig.cmtTab) return;
+  body.innerHTML = '';
+  if (!entries.length) { body.innerHTML = `<span class="muted">${esc(digCmtName(c))} has nothing on ${esc(r.label)}.</span>`; return; }
+  for (const en of entries) {
+    const box = document.createElement('div');
+    box.className = 'cmt-entry ' + en.level;
+    const h = document.createElement('div');
+    h.className = 'cmt-ref';
+    h.textContent = en.label;
+    const t = document.createElement('div');
+    renderParas(t, en.paras);
+    box.append(h, t);
+    body.appendChild(box);
+  }
+  digLinkRefs(body);
+  body.scrollTop = 0;
+}

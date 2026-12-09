@@ -1169,7 +1169,7 @@ function saveZoom(z) {
 function zoomAt(x, y) {
   const el = document.elementFromPoint(x, y);
   if (!el) return null;
-  if (el.closest('#detailsBody, #entryBody')) return ZOOMS.dict;
+  if (el.closest('#detailsBody, #entryBody, #digEntry')) return ZOOMS.dict;
   if (el.closest('#editBox, #editBox2')) return ZOOMS.edit;
   if (el.closest('#entryModal')) return null;
   if (el.closest('#mainArea') && !el.closest('#tabNotes')) return ZOOMS.bible;

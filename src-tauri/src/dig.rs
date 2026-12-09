@@ -23,8 +23,45 @@ fn lower_ext(name: &str) -> String {
     Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase()
 }
 
+// Paragraph marks kept in verse text (private-use characters) so the Dig tab can draw
+// the paragraphs: PARA new paragraph, LINE new line, IND0-7 left indent, FIRST0-7 first-line indent.
+pub const PARA: char = '\u{E000}';
+pub const LINE: char = '\u{E001}';
+pub fn ind(n: u32) -> char {
+    char::from_u32(0xE010 + n.min(7)).unwrap_or(LINE)
+}
+pub fn first(n: u32) -> char {
+    char::from_u32(0xE020 + n.min(7)).unwrap_or(LINE)
+}
+
+/// theWord paragraph tags (<CM> <CI> <CL> <PI1> <PF1> ...) to paragraph marks.
+fn theword_marks(s: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"<(CM|CI|CL|PI[0-7]?|Pi|PF[0-7]?)>").unwrap());
+    re.replace_all(s, |c: &fancy_regex::Captures| {
+        let t = c.get(1).map(|m| m.as_str()).unwrap_or("");
+        match t {
+            "CM" | "CI" => PARA.to_string(),
+            "CL" => LINE.to_string(),
+            "Pi" => ind(0).to_string(),
+            _ if t.starts_with("PI") => ind(t[2..].parse().unwrap_or(1)).to_string(),
+            _ => first(t[2..].parse().unwrap_or(1)).to_string(),
+        }
+    })
+    .to_string()
+}
+
+fn is_mark(c: char) -> bool {
+    ('\u{E000}'..='\u{E027}').contains(&c)
+}
+
 /// Verse text as plain words: notes, headings and every tag removed.
 pub fn plain(s: &str) -> String {
+    plain_fmt(s).chars().filter(|c| !is_mark(*c)).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Like `plain`, but the paragraph marks stay in the text.
+pub fn plain_fmt(s: &str) -> String {
     let mut t = s.to_string();
     for (open, close) in [("<RF", "<Rf>"), ("<TS", "<Ts>"), ("<NB", "<Nb>")] {
         while let Some(a) = t.find(open) {
@@ -43,7 +80,7 @@ pub fn plain(s: &str) -> String {
             }
         }
     }
-    let t = import::strip_all_tags(&t);
+    let t = import::strip_all_tags(&theword_marks(&t));
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -188,7 +225,7 @@ fn load_theword(name: &str, bytes: &[u8]) -> Result<Module, String> {
     let title = prop(&src.props, "short.title").or_else(|| prop(&src.props, "title")).unwrap_or_else(|| stem(name));
     let mut m = Module { title, chapters: BTreeMap::new() };
     for v in &src.verses {
-        add(&mut m, v.book, v.chapter, v.verse.to_string(), plain(&v.text));
+        add(&mut m, v.book, v.chapter, v.verse.to_string(), plain_fmt(&v.text));
     }
     Ok(m)
 }
@@ -225,6 +262,8 @@ fn read_usfm(m: &mut Module, text: &str) {
     let text = note.replace_all(text, "").to_string();
     let (mut book, mut chap) = (0, 0);
     let (mut vlabel, mut vtext) = (String::new(), String::new());
+    let mut pending = String::new();
+    let para_line = Regex::new(r"^\\(p|m|mi|pi\d?|pm|pmo|pmc|pmr|nb|cls|b|q\d?|qm\d?|qr|qc|qa|li\d?|lim\d?|pc|pr|ph\d?)(?=\s|$)").unwrap();
     let flush = |m: &mut Module, book: i32, chap: i32, label: &mut String, txt: &mut String| {
         if !label.is_empty() {
             let t = txt.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -246,10 +285,34 @@ fn read_usfm(m: &mut Module, text: &str) {
             chap = rest.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(chap);
             continue;
         }
-        if skip_line.is_match(line).unwrap_or(false) {
-            if line.starts_with("\\s") || line.starts_with("\\r") || line.starts_with("\\d") || line.starts_with("\\m") {
-                // headings end the verse text only visually; keep the verse open
+        let mut line = line.to_string();
+        if let Some(c) = para_line.captures(&line).ok().flatten() {
+            let tag = c.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
+            let n: u32 = tag.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(1);
+            let base = tag.trim_end_matches(|c: char| c.is_ascii_digit());
+            match base {
+                "q" | "qm" | "li" | "lim" | "qr" | "qc" | "qa" => {
+                    pending.push(LINE);
+                    pending.push(ind(if base == "qr" || base == "qc" { 0 } else { n }));
+                }
+                "pi" | "pmo" | "pmc" | "pmr" | "ph" => {
+                    pending.push(PARA);
+                    pending.push(first(1));
+                    pending.push(ind(n));
+                }
+                "p" | "pm" | "pc" | "pr" => {
+                    pending.push(PARA);
+                    pending.push(first(1));
+                }
+                _ => pending.push(PARA), // m, mi, nb, cls, b: a new paragraph without a first-line indent
             }
+            line = line[c.get(0).map(|m| m.end()).unwrap_or(0)..].trim().to_string();
+            if line.is_empty() {
+                continue;
+            }
+        }
+        let line = line.as_str();
+        if skip_line.is_match(line).unwrap_or(false) {
             continue;
         }
         // a line may hold several verses
@@ -263,15 +326,21 @@ fn read_usfm(m: &mut Module, text: &str) {
                     let mut it = body.splitn(2, char::is_whitespace);
                     vlabel = it.next().unwrap_or("").to_string();
                     rest = it.next().unwrap_or("").to_string();
+                    vtext.push_str(&pending);
+                    pending.clear();
                 }
                 Some(i) => {
                     let head = rest[..i].to_string();
                     vtext.push(' ');
+                    vtext.push_str(&pending);
+                    pending.clear();
                     vtext.push_str(&clean_usfm(&head, &word, &marks));
                     rest = rest[i..].to_string();
                 }
                 None => {
                     vtext.push(' ');
+                    vtext.push_str(&pending);
+                    pending.clear();
                     vtext.push_str(&clean_usfm(&rest, &word, &marks));
                     break;
                 }
@@ -293,6 +362,7 @@ fn read_usfx(m: &mut Module, text: &str) {
     let (mut book, mut chap) = (0, 0);
     let (mut label, mut buf) = (String::new(), String::new());
     let mut skip = 0usize;
+    let mut pending = String::new();
     let flush = |m: &mut Module, book: i32, chap: i32, label: &mut String, buf: &mut String| {
         if !label.is_empty() {
             add(m, book, chap, label.clone(), buf.split_whitespace().collect::<Vec<_>>().join(" "));
@@ -322,6 +392,17 @@ fn read_usfx(m: &mut Module, text: &str) {
                     label = id;
                 }
                 "ve" => flush(m, book, chap, &mut label, &mut buf),
+                "p" | "pi" | "m" | "mi" | "nb" | "b" | "pc" | "pr" if !closing => {
+                    pending.push(PARA);
+                    if matches!(name.as_str(), "p" | "pi" | "pc" | "pr") {
+                        pending.push(first(1));
+                    }
+                }
+                "q" | "qm" | "li" if !closing => {
+                    let lvl: u32 = Regex::new(r#"level="(\d)""#).unwrap().captures(t).ok().flatten().and_then(|c| c.get(1)).and_then(|x| x.as_str().parse().ok()).unwrap_or(1);
+                    pending.push(LINE);
+                    pending.push(ind(lvl));
+                }
                 "f" | "fe" | "x" | "fig" | "h" | "toc" => {
                     if closing {
                         skip = skip.saturating_sub(1);
@@ -333,6 +414,8 @@ fn read_usfx(m: &mut Module, text: &str) {
             }
         } else if skip == 0 && !label.is_empty() {
             buf.push(' ');
+            buf.push_str(&pending);
+            pending.clear();
             buf.push_str(&import::decode_entities(t));
         }
     }
@@ -487,16 +570,30 @@ mod tests {
             "\\id GEN\n\\c 1\n\\s Heading\n\\p\n\\v 1 In the \\w beginning|strong=\"H7225\"\\w* God\\f + \\ft note\\f* made.\n\\v 2 And the earth\n\\q1 was void.\n\\c 2\n\\v 1 Next.\n",
         );
         let c1 = chapter(&m, 1, 1);
-        assert_eq!(c1[0], ("1".to_string(), "In the beginning God made.".to_string()));
-        assert_eq!(c1[1].1, "And the earth was void.");
-        assert_eq!(chapter(&m, 1, 2)[0].1, "Next.");
+        let bare = |t: &str| t.chars().filter(|c| !is_mark(*c)).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(c1[0].0, "1");
+        assert_eq!(bare(&c1[0].1), "In the beginning God made.");
+        assert_eq!(bare(&c1[1].1), "And the earth was void.");
+        assert_eq!(bare(&chapter(&m, 1, 2)[0].1), "Next.");
+        // paragraph marks: \p before verse 1, a poetry line (\q1) inside verse 2
+        assert!(c1[0].1.contains(PARA));
+        assert!(c1[1].1.contains(LINE) && c1[1].1.contains(ind(1)));
+    }
+
+    #[test]
+    fn theword_paragraph_tags_become_marks() {
+        let t = plain_fmt("<CM><PI1><PF1>In the beginning<CL>God<Pi> made.");
+        assert_eq!(t, format!("{}{}{}In the beginning{}God{} made.", PARA, ind(1), first(1), LINE, ind(0)));
+        assert_eq!(plain("<CM><PI1>In <CL>God"), "In God");
     }
 
     #[test]
     fn usfx_reads_verses() {
         let mut m = Module { title: "t".into(), chapters: BTreeMap::new() };
         read_usfx(&mut m, r#"<usfx><book id="JHN"><c id="3"/><p><v id="16"/>For God so <w>loved</w> the world<f>note</f>.<ve/><v id="17"/>Not to condemn.<ve/></p></book></usfx>"#);
-        assert_eq!(chapter(&m, 43, 3)[0].1, "For God so loved the world .");
+        let v16 = chapter(&m, 43, 3)[0].1.clone();
+        assert!(v16.contains(PARA));
+        assert_eq!(v16.chars().filter(|c| !is_mark(*c)).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "), "For God so loved the world .");
         assert_eq!(chapter(&m, 43, 3)[1].0, "17");
     }
 

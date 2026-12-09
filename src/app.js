@@ -888,7 +888,8 @@ async function loadPanelOrder() {
 
 // ---- where the word details sit (movable like a panel) ----
 // "auto": under the Work Text, or in the bar at the bottom when both Work Texts
-// are on screen. "dock": always the bottom bar. "after:N": under the panel of slot N.
+// are on screen. "dock": always the bottom bar. "top": above every panel.
+// "after:N": under the panel of slot N.
 const detailsPos = { v: 'auto' };
 async function loadDetailsPos() {
   try { detailsPos.v = await invoke('get_details_pos'); } catch (_) { detailsPos.v = 'auto'; }
@@ -901,6 +902,7 @@ function detailsAfter() {
 }
 function detailsInDock() {
   if (detailsPos.v === 'dock') return true;
+  if (detailsPos.v === 'top') return false;
   if (/^after:/.test(detailsPos.v) && detailsAfter()) return false;
   return state.dual;
 }
@@ -931,6 +933,7 @@ function placePanels() {
   const details = $('detailsCard');
   const after = detailsAfter();
   if (detailsInDock()) $('detailsDock').appendChild(details);
+  else if (detailsPos.v === 'top') tab.insertBefore(details, $('rearrangeBar').nextSibling);
   else tab.insertBefore(details, (after || $('workCard')).nextSibling);
   addGrips();
 }
@@ -1032,7 +1035,10 @@ function detailsGripMove(e) {
   if (!d || !d.details) return;
   const low = e.clientY > window.innerHeight - 110;
   let want = detailsPos.v;
+  const firstCard = cardSlots().map(c => c[0]).filter(el => !el.classList.contains('hidden')).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+  const topEdge = firstCard ? firstCard.getBoundingClientRect().top : 0;
   if (low) want = 'dock';
+  else if (e.clientY < topEdge + 12 && detailsPos.v !== 'top' && $('detailsCard').getBoundingClientRect().top > topEdge) want = 'top';
   else {
     const over = cardSlots().find(([el]) => {
       if (el.classList.contains('hidden')) return false;

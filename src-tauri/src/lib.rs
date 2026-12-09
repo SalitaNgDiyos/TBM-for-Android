@@ -413,7 +413,7 @@ fn get_panel_order(state: State<AppState>) -> Result<String, String> {
     Ok(clean_panel_order(&raw).unwrap_or_else(|| "0,1,2,3".to_string()))
 }
 
-/// Where the word details sit: "auto", "dock" (bar at the bottom) or "after:N"
+/// Where the word details sit: "auto", "dock" (bar at the bottom), "top" (above all panels) or "after:N"
 /// (right under the panel of slot N). Kept in the project, per layout.
 #[tauri::command(async)]
 fn get_details_pos(state: State<AppState>) -> Result<String, String> {
@@ -430,8 +430,8 @@ fn set_details_pos(state: State<AppState>, pos: String) -> Result<(), String> {
 
 fn clean_details_pos(raw: &str) -> String {
     let t = raw.trim();
-    if t == "dock" {
-        return "dock".to_string();
+    if t == "dock" || t == "top" {
+        return t.to_string();
     }
     if let Some(n) = t.strip_prefix("after:") {
         if let Ok(n) = n.parse::<u8>() {

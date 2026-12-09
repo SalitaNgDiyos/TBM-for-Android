@@ -47,6 +47,128 @@ pub fn plain(s: &str) -> String {
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+
+/// e-Sword verse text (.bblx RTF, .bbli HTML or .bbl plain) as plain words:
+/// Strong's/morph/notes/headings dropped, RTF and HTML codes removed.
+pub fn esword_plain(raw: &str) -> String {
+    let mut t = raw.to_string();
+    if t.contains("\\") && (t.contains("\\cf") || t.contains("\\i0") || t.contains("\\super") || t.starts_with("{\\rtf") || t.contains("\\'") || t.contains("\\u")) {
+        t = rtf_plain(&t);
+    }
+    // HTML-ish blocks that are not Bible text
+    for tag in ["num", "tvm", "morph", "note", "sup", "h1", "h2", "h3", "h4", "ref", "wh", "wg"] {
+        let open = format!("<{}", tag);
+        let close = format!("</{}>", tag);
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            let low = t.to_lowercase();
+            let Some(a) = low.find(&open) else { break };
+            let after = low[a + open.len()..].chars().next();
+            if !matches!(after, Some('>') | Some(' ') | Some('/')) || guard > 5000 {
+                break;
+            }
+            match low[a..].find(&close) {
+                Some(b) => t.replace_range(a..a + b + close.len(), ""),
+                None => match t[a..].find('>') {
+                    Some(g) => t.replace_range(a..a + g + 1, ""),
+                    None => break,
+                },
+            }
+        }
+    }
+    let t = t.replace("<br>", " ").replace("<br/>", " ").replace("<br />", " ").replace("</p>", " ");
+    plain(&t)
+}
+
+fn rtf_plain(s: &str) -> String {
+    let cs: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    // each open group: skip its text (a Strong's number, a note, a colour table...)
+    let mut skip_depth: Vec<bool> = Vec::new();
+    let mut i = 0;
+    let skipping = |d: &Vec<bool>| d.iter().any(|x| *x);
+    while i < cs.len() {
+        let c = cs[i];
+        match c {
+            '{' => {
+                // look ahead for \super, \footnote, \*\ or a table
+                let rest: String = cs[i + 1..(i + 40).min(cs.len())].iter().collect();
+                let hide = rest.starts_with("\\super") || rest.contains("\\super") && rest.find("\\super").map_or(false, |p| p < 14) || rest.starts_with("\\*") || rest.starts_with("\\fonttbl") || rest.starts_with("\\colortbl") || rest.starts_with("\\footnote") || rest.starts_with("\\stylesheet");
+                skip_depth.push(hide);
+                i += 1;
+            }
+            '}' => {
+                skip_depth.pop();
+                i += 1;
+            }
+            '\\' => {
+                i += 1;
+                if i >= cs.len() {
+                    break;
+                }
+                let n = cs[i];
+                if n == '\'' {
+                    let h: String = cs[i + 1..(i + 3).min(cs.len())].iter().collect();
+                    if let Ok(b) = u8::from_str_radix(&h, 16) {
+                        if !skipping(&skip_depth) {
+                            out.push(b as char);
+                        }
+                    }
+                    i += 3;
+                } else if n.is_ascii_alphabetic() {
+                    let st = i;
+                    while i < cs.len() && cs[i].is_ascii_alphabetic() {
+                        i += 1;
+                    }
+                    let word: String = cs[st..i].iter().collect();
+                    let ns = i;
+                    if i < cs.len() && (cs[i] == '-' || cs[i].is_ascii_digit()) {
+                        i += 1;
+                        while i < cs.len() && cs[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
+                    let num: String = cs[ns..i].iter().collect();
+                    if i < cs.len() && cs[i] == ' ' {
+                        i += 1;
+                    }
+                    if word == "u" {
+                        if let Ok(v) = num.parse::<i32>() {
+                            let cp = if v < 0 { (v + 65536) as u32 } else { v as u32 };
+                            if !skipping(&skip_depth) {
+                                if let Some(ch) = char::from_u32(cp) {
+                                    out.push(ch);
+                                }
+                            }
+                            // the plain fallback character after \uN
+                            if i < cs.len() && cs[i] != '\\' && cs[i] != '{' && cs[i] != '}' {
+                                i += 1;
+                            }
+                        }
+                    } else if (word == "par" || word == "line") && !skipping(&skip_depth) {
+                        out.push(' ');
+                    }
+                } else {
+                    // \\, \{ or \}
+                    if !skipping(&skip_depth) && matches!(n, '\\' | '{' | '}') {
+                        out.push(n);
+                    }
+                    i += 1;
+                }
+            }
+            '\n' | '\r' => i += 1,
+            _ => {
+                if !skipping(&skip_depth) {
+                    out.push(c);
+                }
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 fn add(m: &mut Module, book: i32, chapter: i32, label: String, text: String) {
     if book <= 0 || chapter < 0 || text.trim().is_empty() {
         return;
@@ -85,7 +207,7 @@ fn load_esword(path: &Path) -> Result<Module, String> {
         .query_map([], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i32>(1)?, r.get::<_, i32>(2)?, r.get::<_, String>(3).unwrap_or_default())))
         .map_err(|e| e.to_string())?;
     for row in rows.flatten() {
-        add(&mut m, row.0, row.1, row.2.to_string(), plain(&row.3));
+        add(&mut m, row.0, row.1, row.2.to_string(), esword_plain(&row.3));
     }
     Ok(m)
 }
@@ -325,7 +447,7 @@ fn load_uncached(path: &str) -> Result<Module, String> {
     let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
     match lower_ext(&name).as_str() {
         "ont" | "ot" | "nt" => load_theword(&name, &std::fs::read(p).map_err(|e| e.to_string())?),
-        "bblx" | "bbl" => load_esword(p),
+        "bblx" | "bbli" | "bbl" => load_esword(p),
         "zip" | "gz" | "tgz" => load_dir_or_zip(p),
         "usfm" | "sfm" | "usf" | "ptx" | "usfx" | "xml" => {
             let mut m = Module { title: stem(&name), chapters: BTreeMap::new() };
@@ -335,7 +457,7 @@ fn load_uncached(path: &str) -> Result<Module, String> {
             }
             Ok(m)
         }
-        _ => Err("Use a theWord (.ont .ot .nt), e-Sword (.bblx), USFM or USFX Bible (also zipped or .gz).".to_string()),
+        _ => Err("Use a theWord (.ont .ot .nt), e-Sword (.bblx .bbli .bbl), USFM or USFX Bible (also zipped or .gz).".to_string()),
     }
 }
 
@@ -441,6 +563,29 @@ mod tests {
             z.finish().unwrap();
         }
         assert_eq!(chapter(&load(&zp.to_string_lossy()).unwrap(), 43, 3)[0].0, "16");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn esword_html_rtf_and_plain_text_are_cleaned() {
+        assert_eq!(esword_plain("In the <i>beginning</i><num>H7225</num> God<sup>1</sup> created.<note>a note</note>"), "In the beginning God created.");
+        assert_eq!(esword_plain("{\\rtf1 In {\\cf15\\super H7225} the \\i beginning\\i0  caf\\'e9 \\u8212?}"), "In the beginning caf\u{e9} \u{2014}");
+        assert_eq!(esword_plain("Plain &amp; simple"), "Plain & simple");
+    }
+
+    #[test]
+    fn bbli_and_deuterocanon_files_load() {
+        let dir = std::env::temp_dir().join(format!("tbm_dig_bbli_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("apoc.bbli");
+        {
+            let c = rusqlite::Connection::open(&db).unwrap();
+            c.execute_batch("CREATE TABLE Details(Title TEXT, Abbreviation TEXT); INSERT INTO Details VALUES('Apoc','AP'); CREATE TABLE Bible(Book INT, Chapter INT, Verse INT, Scripture TEXT); INSERT INTO Bible VALUES(69,1,1,'The <b>book</b> of the words of Tobit.');").unwrap();
+        }
+        assert_eq!(chapter(&load(&db.to_string_lossy()).unwrap(), 69, 1)[0].1, "The book of the words of Tobit.");
+        let usfm = dir.join("TOB.usfm");
+        std::fs::write(&usfm, "\\id TOB\n\\c 3\n\\v 1 Then I was grieved.\n").unwrap();
+        assert_eq!(chapter(&load(&usfm.to_string_lossy()).unwrap(), 69, 3)[0].1, "Then I was grieved.");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

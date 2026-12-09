@@ -1593,7 +1593,7 @@ $('btnCloseMore').onclick = () => $('moreModal').classList.add('hidden');
 $('moreModal').addEventListener('click', e => { if (e.target === $('moreModal')) $('moreModal').classList.add('hidden'); });
 $('btnDictionaries').onclick = () => { $('moreModal').classList.add('hidden'); $('dictModal').classList.remove('hidden'); };
 $('btnCloseDict').onclick = () => $('dictModal').classList.add('hidden');
-$('btnGithub').onclick = () => { $('moreModal').classList.add('hidden'); $('ghModal').classList.remove('hidden'); };
+$('btnGithub').onclick = () => { $('moreModal').classList.add('hidden'); $('ghModal').classList.remove('hidden'); $('ghStatus').textContent = ''; };
 $('btnCloseGh').onclick = () => $('ghModal').classList.add('hidden');
 $('btnQuickCommit').onclick = () => {
   if (!state.project) { toast('Open a project first'); return; }
@@ -1664,6 +1664,22 @@ $('btnCommitGh').onclick = () => guarded(async () => {
   const msg = await invoke('github_commit_book', { bookId: state.curBook, other: ghOther() });
   toast(msg, 6000);
 });
+
+async function checkGhStatus(quiet) {
+  const out = $('ghStatus');
+  if (!state.project) { out.textContent = 'Open a project first.'; return; }
+  out.textContent = 'Checking GitHub…';
+  try {
+    const r = await invoke('github_status', { bookId: state.curBook, other: ghOther() });
+    if (r.state === 'unconfigured') out.textContent = 'Set the repository and token above to check.';
+    else if (r.state === 'match') out.textContent = `Book matches the repo (${r.path} on ${r.branch}).`;
+    else if (r.state === 'missing') out.textContent = `Not on GitHub yet: ${r.path} does not exist on ${r.branch}. Commit the book to create it.`;
+    else out.textContent = `${r.differ} verse${r.differ === 1 ? '' : 's'} differ from the repo; commit needed (${r.path} on ${r.branch}).`;
+  } catch (e) {
+    out.textContent = /reach|network|dns|connect|timed? ?out/i.test(String(e)) ? "Can't reach GitHub." : String(e);
+  }
+}
+$('btnGhStatus').onclick = () => checkGhStatus();
 
 // ---- retractable Word details ----
 (function () {

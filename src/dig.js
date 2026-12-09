@@ -180,13 +180,34 @@ async function digRenderBibles() {
   head.textContent = r.label;
   body.appendChild(head);
   let first = null, last = null;
+  // Paragraph marks from the Rust side: E000 paragraph, E001 new line, E010-17 indent, E020-27 first-line indent.
+  let para = null, pInd = 0, pFirst = 0;
+  const style = el => { el.style.paddingLeft = (pInd * 18) + 'px'; el.style.textIndent = (pFirst * 18) + 'px'; };
   for (const [label, text] of verses) {
     const n = parseInt(label, 10);
-    const sp = document.createElement('span');
-    sp.className = 'dv' + (n >= r.v && n <= r.vend ? ' hit' : '');
-    sp.innerHTML = `<sup>${esc(label)}</sup> ${esc(text)} `;
-    body.appendChild(sp);
-    if (sp.classList.contains('hit')) { if (!first) first = sp; last = sp; }
+    const hit = n >= r.v && n <= r.vend;
+    let piece = null, lead = true;
+    const startPiece = () => {
+      if (!para) { para = document.createElement('div'); para.className = 'dpar'; style(para); body.appendChild(para); }
+      piece = document.createElement('span');
+      piece.className = 'dv' + (hit ? ' hit' : '');
+      if (lead) { const sup = document.createElement('sup'); sup.textContent = label; piece.appendChild(sup); piece.appendChild(document.createTextNode(' ')); lead = false; }
+      para.appendChild(piece);
+      if (hit) { if (!first) first = piece; last = piece; }
+    };
+    for (const m of text.matchAll(/([\uE000\uE001\uE010-\uE017\uE020-\uE027])|([^\uE000\uE001\uE010-\uE017\uE020-\uE027]+)/g)) {
+      if (m[1]) {
+        const c = m[1].charCodeAt(0);
+        if (c === 0xE000 || c === 0xE001) { para = null; piece = null; pInd = 0; pFirst = 0; }
+        else if (c >= 0xE010 && c <= 0xE017) { pInd = c - 0xE010; if (para && !para.textContent.trim()) style(para); else if (para) { para = null; piece = null; } }
+        else { pFirst = c - 0xE020; if (para && !para.textContent.trim()) style(para); else if (para) { para = null; piece = null; } }
+      } else {
+        let t = m[2];
+        if (!piece) { t = t.replace(/^\s+/, ''); if (!t) continue; startPiece(); }
+        piece.appendChild(document.createTextNode(t));
+      }
+    }
+    if (piece) piece.appendChild(document.createTextNode(' '));
   }
   if (first) {
     const br = body.getBoundingClientRect(), fr = first.getBoundingClientRect(), lr = last.getBoundingClientRect();

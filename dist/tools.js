@@ -311,25 +311,169 @@ function renderLog() {
     const d = document.createElement('div');
     d.className = 'log-row' + (clog.sel && clog.sel.id === e.id ? ' cur' : '');
     d.innerHTML = `<div class="log-when">${esc(e.changed_at)} · <b>${esc(e.category)}</b></div><div>${esc(e.summary)}</div>`;
-    d.onclick = () => { clog.sel = e; clog.shown = 200; renderLog(); renderLogDetails(); };
+    d.onclick = () => { clog.sel = e; clog.shown = 100; clog.detailAll = false; renderLog(); renderLogDetails(); };
     box.appendChild(d);
   }
   if (!rows.length) box.innerHTML = '<div class="muted">Nothing logged yet.</div>';
+}
+
+// ---- word-level diff of a Before / After text (port of the desktop's ComputeChangeLogDiff) ----
+function diffAppend(spans, t, changed) {
+  if (!t) return;
+  const last = spans[spans.length - 1];
+  if (last && last.c === changed) last.t += t; else spans.push({ t, c: changed });
+}
+
+function diffTokens(str) {
+  const out = [];
+  const isWord = c => c > ' ' && !'<>="\'/\\'.includes(c);
+  const a = Array.from(str);
+  let i = 0;
+  while (i < a.length) {
+    const ch = a[i];
+    let j = i;
+    if (ch === '<') {
+      j++;
+      while (j < a.length && a[j] !== '>' && a[j] !== '\n') j++;
+      if (j < a.length && a[j] === '>') j++;
+    } else if (ch === ' ' || ch === '\t') {
+      while (j < a.length && (a[j] === ' ' || a[j] === '\t')) j++;
+    } else if (isWord(ch)) {
+      while (j < a.length && isWord(a[j])) j++;
+    } else j++;
+    out.push(a.slice(i, j).join(''));
+    i = j;
+  }
+  return out;
+}
+
+// Longest-common-subsequence walk over two arrays; calls same(x) for equal items, del(x) / add(x) otherwise.
+function lcsWalk(A, B, same, del, add) {
+  const cols = B.length + 1, dp = new Int32Array((A.length + 1) * cols);
+  for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--)
+    dp[i * cols + j] = A[i] === B[j] ? dp[(i + 1) * cols + j + 1] + 1 : Math.max(dp[(i + 1) * cols + j], dp[i * cols + j + 1]);
+  let i = 0, j = 0;
+  while (i < A.length && j < B.length) {
+    if (A[i] === B[j]) { same(A[i]); i++; j++; }
+    else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) del(A[i++]);
+    else add(B[j++]);
+  }
+  while (i < A.length) del(A[i++]);
+  while (j < B.length) add(B[j++]);
+}
+
+function diffChars(a, b, oldS, newS) {
+  const A = Array.from(a), B = Array.from(b);
+  let pre = 0;
+  while (pre < A.length && pre < B.length && A[pre] === B[pre]) pre++;
+  let suf = 0;
+  while (suf < A.length - pre && suf < B.length - pre && A[A.length - 1 - suf] === B[B.length - 1 - suf]) suf++;
+  diffAppend(oldS, A.slice(0, pre).join(''), false); diffAppend(newS, B.slice(0, pre).join(''), false);
+  const ma = A.slice(pre, A.length - suf), mb = B.slice(pre, B.length - suf);
+  if (!ma.length || !mb.length || (ma.length + 1) * (mb.length + 1) > 200000) {
+    diffAppend(oldS, ma.join(''), true); diffAppend(newS, mb.join(''), true);
+  } else {
+    lcsWalk(ma, mb, c => { diffAppend(oldS, c, false); diffAppend(newS, c, false); }, c => diffAppend(oldS, c, true), c => diffAppend(newS, c, true));
+  }
+  diffAppend(oldS, A.slice(A.length - suf).join(''), false); diffAppend(newS, B.slice(B.length - suf).join(''), false);
+}
+
+function computeLogDiff(aText, bText) {
+  const A = Array.from(aText.replace(/\r\n?/g, '\n')), B = Array.from(bText.replace(/\r\n?/g, '\n'));
+  const oldS = [], newS = [];
+  if (A.join('') === B.join('')) { diffAppend(oldS, A.join(''), false); diffAppend(newS, B.join(''), false); return [oldS, newS]; }
+  let pre = 0;
+  while (pre < A.length && pre < B.length && A[pre] === B[pre]) pre++;
+  let suf = 0;
+  while (suf < A.length - pre && suf < B.length - pre && A[A.length - 1 - suf] === B[B.length - 1 - suf]) suf++;
+  diffAppend(oldS, A.slice(0, pre).join(''), false); diffAppend(newS, B.slice(0, pre).join(''), false);
+  const ma = A.slice(pre, A.length - suf).join(''), mb = B.slice(pre, B.length - suf).join('');
+  if (ma || mb) {
+    const ta = diffTokens(ma), tb = diffTokens(mb);
+    if (ta.length && tb.length && (ta.length + 1) * (tb.length + 1) <= 200000) {
+      let ha = '', hb = '';
+      const flush = () => { if (ha || hb) { diffChars(ha, hb, oldS, newS); ha = ''; hb = ''; } };
+      lcsWalk(ta, tb, t => { flush(); diffAppend(oldS, t, false); diffAppend(newS, t, false); }, t => { ha += t; }, t => { hb += t; });
+      flush();
+    } else diffChars(ma, mb, oldS, newS);
+  }
+  diffAppend(oldS, A.slice(A.length - suf).join(''), false); diffAppend(newS, B.slice(B.length - suf).join(''), false);
+  return [oldS, newS];
+}
+
+// A headed line of a text edit: "- Genesis 15:7 (Work text):", "(Source text)", "(Comments)", module properties.
+function isTextEditHeader(h) {
+  return /\([^)]*text[^)]*\)\s*:?\s*$/i.test(h) || /\(comments\)|module properties/i.test(h);
+}
+
+function diffSideEl(spans, added) {
+  const frag = document.createDocumentFragment();
+  const sign = added ? '  + ' : '  - ';
+  let line = null;
+  const newLine = () => { line = document.createElement('div'); line.className = 'dl'; const g = document.createElement('span'); g.className = added ? 'dsign-add' : 'dsign-del'; g.textContent = sign; line.appendChild(g); frag.appendChild(line); };
+  if (!spans.length) { newLine(); const m = document.createElement('span'); m.className = 'muted'; m.textContent = '(empty)'; line.appendChild(m); return frag; }
+  for (const sp of spans) {
+    const parts = sp.t.split('\n');
+    parts.forEach((seg, k) => {
+      if (k > 0) line = null;
+      if (!line) newLine();
+      if (!seg && !(sp.c && k < parts.length - 1)) return;
+      const el = document.createElement('span');
+      el.textContent = seg || ' ';
+      if (sp.c) el.className = added ? 'dhi-add' : 'dhi-del';
+      line.appendChild(el);
+    });
+  }
+  return frag;
 }
 
 function renderLogDetails() {
   const e = clog.sel, box = $('logDetails'), more = $('logMore');
   more.classList.add('hidden');
   if (!e) { box.innerHTML = '<span class="muted">Tap an entry.</span>'; return; }
-  const lines = String(e.details || '').split('\n');
-  const cap = clog.detailAll ? lines.length : clog.shown;
-  const part = lines.slice(0, cap);
-  box.innerHTML = part.map(l => {
-    const cls = /^\s*[-−]/.test(l) ? 'diff-del' : /^\s*\+/.test(l) ? 'diff-add' : '';
-    return `<div class="${cls}">${esc(l) || '&nbsp;'}</div>`;
-  }).join('') || '<span class="muted">No details.</span>';
-  if (lines.length > cap) {
-    $('logMoreText').textContent = `Showing ${cap} of ${lines.length} lines `;
+  box.innerHTML = '';
+  const addLine = (txt, cls) => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = txt || ' '; box.appendChild(d); };
+  const meta = (k, v) => { const d = document.createElement('div'); const b = document.createElement('b'); b.className = 'muted'; b.textContent = k; d.appendChild(b); d.appendChild(document.createTextNode(v)); box.appendChild(d); };
+  meta('Date & Time: ', e.changed_at); meta('Category:    ', e.category); meta('Description: ', e.summary);
+  const details = String(e.details || '').trim() ? String(e.details).replace(/\r\n?/g, '\n').split('\n') : null;
+  if (!details) return;
+  addLine('');
+  const limit = clog.detailAll ? Infinity : clog.shown;
+  let shown = 0, hidden = 0, header = '', i = 0;
+  const lead = s => s.length - s.replace(/^ +/, '').length;
+  while (i < details.length) {
+    const line = details[i], tl = line.replace(/^\s+/, '');
+    if (shown >= limit && line.trim() && line.endsWith(':') && isTextEditHeader(line)) {
+      for (let k = i; k < details.length; k++) if (details[k].trim() && details[k].endsWith(':') && isTextEditHeader(details[k])) hidden++;
+      break;
+    }
+    if (tl.startsWith('Before:') && isTextEditHeader(header)) {
+      const ind = lead(line);
+      let before = tl.slice(7).replace(/^\s+/, ''), afterIdx = -1;
+      for (let j = i + 1; j < details.length; j++) {
+        if (lead(details[j]) === ind && details[j].replace(/^\s+/, '').startsWith('After:')) { afterIdx = j; break; }
+        if (lead(details[j]) < ind && details[j].trim()) break;
+      }
+      if (afterIdx >= 0) {
+        for (let k = i + 1; k < afterIdx; k++) before += '\n' + details[k];
+        let after = details[afterIdx].replace(/^\s+/, '').slice(6).replace(/^\s+/, '');
+        let end = afterIdx;
+        for (let k = afterIdx + 1; k < details.length; k++) {
+          const t = details[k], tt = t.replace(/^\s+/, '');
+          if (!tt || lead(t) < ind || (lead(t) === ind && (tt.startsWith('Before:') || tt.startsWith('After:')))) break;
+          after += '\n' + t; end = k;
+        }
+        const [o, n] = computeLogDiff(before === '(empty)' ? '' : before, after === '(empty)' ? '' : after);
+        box.appendChild(diffSideEl(o, false)); box.appendChild(diffSideEl(n, true));
+        shown++; i = end + 1; continue;
+      }
+    }
+    if (line.trim() && line.endsWith(':')) { header = line; const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = line; d.appendChild(b); box.appendChild(d); }
+    else addLine(line);
+    i++;
+  }
+  if (hidden > 0) {
+    $('logMoreText').textContent = `${hidden} more text change${hidden === 1 ? '' : 's'} not shown yet `;
     more.classList.remove('hidden');
   }
 }

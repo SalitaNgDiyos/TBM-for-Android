@@ -360,7 +360,7 @@ fn dig_chapter(state: State<AppState>, source: String, book: i32, chapter: i32) 
         let mut out: Vec<(i32, String, String)> = Vec::new();
         for (id, text) in rows.flatten() {
             let label = id.rsplit(',').next().unwrap_or("").to_string();
-            let t = dig::plain(&text);
+            let t = dig::plain_fmt(&text);
             if !t.is_empty() {
                 out.push((label.parse().unwrap_or(0), label, t));
             }
@@ -1122,6 +1122,72 @@ fn github_commit_book(app: AppHandle, state: State<AppState>, book_id: i32, othe
     commit_book(&conn, &read_token(&app), book_id)
 }
 
+#[derive(Serialize)]
+struct GitHubStatus {
+    state: String, // "match" | "differ" | "missing" | "unconfigured"
+    differ: usize,
+    total: usize,
+    path: String,
+    branch: String,
+}
+
+/// Read-only: compares this book's Work Text with the book file on GitHub. Never commits.
+fn book_status(conn: &Connection, token: &str, book_id: i32) -> Result<GitHubStatus, String> {
+    let ctx = read_context(conn);
+    let repo_url = read_info(conn, KEY_GH_REPO_URL);
+    let (owner, repo) = match parse_owner_repo(&repo_url) {
+        Some(x) if !token.is_empty() => x,
+        _ => return Ok(GitHubStatus { state: "unconfigured".into(), differ: 0, total: 0, path: String::new(), branch: String::new() }),
+    };
+    let auth = format!("Bearer {}", token);
+    let api = format!("https://api.github.com/repos/{}/{}", owner, repo);
+    let mut branch = read_info(conn, KEY_GH_BOOK_BRANCH).trim().to_string();
+    if branch.is_empty() {
+        branch = read_info(conn, KEY_GH_BRANCH_NAME).trim().to_string();
+    }
+    if branch.is_empty() {
+        let info = gh_get(&api, &auth)?.ok_or_else(|| format!("Repository {}/{} not found (or the token cannot see it).", owner, repo))?;
+        branch = info.get("default_branch").and_then(|v| v.as_str()).unwrap_or("main").to_string();
+    }
+    let (text, count) = build_book_text(conn, &ctx, book_id)?;
+    let path = book_repo_path(&read_info(conn, KEY_GH_BOOK_FOLDER), &ctx.versification, book_id);
+    let url = format!("{}/contents/{}?ref={}", api, encode_path(&path), encode_path(&branch));
+    let remote = match gh_get(&url, &auth)? {
+        None => return Ok(GitHubStatus { state: "missing".into(), differ: count, total: count, path, branch }),
+        Some(j) => j,
+    };
+    let b64 = remote.get("content").and_then(|s| s.as_str()).unwrap_or("");
+    let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(clean).map_err(|e| format!("Could not read the GitHub file: {}", e))?;
+    let remote_text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+    Ok(GitHubStatus {
+        state: if remote_text == text { "match".into() } else { "differ".into() },
+        differ: diff_line_count(&text, &remote_text),
+        total: count,
+        path,
+        branch,
+    })
+}
+
+/// Number of lines that differ between two texts (position by position; surplus lines count too).
+fn diff_line_count(a: &str, b: &str) -> usize {
+    let (la, lb): (Vec<&str>, Vec<&str>) = (a.trim_end_matches('\n').split('\n').collect(), b.trim_end_matches('\n').split('\n').collect());
+    (0..la.len().max(lb.len())).filter(|i| la.get(*i) != lb.get(*i)).count()
+}
+
+#[tauri::command(async)]
+fn github_status(app: AppHandle, state: State<AppState>, book_id: i32, other: Option<bool>) -> Result<GitHubStatus, String> {
+    let conn = open_conn(&state)?;
+    migrate_old_github_settings(&app, &conn)?;
+    if is_other(&conn, other) {
+        let view = other_slot_view(&app, &state)?;
+        let res = book_status(&view, &read_token(&app), book_id);
+        copy_back_slot_settings(&conn, &view)?;
+        return res;
+    }
+    book_status(&conn, &read_token(&app), book_id)
+}
+
 // ---------------------------------------------------------------------------
 // Publish to GitHub (the desktop's Project -> Publish to GitHub)
 // ---------------------------------------------------------------------------
@@ -1717,6 +1783,7 @@ pub fn run() {
             get_github_config,
             save_github_config,
             github_commit_book,
+            github_status,
             github_commit_verse,
             set_auto_commit,
             get_publish_settings,
@@ -1745,6 +1812,13 @@ pub fn run() {
 #[cfg(test)]
 mod panel_order_tests {
     use super::clean_panel_order;
+
+    #[test]
+    fn diff_line_count_counts_changed_and_extra_lines() {
+        assert_eq!(super::diff_line_count("a\nb\nc\n", "a\nb\nc\n"), 0);
+        assert_eq!(super::diff_line_count("a\nX\nc\n", "a\nb\nc\n"), 1);
+        assert_eq!(super::diff_line_count("a\nb\nc\nd\n", "a\nb\nc\n"), 1);
+    }
 
     #[test]
     fn panel_order_accepts_only_the_four_slots_once() {

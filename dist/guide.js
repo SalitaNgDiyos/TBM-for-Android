@@ -56,6 +56,7 @@
       'Select a Source word on the Link tab, then open Dig. The upper part shows its dictionary entry (the one Menu → Dictionaries uses). With several Strong\'s numbers on the word, tap the number you want.',
       'Pinch on the entry to change its text size. Verse references in the entry are live: tap one and the Bible below shows that chapter with the verse marked, in the middle of the panel.',
       'The reference Bibles are in three tabs; each tab has Select Bible. Pick a text of the project (Source, Work Text, Reference 1 or 2) or a Bible file from the phone: theWord (.ont .ot .nt), e-Sword (.bblx .bbli .bbl), USFM or USFX (including the deuterocanon books), also zipped or .gz. The files are only read, nothing is imported into the project, and each tab remembers its choice.',
+      'Paragraphs and indents of the chosen Bible (new paragraphs, poetry lines, indented lines) are shown as in the original; a Bible without such marks stays one flowing paragraph.',
     ], show: { sel: '.tab[data-tab=dig]', text: 'Dig is here.' } },
     { id: 'find', title: 'Find & Replace, Go to verse', body: [
       'Menu → Find & Replace (or Ctrl+F; Ctrl+H opens the Replace tab). Look in the Work Text, Source, the references, Comments, all texts, or only the unassociated words. Choose Normal, Extended (\\n \\t \\xHH) or Regular expression mode, Match case, Whole words and Wrap around.',
@@ -64,7 +65,7 @@
       'Menu → Go to verse (or Ctrl+G, or Type a reference inside the verse picker): type jn 3 16, 1co 13:4, ps 23, 3 16 (this book) or :16 (this chapter). English, Tagalog and the project\'s own book names work.',
     ], show: { sel: '#btnFind', text: 'Find & Replace is here.' } },
     { id: 'changelog', title: 'Project change log', body: [
-      'Menu → Project change log shows what was changed in the project: texts edited, replaced, imported, links and status. Search it, filter by category, tap an entry to see the lines that changed.',
+      'Menu → Project change log shows what was changed in the project: texts edited, replaced, imported, links and status. Search it, filter by category, tap an entry to see the lines that changed. For a text edit, the old (-) and new (+) lines are shown with the changed words highlighted, red for removed and green for added, as on the PC. Long lists show the first 100 changes; Show more adds 200, Show all adds the rest.',
       'Add note writes your own line into the log. Copy puts the entry (or the filtered list) on the clipboard. Export saves a text report or a CSV file.',
     ], show: { sel: '#btnChangeLog', text: 'The change log is here.' } },
     { id: 'tabs', title: 'Link, Chapter and Notes', body: [
@@ -94,6 +95,11 @@
       'After you save an edit of the Work Text, the moment you go to another verse that verse alone is sent to GitHub: only its line in the book file changes, with the message "Update Genesis 1:2".',
       'If the phone is offline or GitHub refuses, a short message says it was skipped. Nothing is lost: the verse goes with your next Commit Current Book.',
       'Only edits of the Work Text count; changing word links does not send anything.',
+    ], show: { sel: '#btnMenu', text: 'Open the Menu, then GitHub settings.' } },
+    { id: 'ghstatus', title: 'Is my GitHub up to date?', body: [
+      'Menu → GitHub settings → Check GitHub status compares the book you are in with its file on GitHub. It never changes anything.',
+      'It answers "Book matches the repo", "N verses differ from the repo; commit needed", "Not on GitHub yet", or "Can\'t reach GitHub" when you are offline.',
+      'If it says commit needed, tap Commit Current Book.',
     ], show: { sel: '#btnMenu', text: 'Open the Menu, then GitHub settings.' } },
     { id: 'texts', title: 'Texts & books (replace text, add Bible books)', body: [
       'Menu → Texts & books is the PC\'s Texts tab. Choose a text at the top: Source, Work Text (1 / 2), Reference 1 or Reference 2.',

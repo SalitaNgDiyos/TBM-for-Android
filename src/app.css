@@ -378,3 +378,12 @@ a.vref.cur { background: var(--accent); color: #fff; border-radius: 4px; padding
 .dock { left: 50%; right: auto; transform: translateX(-50%); width: auto; justify-content: center; gap: 14px; padding: 0 7px 0 16px; }
 .check-row { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: var(--muted); margin: 8px 2px; }
 .check-row input { width: 20px; height: 20px; margin-top: 1px; flex: none; }
+.dig-body .dpar { margin: 0 0 2px; }
+
+/* change-log word-level diff (colours follow the desktop app) */
+:root{--dsign-del:#ff828a;--dsign-add:#6eeb91;--dhi-del-bg:#94262e;--dhi-del-fg:#ffe8e8;--dhi-add-bg:#1e783e;--dhi-add-fg:#e2ffe8}
+html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--dsign-del:#be1e26;--dsign-add:#1a7f37;--dhi-del-bg:#ffbec4;--dhi-del-fg:#880c14;--dhi-add-bg:#acf2bd;--dhi-add-fg:#0c6222}
+.log-details .dl{white-space:pre-wrap;word-break:break-word}
+.dsign-del{color:var(--dsign-del);font-weight:700}.dsign-add{color:var(--dsign-add);font-weight:700}
+.dhi-del{background:var(--dhi-del-bg);color:var(--dhi-del-fg);font-weight:700;border-radius:2px}
+.dhi-add{background:var(--dhi-add-bg);color:var(--dhi-add-fg);font-weight:700;border-radius:2px}

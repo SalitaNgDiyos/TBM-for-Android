@@ -20,6 +20,7 @@
 
   <nav class="tabs">
     <button class="tab active" data-tab="work">Link</button>
+    <button class="tab" data-tab="dig">Dig</button>
     <button class="tab" data-tab="chapter">Chapter</button>
     <button class="tab" data-tab="notes">Notes</button>
   </nav>
@@ -103,6 +104,15 @@
 
     </section>
 
+    <section id="tabDig" class="tab-panel hidden">
+      <div class="card dig-dict">
+        <div class="card-head"><span id="digTitle" class="label">Dictionary</span></div>
+        <div id="digChips" class="dig-chips"></div>
+        <div id="digEntry" class="dig-entry details-body"><span class="muted">Select a Source word on the Link tab, then come here.</span></div>
+      </div>
+      <div id="digBibles"></div>
+    </section>
+
     <section id="tabChapter" class="tab-panel hidden">
       <div class="chapter-controls">
         <select id="chapPanelSelect">
@@ -135,11 +145,6 @@
       <span class="slider"></span>
       <span class="switch-label">Associate</span>
     </label>
-    <div class="dock-nav">
-      <button id="btnPrevVerse" class="round-btn" aria-label="Previous verse">&lsaquo;</button>
-      <span id="dockVerse" class="dock-verse">Verse</span>
-      <button id="btnNextVerse" class="round-btn" aria-label="Next verse">&rsaquo;</button>
-    </div>
     <button id="btnConfirm" class="primary-btn dock-confirm invisible">Confirm</button>
   </div>
 
@@ -238,6 +243,17 @@
         <button id="btnLogExport" class="small-btn">Export…</button>
         <button id="btnLogRefresh" class="small-btn">Refresh</button>
       </div>
+    </div>
+  </div>
+
+  <div id="digPickModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong id="digPickTitle">Select Bible</strong>
+        <button id="btnCloseDigPick" class="small-btn">Close</button>
+      </div>
+      <div id="digPickList" class="dig-pick-list"></div>
+      <p class="edit-note">Bible files are read as they are (theWord .ont .ot .nt, e-Sword .bblx, USFM or USFX, also zipped or .gz). Nothing is added to the project.</p>
     </div>
   </div>
 
@@ -457,6 +473,7 @@
   <script src="app.js"></script>
   <script src="lookup.js"></script>
   <script src="tools.js"></script>
+  <script src="dig.js"></script>
   <script src="guide.js"></script>
 </body>
 </html>

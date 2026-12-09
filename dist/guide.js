@@ -50,6 +50,11 @@
       'The order is saved in the project (the same setting the PC uses), so it shows on the PC too.',
       'Word details has a grip too: drag it under any panel, or low on the screen to put it back in the bottom bar. Its place is saved in the project.',
     ], show: { sel: '#btnRearrange', text: 'Start rearranging here.' } },
+    { id: 'dig', title: 'Dig: dictionary and reference Bibles', body: [
+      'Select a Source word on the Link tab, then open Dig. The upper part shows its dictionary entry (the one Menu → Dictionaries uses). With several Strong\'s numbers on the word, tap the number you want.',
+      'Verse references in the entry are live: tap one and the three Bible panels below show that chapter with the verse marked.',
+      'Each panel has Select Bible. Pick a text of the project (Source, Work Text, Reference 1 or 2) or a Bible file from the phone: theWord (.ont .ot .nt), e-Sword (.bblx), USFM or USFX, also zipped or .gz. The files are only read, nothing is imported into the project, and each panel remembers its choice.',
+    ], show: { sel: '.tab[data-tab=dig]', text: 'Dig is here.' } },
     { id: 'find', title: 'Find & Replace, Go to verse', body: [
       'Menu → Find & Replace (or Ctrl+F; Ctrl+H opens the Replace tab). Look in the Work Text, Source, the references, Comments, all texts, or only the unassociated words. Choose Normal, Extended (\\n \\t \\xHH) or Regular expression mode, Match case, Whole words and Wrap around.',
       'Find next and Find prev jump to the verse; a small bar at the bottom steps through the results. Find all lists every verse.',
@@ -123,7 +128,6 @@
     { sel: '#workWords', text: 'Your Work Text. Words you tap here are matched with the selected Source word.' },
     { sel: '#detailsBody', text: 'Word details: Strong\'s number, meaning and morph code for the word you tapped.' },
     { sel: '#dock .switch', text: 'Associate: turn it on to link words.' },
-    { sel: '#dock .dock-nav', text: 'Previous and next verse.' },
     { sel: '#btnConfirm', text: 'Confirm links the selected words. It appears when Associate is on.', force: true },
   ];
 

@@ -329,3 +329,22 @@ body.rearranging #detailsDock.hidden { display: block !important; position: fixe
 .log-details { max-height: 24vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12px; font-family: monospace; white-space: pre-wrap; word-break: break-word; margin-top: 4px; }
 .log-detail-head { margin-top: 8px; font-size: 13px; }
 .diff-add { color: #1a7f37; } .diff-del { color: #c62828; }
+
+/* Confirm is clearly off until a Source word is highlighted */
+.primary-btn:disabled { opacity: .35; filter: grayscale(.6); cursor: default; }
+
+/* Dig tab */
+.dig-dict { margin-bottom: 8px; }
+.dig-entry { max-height: 38vh; overflow-y: auto; }
+.dig-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.dig-chips .small-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+a.vref { color: var(--accent); text-decoration: underline; text-decoration-style: dotted; cursor: pointer; white-space: nowrap; }
+a.vref.cur { background: var(--accent); color: #fff; border-radius: 4px; padding: 0 2px; }
+.dig-bible { margin-bottom: 8px; }
+.dig-body { max-height: 20vh; overflow-y: auto; position: relative; line-height: 1.0; }
+.dig-ref { font-weight: 700; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.dv sup { font-size: .6em; color: var(--muted); }
+.dv.hit { background: var(--hl, rgba(255, 200, 0, .28)); border-radius: 3px; }
+.dig-pick-list .small-btn { text-align: left; }
+.dig-pick-list .small-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tabs .tab { padding-left: 4px; padding-right: 4px; }

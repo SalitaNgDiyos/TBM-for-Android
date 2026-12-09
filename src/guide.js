@@ -45,6 +45,14 @@
       'A green "+N linked" count comes from linked projects (next topic).',
       'Tap the "Translation memory" heading (▾) to fold the panel away and tap it again to open it. The phone remembers it.',
     ], show: { sel: '#detailsCard', text: 'Translation memory is under Word details.' } },
+    { id: 'exportproj', title: 'Export, close and recent projects', body: [
+      'Menu → Export (USFM / theWord): choose the format, then the whole project or only the books you tick. USFM is a zip with one file per book; theWord is a module file (.ont, .ot or .nt) in which the books you did not tick stay empty. Both are built the same way as Publish to GitHub, then the phone offers to save the file.',
+      'Menu → Recent projects lists the projects kept on this phone, newest first; tap one to open it. The start screen shows the same list.',
+      'Menu → Close project puts the last changes on GitHub if they are waiting, then takes you back to the start screen.',
+    ], show: { sel: '#btnMenu', text: 'Export, Recent projects and Close project are in the Menu.' } },
+    { id: 'copyword', title: 'Copy a word', body: [
+      'Touch and hold a word for half a second to copy it: Source words, Work Text words (with Link off; with Link on, holding a Work Text word still links it), the third panel, the Chapter tab and the Dig tab, including the dictionary entry.',
+    ], show: { sel: '#btnMenu', text: 'Hold any word to copy it.' } },
     { id: 'patches', title: 'Patches', body: [
       'A patch is the desktop iBiblia\'s .ibpatch file: the Source, Work Text, links, comments and status of chosen verses. The phone makes and reads the same files.',
       'Menu → Create patch: tick the chapters (or a whole book) and tap Make patch; the phone offers to save the file.',

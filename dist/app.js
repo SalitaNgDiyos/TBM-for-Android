@@ -303,7 +303,7 @@ function render() {
     (state.linkMode && state.sel.has(idx) ? ' selected' : '') +
     (idx === focusSrc ? ' selected' : '') +
     (srcHi.has(idx) ? ' paired-hi' : ''),
-  onTapSource, null);
+  onTapSource, idx => copyWord(state.srcSyn[idx] && state.srcSyn[idx].text));
 
   renderVerse($('workWords'), state.dstSyn, (idx, s) =>
     (sb.has(idx) ? ' linked' : (isWord(s) ? ' unlinked' : '')) +
@@ -551,7 +551,9 @@ async function onTapWork2(idx) {
 // (several Source and Work Text words may already be selected; works in either Work Text).
 async function onHoldWork(idx, other) {
   if (!state.linkMode) {
-    await (other ? onTapWork2(idx) : onTapWork(idx));
+    // Link off: holding a word copies it
+    const syn = other ? state.dst2Syn : state.dstSyn;
+    copyWord(syn[idx] && syn[idx].text);
     return;
   }
   startWorkFirst();
@@ -1227,6 +1229,8 @@ function applyLayout() {
 
 async function onProjectLoaded(summary) {
   state.project = summary;
+  state.autoPending = null;
+  state.touchedVerse = null;
   state.editing = false;
   state.editing2 = false;
   state.linkMode = false; // association is always off when a project opens
@@ -1687,6 +1691,7 @@ $('btnMenu').onclick = () => guarded(async () => {
   $('ghForRow').classList.toggle('hidden', !w2);
   $('shownRow').classList.toggle('hidden', !w2);
   $('btnTexts').classList.toggle('hidden', !state.project);
+  $('btnCloseProject').classList.toggle('hidden', !state.project);
   showShown();
   const sw = $('btnSwitchWork');
   sw.classList.toggle('hidden', !w2);
@@ -2335,12 +2340,11 @@ $('btnInstallUpdate').onclick = async () => {
   }
 };
 
-(async function init() {
-  guarded(initDictionaries);
-  setTimeout(() => checkUpdate(false), 1500);
+async function loadRecent() {
+  const box = $('recentList');
+  box.innerHTML = '';
   try {
     const recent = await invoke('list_recent_projects');
-    const box = $('recentList');
     for (const p of recent) {
       const btn = document.createElement('button');
       btn.className = 'small-btn';
@@ -2352,4 +2356,10 @@ $('btnInstallUpdate').onclick = async () => {
       box.appendChild(btn);
     }
   } catch (_) {}
+}
+
+(async function init() {
+  guarded(initDictionaries);
+  setTimeout(() => checkUpdate(false), 1500);
+  loadRecent();
 })();

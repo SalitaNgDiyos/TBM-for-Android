@@ -756,7 +756,7 @@ fn list_recent_projects(app: AppHandle) -> Result<Vec<String>, String> {
             }
         }
     }
-    out.sort();
+    out.sort_by_key(|p| std::cmp::Reverse(fs::metadata(p).and_then(|m| m.modified()).ok()));
     Ok(out)
 }
 
@@ -977,6 +977,36 @@ fn prepare_export_project(app: AppHandle, state: State<AppState>) -> Result<(Str
     }
     fs::copy(&src, &out).map_err(|e| e.to_string())?;
     Ok((out.to_string_lossy().to_string(), out_name))
+}
+
+/// Export of the whole project or chosen books, as USFM (a zip, one file per
+/// book) or as a theWord module (.ont/.ot/.nt, chosen books filled in).
+#[tauri::command(async)]
+fn export_project(app: AppHandle, state: State<AppState>, format: String, books: Vec<i32>) -> Result<(String, String), String> {
+    let conn = open_conn(&state)?;
+    let name = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+    let stem = Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("project").to_string();
+    let saved = read_info(&conn, "github.base_filename");
+    let base = clean_base_name(if saved.trim().is_empty() { &stem } else { saved.trim() });
+    let built = publish::build_project(&conn, &|_| {})?;
+    let part = if books.is_empty() { String::new() } else if books.len() == 1 { format!("_{}", usfm_code(books[0])) } else { "_books".to_string() };
+    let (bytes, out_name) = if format == "usfm" {
+        (publish::usfm_zip_bytes(&built, &base, &books)?, format!("{}{}_{}UTC.usfm.zip", base, part, now_stamp()))
+    } else {
+        let ext = publish::scope_extension(&built.scope);
+        (publish::the_word_bytes_books(&built, &books), format!("{}{}_{}UTC{}", base, part, now_stamp(), ext))
+    };
+    let out = app_dir(&app, "exports")?.join(&out_name);
+    fs::write(&out, bytes).map_err(|e| e.to_string())?;
+    Ok((out.to_string_lossy().to_string(), out_name))
+}
+
+/// Closes the project (the front end shows the start screen again).
+#[tauri::command]
+fn close_project(state: State<AppState>) -> Result<(), String> {
+    *state.db_path.lock().map_err(|_| "lock poisoned".to_string())? = None;
+    state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clear();
+    Ok(())
 }
 
 /// One book as USFM, with the printed verse numbers of the project's layout
@@ -1715,7 +1745,7 @@ fn publish_on(app: &AppHandle, conn: &Connection, settings: PublishSettings, not
     }
     if settings.usfm_zip {
         progress("Building the USFM zip\u{2026}");
-        files.push((format!("{}.usfm.zip", base), publish::usfm_zip_bytes(&built, &base)?));
+        files.push((format!("{}.usfm.zip", base), publish::usfm_zip_bytes(&built, &base, &[])?));
     }
     let auth = format!("Bearer {}", token);
     let rel = publish::create_or_load_release(
@@ -2195,6 +2225,8 @@ pub fn run() {
             get_chapter_view,
             prepare_export_project,
             export_usfm_book,
+            export_project,
+            close_project,
             get_github_config,
             save_github_config,
             github_commit_book,

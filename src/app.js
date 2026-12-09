@@ -443,6 +443,7 @@ function autoSelect(after) {
   state.mark2 = state.dual ? dstLinkedTo(state.sel, state.pairs2) : new Set();
   state.done = next < 0;
   state.autoSel = next >= 0;   // chosen by the app, not by a tap
+  state.workFirst = false;
 }
 
 async function onTapSource(idx) {
@@ -452,7 +453,11 @@ async function onTapSource(idx) {
     return;
   }
   state.done = false;
+  // Work Text words were tapped while the app's own choice was selected: the Source word you
+  // tap now replaces that choice (Work Text first). Otherwise taps add to the selection.
+  if (state.autoSel && state.workFirst) state.sel = new Set();
   state.autoSel = false;
+  state.workFirst = false;
   // One tap per word: tapping adds a Source word to the selection, tapping it again removes it.
   const one = new Set([idx]);
   if (state.sel.has(idx)) {
@@ -471,16 +476,10 @@ async function onTapSource(idx) {
   refresh();
 }
 
-// Tapping a Work Text word first (Associate on) is allowed: the Source word chosen
-// by the app is dropped, so the next Source word you tap is the one that gets linked.
+// Tapping a Work Text word before any Source word of your own (Associate on) is allowed.
+// The word the app selected stays selected; if you then tap a Source word, that word is used instead.
 function startWorkFirst() {
-  if (state.autoSel) {
-    state.sel = new Set();
-    state.mark = new Set();
-    state.mark2 = new Set();
-    state.autoSel = false;
-    state.done = false;
-  }
+  if (state.autoSel) state.workFirst = true;
 }
 
 async function onTapWork(idx) {
@@ -722,6 +721,11 @@ $('thirdSelect').onchange = () => {
 };
 
 async function loadVerse(pareId) {
+  if (state.autoPending && state.autoPending !== pareId) {
+    const left = state.autoPending;
+    state.autoPending = null;
+    autoCommitVerse(left);
+  }
   const v = await invoke('get_verse', { pareId });
   state.verse = v;
   const [b, c] = pareId.split(',').map(Number);
@@ -1322,6 +1326,7 @@ $('btnSaveEdit').onclick = () => guarded(async () => {
     if (lost > 0) toast(`${lost} link(s) removed: their words were deleted`, 5000);
   }
   await invoke('save_verse_text', { pareId: v.pare_id, workText: text, pairs, other: false });
+  if (text !== v.work_text) state.autoPending = v.pare_id;
   state.editing = false;
   $('editBox').classList.add('hidden');
   $('workWords').classList.remove('hidden');
@@ -1543,6 +1548,7 @@ async function loadGitHubSettings() {
   $('ghBranch').value = cfg.branch || '';
   $('ghFolder').value = cfg.folder || '';
   $('ghToken').value = cfg.token || '';
+  $('chkAutoCommit').checked = !!cfg.auto_commit;
   $('btnGhFor1').classList.toggle('on', ghWork() === 1);
   $('btnGhFor2').classList.toggle('on', ghWork() === 2);
 }
@@ -1614,6 +1620,26 @@ $('btnExportUsfm').onclick = () => guarded(async () => {
   saveToDevice(path, name, 'USFM');
 });
 
+// Auto-commit on verse change (the desktop's option): the switch is saved at once.
+$('chkAutoCommit').onchange = () => guarded(async () => {
+  const on = $('chkAutoCommit').checked;
+  try {
+    if (on) await saveGitHubSettings();
+    await invoke('set_auto_commit', { on, other: ghOther() });
+    toast(on ? 'Auto-commit on verse change: on' : 'Auto-commit on verse change: off');
+  } catch (e) {
+    $('chkAutoCommit').checked = !on;
+    toast(String(e), 5000);
+  }
+});
+
+// A verse whose Work Text was just saved is committed, alone, when you leave it.
+function autoCommitVerse(pareId) {
+  invoke('github_commit_verse', { pareId }).then(r => {
+    if (r && /^Committed/.test(r)) toast('GitHub: ' + r);
+  }).catch(() => toast('GitHub auto-commit skipped (offline/error)', 3000));
+}
+
 async function saveGitHubSettings() {
   await invoke('save_github_config', {
     cfg: {
@@ -1621,6 +1647,7 @@ async function saveGitHubSettings() {
       branch: $('ghBranch').value,
       folder: $('ghFolder').value,
       token: $('ghToken').value,
+      auto_commit: $('chkAutoCommit').checked,
     },
     other: ghOther(),
   });

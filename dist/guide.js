@@ -23,7 +23,9 @@
       '2. The next unlinked Source word is selected for you. Tap other Source words to add or remove them: one tap each.',
       '3. Tap the Work Text words that translate it. Each tap adds or removes a word.',
       '4. Tap Confirm (bottom right). The words become linked and the next Source word is selected.',
-      'Shortcut: with one Work Text on screen, tap and hold a Work Text word to mark it and Confirm in one step.',
+      'You can also go the other way round: tap the Work Text words first, then tap the Source word.',
+      'Shortcut: tap and hold a Work Text word (in either Work Text) to add it to the words you have marked and Confirm in one step. It works with several Source or Work Text words selected.',
+      'If you tap a word with Associate off and then turn Associate on, that word stays selected (no jump to the next word until you Confirm).',
       'Linked words are shown stronger, unlinked words dimmer. Only the selected word and the words linked to a tapped word are highlighted.',
     ], show: { sel: '#dock .switch', text: 'Turn Associate on to start linking.' } },
     { id: 'unlink', title: 'Unlinking and clearing', body: [

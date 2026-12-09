@@ -1365,7 +1365,7 @@ mod real_project {
             r
         };
         let built = crate::publish::build_project(&conn, &|_| {}).unwrap();
-        let zip = crate::publish::usfm_zip_bytes(&built, "t").unwrap();
+        let zip = crate::publish::usfm_zip_bytes(&built, "t", &[]).unwrap();
         let module = crate::publish::the_word_bytes(&built);
         let (keep, labels) = usfm_labels(&conn).unwrap();
         let res =

@@ -1504,9 +1504,31 @@ pub fn the_word_bytes(b: &Built) -> Vec<u8> {
     the_word_file(&b.lines, &b.props, b.rtl)
 }
 
-pub fn usfm_zip_bytes(b: &Built, base: &str) -> Result<Vec<u8>, String> {
+/// The theWord file with only the chosen books filled in (the other verse lines
+/// stay empty, as theWord needs its fixed number of lines). No books = all.
+pub fn the_word_bytes_books(b: &Built, books: &[i32]) -> Vec<u8> {
+    if books.is_empty() {
+        return the_word_bytes(b);
+    }
+    let slots = kjv_slots(&b.scope);
+    let lines: Vec<String> = b
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| match slots.get(i) {
+            Some(s) if books.contains(&s.0) => l.clone(),
+            _ => String::new(),
+        })
+        .collect();
+    the_word_file(&lines, &b.props, b.rtl)
+}
+
+/// The USFM zip; `books` limits it to the chosen books (empty = the whole project).
+pub fn usfm_zip_bytes(b: &Built, base: &str, books: &[i32]) -> Result<Vec<u8>, String> {
+    let want = |n: i32| books.is_empty() || books.contains(&n);
     if is_profile_versification(&b.versification) {
-        let files = usfm_books_published(&b.versification, &b.rows, &b.props, base);
+        let rows: Vec<(i32, i32, i32, String)> = b.rows.iter().filter(|r| want(r.0)).cloned().collect();
+        let files = usfm_books_published(&b.versification, &rows, &b.props, base);
         if files.is_empty() {
             return Err("There is no Bible text to export as USFM.".to_string());
         }
@@ -1525,6 +1547,11 @@ pub fn usfm_zip_bytes(b: &Built, base: &str) -> Result<Vec<u8>, String> {
             refs.push(t);
             has_apoc = true;
         }
+    }
+    if !books.is_empty() {
+        let keep: Vec<usize> = (0..refs.len()).filter(|i| want(refs[*i].0)).collect();
+        verses = keep.iter().map(|i| verses[*i].clone()).collect();
+        refs = keep.iter().map(|i| refs[*i]).collect();
     }
     let has_ot = matches!(b.scope.as_str(), "OT" | "ONT") || has_apoc;
     let has_nt = matches!(b.scope.as_str(), "NT" | "ONT");
@@ -1730,6 +1757,8 @@ mod real_project {
             eprintln!("warn: {}", w);
         }
         std::fs::write(format!("{}/out.ot", out), the_word_bytes(&built)).unwrap();
-        std::fs::write(format!("{}/out.usfm.zip", out), usfm_zip_bytes(&built, "base").unwrap()).unwrap();
+        std::fs::write(format!("{}/out.usfm.zip", out), usfm_zip_bytes(&built, "base", &[]).unwrap()).unwrap();
+        std::fs::write(format!("{}/part.ot", out), the_word_bytes_books(&built, &[1])).unwrap();
+        std::fs::write(format!("{}/part.usfm.zip", out), usfm_zip_bytes(&built, "base", &[1]).unwrap()).unwrap();
     }
 }

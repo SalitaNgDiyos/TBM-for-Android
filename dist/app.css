@@ -474,3 +474,11 @@ html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--dsign
 .patch-chap.same, .patch-chap.missing { opacity: .4; }
 .patch-status-row { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 13px; }
 .patch-status-row select { padding: 8px; border-radius: 8px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+
+/* long tap copies the word under the finger */
+#tabChapter, #tabDig, #thirdBody { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* export dialog */
+.small-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+#exportModal .edit-actions { justify-content: flex-start; margin: 4px 0 10px; }
+#exportModal .patch-chaps { margin-bottom: 10px; }

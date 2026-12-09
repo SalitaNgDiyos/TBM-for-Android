@@ -1522,7 +1522,6 @@ async function loadGitHubSettings() {
   $('ghToken').value = cfg.token || '';
   $('btnGhFor1').classList.toggle('on', ghWork() === 1);
   $('btnGhFor2').classList.toggle('on', ghWork() === 2);
-  $('btnCommitGh').textContent = state.project && state.project.work2_enabled ? `Commit Current Book (Work Text ${ghWork()})` : 'Commit Current Book';
 }
 $('btnGhFor1').onclick = () => guarded(async () => { state.ghWork = 1; await loadGitHubSettings(); });
 $('btnGhFor2').onclick = () => guarded(async () => { state.ghWork = 2; await loadGitHubSettings(); });
@@ -1553,11 +1552,25 @@ $('btnMenu').onclick = () => guarded(async () => {
   showShown();
   const sw = $('btnSwitchWork');
   sw.classList.toggle('hidden', !w2);
-  if (w2) sw.textContent = state.project.active_work === 2 ? 'Switch to Work Text 1' : 'Switch to Work Text 2';
+  if (w2) sw.querySelector('.dtt').textContent = state.project.active_work === 2 ? 'Switch to Work Text 1' : 'Switch to Work Text 2';
+  $('drawerProj').textContent = state.project ? state.project.name : 'No project open';
+  $('drawerSub').textContent = state.project && state.verse
+    ? $('navMain').textContent + (w2 ? ` \u00b7 Work Text ${state.project.active_work}` : '')
+    : '';
   showDictStates((await invoke('dictionary_settings')) || []);
   $('moreModal').classList.remove('hidden');
 });
 $('btnCloseMore').onclick = () => $('moreModal').classList.add('hidden');
+$('moreModal').addEventListener('click', e => { if (e.target === $('moreModal')) $('moreModal').classList.add('hidden'); });
+$('btnDictionaries').onclick = () => { $('moreModal').classList.add('hidden'); $('dictModal').classList.remove('hidden'); };
+$('btnCloseDict').onclick = () => $('dictModal').classList.add('hidden');
+$('btnGithub').onclick = () => { $('moreModal').classList.add('hidden'); $('ghModal').classList.remove('hidden'); };
+$('btnCloseGh').onclick = () => $('ghModal').classList.add('hidden');
+$('btnQuickCommit').onclick = () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  $('moreModal').classList.add('hidden');
+  $('btnCommitGh').click();
+};
 
 function saveToDevice(path, name, label) {
   if (window.TbmFiles) {
@@ -2043,8 +2056,7 @@ $('btnPublish').onclick = () => guarded(async () => {
   state.pubOther = ghOther();
   const cfg = await invoke('get_publish_settings', { other: state.pubOther });
   state.pubScope = cfg.scope;
-  const which = state.project.work2_enabled ? `Work Text ${ghWork()}: ` : '';
-  $('pubRepo').textContent = which + (cfg.repo_url ? cfg.repo_url.replace('https://github.com/', '') + (cfg.has_token ? '' : '  (token missing)') : 'not set: fill in Menu \u2192 GitHub and Save Settings');
+  $('pubRepo').textContent = (cfg.repo_url ? cfg.repo_url.replace('https://github.com/', '') + (cfg.has_token ? '' : '  (token missing)') : 'not set: fill in Menu \u2192 GitHub and Save Settings');
   $('pubTheWord').checked = cfg.theword;
   $('pubUsfm').checked = cfg.usfm_zip;
   $('pubBase').value = cfg.base_filename;
@@ -2104,7 +2116,7 @@ async function checkUpdate(manual) {
     return;
   }
   if (!info) return;
-  $('updVersion').textContent = 'Version: ' + info.current;
+  $('updVersion').textContent = '\u00b7 ' + info.current;
   if (!info.newer) {
     if (manual) toast('You have the latest version (' + info.current + ').', 3500);
     return;

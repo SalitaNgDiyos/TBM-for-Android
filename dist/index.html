@@ -257,51 +257,69 @@
     </div>
   </div>
 
-  <div id="moreModal" class="modal hidden">
+  <div id="moreModal" class="modal drawer-modal hidden">
+    <div class="drawer">
+      <div class="drawer-top">
+        <button id="btnCloseMore" class="drawer-x" aria-label="Close menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <b id="drawerProj">No project open</b>
+        <span id="drawerSub"></span>
+        <div class="quick">
+          <button id="btnFind" class="q"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.3-4.3"/></svg>Find</button>
+          <button id="btnGoto" class="q"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h12m0 0-5-5m5 5-5 5"/><path d="M20 5v14"/></svg>Go to</button>
+          <button id="btnQuickCommit" class="q"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/></svg>Commit</button>
+        </div>
+      </div>
+      <div class="drawer-scroll">
+        <div class="dlab">Project</div>
+      <button id="btnOpen" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="dtt">Open project</span></button>
+      <button id="btnExportProject" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg></span><span class="dtt">Save a copy (.tbm / .bib)</span></button>
+      <button id="btnTexts" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M9 11h6M9 15h6"/></svg></span><span class="dtt">Texts &amp; books</span></button>
+      <button id="btnChangeLog" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span><span class="dtt">Change log</span></button>
+      <button id="btnExportUsfm" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 14v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg></span><span class="dtt">Export book (.usfm)</span></button>
+      <button id="btnPublish" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-8A6 6 0 0 1 18 9a4 4 0 0 1 0 9"/><path d="M12 12v7m0-7-3 3m3-3 3 3"/></svg></span><span class="dtt">Publish to GitHub</span></button>
+
+        <div class="dlab">View</div>
+        <div id="shownRow" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="7" height="14" rx="1.5"/><rect x="13" y="5" width="7" height="14" rx="1.5"/></svg></span><span class="dtt">Work Texts</span><div class="seg"><button id="btnShow1" class="small-btn">1</button><button id="btnShow2" class="small-btn">2</button></div></div>
+      <button id="btnSwitchWork" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg></span><span class="dtt">Switch to Work Text 2</span></button>
+      <button id="btnRearrange" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="5" rx="1.5"/><rect x="4" y="11" width="16" height="9" rx="1.5"/></svg></span><span class="dtt">Rearrange panels</span></button>
+      <button id="btnTheme" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-1.1-.9-1.4-.9-2.4 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4c0-4.7-4-8.4-9-8.4z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></svg></span><span class="dtt">Theme</span></button>
+
+        <div class="dlab">Settings</div>
+      <button id="btnDictionaries" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></svg></span><span class="dtt">Dictionaries</span></button>
+      <button id="btnGithub" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 6"/></svg></span><span class="dtt">GitHub settings</span></button>
+      <button id="btnGuide" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14"/><circle cx="12" cy="17" r=".6"/></svg></span><span class="dtt">User Guide</span></button>
+
+      </div>
+      <div class="drawer-bottom">
+        <span><button id="btnAbout" class="foot-link">About</button> <span id="updVersion" class="foot-ver"></span></span>
+        <button id="btnCheckUpdate" class="foot-upd">Check for updates</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="dictModal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <strong>Menu</strong>
-        <button id="btnCloseMore" class="small-btn">Close</button>
+        <strong>Dictionaries</strong>
+        <button id="btnCloseDict" class="small-btn">Close</button>
       </div>
-      <div class="more-section">
-        <div class="two-btn">
-          <button id="btnOpen" class="small-btn">Open project…</button>
-          <button id="btnTheme" class="small-btn">Theme…</button>
-        </div>
-        <button id="btnTexts" class="small-btn full">Project settings &rarr; Texts…</button>
-        <div id="shownRow" class="dict-row hidden"><span class="dict-name">Work Texts shown</span>
-          <div class="seg"><button id="btnShow1" class="small-btn">1</button><button id="btnShow2" class="small-btn">2</button></div></div>
-        <button id="btnSwitchWork" class="small-btn full hidden">Switch to Work Text 2</button>
-        <button id="btnRearrange" class="small-btn full">Rearrange Bible panels</button>
-        <div class="two-btn">
-          <button id="btnFind" class="small-btn">Find &amp; Replace…</button>
-          <button id="btnGoto" class="small-btn">Go to verse…</button>
-        </div>
-        <button id="btnChangeLog" class="small-btn full">Project change log…</button>
-        <button id="btnExportProject" class="primary-btn full">Save .tbm / .bib Copy</button>
-        <button id="btnExportUsfm" class="small-btn full">Export Current Book (.usfm)</button>
-      </div>
-      <hr />
-      <div class="more-section">
-        <strong>Help</strong>
-        <div class="two-btn">
-          <button id="btnGuide" class="small-btn">User Guide</button>
-          <button id="btnAbout" class="small-btn">About</button>
-        </div>
-      </div>
-      <hr />
-      <div class="more-section">
-        <strong>App updates</strong>
-        <div class="dict-row"><span id="updVersion" class="dict-name">Version: …</span><button id="btnCheckUpdate" class="small-btn">Check for updates</button></div>
-      </div>
-      <hr />
       <div class="more-section">
         <strong>Dictionaries</strong>
         <p class="edit-note">A .dct.twm file is read where it is on the phone (no copy), so one copy can serve other apps too. A .zip is unpacked into this app.</p>
         <div class="dict-row"><span id="dictLexicon" class="dict-name">TGBEL dictionary: not chosen</span><button id="btnPickLexicon" class="small-btn">Choose…</button></div>
         <div class="dict-row"><span id="dictMorph" class="dict-name">Morph codes: not chosen</span><button id="btnPickMorph" class="small-btn">Choose…</button></div>
       </div>
-      <hr />
+      
+      </div>
+    </div>
+  </div>
+
+  <div id="ghModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>GitHub settings</strong>
+        <button id="btnCloseGh" class="small-btn">Close</button>
+      </div>
       <div class="more-section">
         <strong>GitHub Book Code Commit</strong>
         <p class="edit-note">Same settings as the desktop app's book commit: the book goes to the same file, in the same format.</p>
@@ -315,7 +333,7 @@
           <button id="btnSaveGh" class="small-btn">Save Settings</button>
           <button id="btnCommitGh" class="primary-btn small">Commit Current Book</button>
         </div>
-        <button id="btnPublish" class="small-btn full" style="margin-top:8px">Publish to GitHub…</button>
+      
       </div>
     </div>
   </div>

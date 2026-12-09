@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Edmund P. Valdez
 //
-// Past translations of the selected Source word (desktop: the Translation Memory
+// Translation memory of the selected Source word (the desktop's Translation Memory
 // panel), shown as chips under Word details, and Linked association memory
 // (desktop: Project -> Linked Association Memory). Loaded after app.js.
 'use strict';
@@ -20,7 +20,7 @@ function memSourceIdx() {
   return idxs.length ? idxs[0] : -1;
 }
 
-// The Work Text words the chips work on: those marked (Associate on), the tapped
+// The Work Text words the chips work on: those marked (Link on), the tapped
 // one, or the words linked to the Source word.
 function memTargetIdxs(srcIdx) {
   if (state.linkMode && state.mark.size) return [...state.mark].sort((a, b) => a - b);
@@ -55,7 +55,7 @@ function memRender() {
   $('btnMemSelect').classList.toggle('on', mem.mode === 'select');
   $('btnMemReplace').classList.toggle('on', mem.mode === 'replace');
   if (!mem.alts.length) {
-    note.textContent = 'No past translations of this word yet' + (mem.linked.length ? ' (here or in the linked projects).' : '.');
+    note.textContent = 'No translation memory for this word yet' + (mem.linked.length ? ' (here or in the linked projects).' : '.');
     return;
   }
   const cur = new Set(memTargetIdxs(mem.srcIdx).map(j => (state.dstSyn[j] || {}).text).filter(Boolean).map(t => t.toLowerCase()));
@@ -89,7 +89,7 @@ try { memSetFold(localStorage.getItem('tbm.memFolded') === '1', false); } catch 
 $('btnMemSelect').onclick = () => { mem.mode = 'select'; memRender(); };
 $('btnMemReplace').onclick = () => { mem.mode = 'replace'; memRender(); };
 
-// Starts Associate with the Source word, as if it had been tapped with Associate on.
+// Starts Link with the Source word, as if it had been tapped with Associate on.
 function memEnsureLinkMode(srcIdx) {
   if (state.linkMode) return;
   state.linkMode = true;

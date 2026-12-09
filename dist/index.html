@@ -37,7 +37,6 @@
       <div class="link-bar">
         <span class="hint-pill">Source &harr; Work Text</span>
         <div class="card-actions">
-          <button id="btnUnlink" class="small-btn invisible">Unlink</button>
           <button id="btnClearSel" class="small-btn">Clear</button>
         </div>
       </div>
@@ -94,7 +93,7 @@
         <button id="btnDetailsFold" class="card-head fold-head" aria-expanded="true"><span class="label">Word details</span><span id="foldArrow" class="fold-arrow">&#9662;</span></button>
         <div id="detailsBody" class="details-body"><span class="muted">Tap a word.</span></div>
         <div id="memBox" class="mem-box hidden">
-          <div class="mem-head"><button id="btnMemFold" class="mem-fold" aria-expanded="true"><span class="label">Past translations</span><span id="memFoldArrow" class="fold-arrow">&#9662;</span></button>
+          <div class="mem-head"><button id="btnMemFold" class="mem-fold" aria-expanded="true"><span class="label">Translation memory</span><span id="memFoldArrow" class="fold-arrow">&#9662;</span></button>
             <div class="seg mem-mode"><button id="btnMemSelect" class="small-btn on">Select</button><button id="btnMemReplace" class="small-btn">Replace</button></div></div>
           <div id="memChips" class="mem-chips"></div>
           <div id="memNote" class="mem-note"></div>
@@ -147,11 +146,12 @@
   <div id="detailsDock" class="details-dock hidden"></div>
 
   <div id="dock" class="dock hidden">
-    <label class="switch" title="Associate words">
+    <label class="switch" title="Link words">
       <input id="chkLinkMode" type="checkbox" />
       <span class="slider"></span>
-      <span class="switch-label">Associate</span>
+      <span class="switch-label">Link</span>
     </label>
+    <button id="btnUnlink" class="dock-unlink hidden">Unlink</button>
     <button id="btnConfirm" class="primary-btn dock-confirm invisible">Confirm</button>
   </div>
 
@@ -328,7 +328,7 @@
         <strong>Linked association memory</strong>
         <button id="btnCloseLinked" class="small-btn">Close</button>
       </div>
-      <p class="edit-note">Attach other .tbm or .bib projects as live, read-only sources for the past translations shown under Word details. The files are never changed, and links saved in them show up by themselves.</p>
+      <p class="edit-note">Attach other .tbm or .bib projects as live, read-only sources for the translation memory shown under Word details. The files are never changed, and links saved in them show up by themselves.</p>
       <div id="linkedList" class="linked-list"></div>
       <div class="edit-actions">
         <button id="btnLinkedAdd" class="small-btn">Add project…</button>

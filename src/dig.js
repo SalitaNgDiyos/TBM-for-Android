@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Edmund P. Valdez
+//
+// The Dig tab: the dictionary entry of the selected Source word (with live verse
+// references) above three reference Bible panels. Loaded after app.js and tools.js.
+'use strict';
+
+const dig = { num: null, shownNum: null, ref: null, sel: [null, null, null], titles: {}, pickFor: 0, chips: [], word: '' };
+const REF_RE = /((?:[1-4]\s?)?[A-Za-z][A-Za-z]{1,11})\.?\s+(\d{1,3}):(\d{1,3})(?:[-–](\d{1,3}))?/g;
+
+function digLoadSel() {
+  try {
+    const l = JSON.parse(localStorage.getItem('tbm.digSel') || 'null');
+    if (Array.isArray(l) && l.length === 3) dig.sel = l;
+  } catch (_) {}
+}
+function digSaveSel() { try { localStorage.setItem('tbm.digSel', JSON.stringify(dig.sel)); } catch (_) {} }
+function digRecent() { try { return JSON.parse(localStorage.getItem('tbm.digFiles') || '[]'); } catch (_) { return []; } }
+function digRememberFile(f) {
+  const l = digRecent().filter(x => x.path !== f.path);
+  l.unshift(f);
+  try { localStorage.setItem('tbm.digFiles', JSON.stringify(l.slice(0, 12))); } catch (_) {}
+}
+
+// The Source word whose dictionary entry is shown: the one selected for linking,
+// else the one tapped.
+function digWordSyn() {
+  let i = -1;
+  if (state.sel && state.sel.size) i = [...state.sel][0];
+  else if (state.focus && state.focus.side === 'src') i = state.focus.idx;
+  const s = state.srcSyn[i];
+  return s && isWord(s) ? s : null;
+}
+
+// ---- dictionary entry with live verse references ----
+function digLinkRefs(box) {
+  const books = state.project ? state.project.books : [];
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const n of nodes) {
+    const t = n.nodeValue;
+    REF_RE.lastIndex = 0;
+    let m, last = 0, frag = null;
+    while ((m = REF_RE.exec(t)) !== null) {
+      const key = m[1].toLowerCase().replace(/[\s.]/g, '');
+      const book = window.TbmLookup.findBook(key, books);
+      if (!book) continue;
+      frag = frag || document.createDocumentFragment();
+      if (m.index > last) frag.appendChild(document.createTextNode(t.slice(last, m.index)));
+      const a = document.createElement('a');
+      a.className = 'vref';
+      a.textContent = m[0];
+      a.dataset.book = book; a.dataset.chap = m[2]; a.dataset.v = m[3]; a.dataset.vend = m[4] || m[3];
+      a.dataset.label = m[0];
+      frag.appendChild(a);
+      last = m.index + m[0].length;
+    }
+    if (frag) {
+      if (last < t.length) frag.appendChild(document.createTextNode(t.slice(last)));
+      n.parentNode.replaceChild(frag, n);
+    }
+  }
+}
+
+$('digEntry').addEventListener('click', e => {
+  const a = e.target.closest('a.vref');
+  if (!a) return;
+  document.querySelectorAll('#digEntry a.vref.cur').forEach(x => x.classList.remove('cur'));
+  a.classList.add('cur');
+  dig.ref = { book: Number(a.dataset.book), chap: Number(a.dataset.chap), v: Number(a.dataset.v), vend: Number(a.dataset.vend), label: a.dataset.label };
+  guarded(digRenderBibles);
+});
+
+async function digShowEntry() {
+  const syn = digWordSyn();
+  const box = $('digEntry');
+  if (syn) {
+    const nums = strongsOf(syn);
+    dig.chips = nums;
+    dig.word = stripTags(syn.raw).trim();
+    if (!nums.length) {
+      dig.num = null; dig.shownNum = null; $('digChips').innerHTML = '';
+      $('digTitle').textContent = dig.word || 'Dictionary';
+      box.innerHTML = '<span class="muted">This word has no Strong\'s number.</span>';
+      return;
+    }
+    if (!nums.includes(dig.num)) dig.num = nums[0];
+  } else if (!dig.num) {
+    $('digChips').innerHTML = '';
+    return;
+  }
+  // chips (several Strong's numbers on one word)
+  const chips = $('digChips');
+  chips.innerHTML = '';
+  if (dig.chips.length > 1) {
+    for (const n of dig.chips) {
+      const b = document.createElement('button');
+      b.className = 'small-btn' + (n === dig.num ? ' on' : '');
+      b.textContent = n;
+      b.onclick = () => { dig.num = n; guarded(digShowEntry); };
+      chips.appendChild(b);
+    }
+  }
+  if (dig.shownNum === dig.num && box.querySelector('.dpara')) return;
+  $('digTitle').textContent = `${dig.num}${dig.word ? ' · ' + dig.word : ''}`;
+  try {
+    const paras = await invoke('lexicon_entry', { number: dig.num });
+    renderParas(box, paras);
+    digLinkRefs(box);
+    dig.shownNum = dig.num;
+    box.scrollTop = 0;
+  } catch (e) {
+    dig.shownNum = null;
+    box.textContent = String(e);
+  }
+}
+
+// ---- the three Bible panels ----
+function digBuildPanels() {
+  const host = $('digBibles');
+  if (host.children.length) return;
+  for (let i = 0; i < 3; i++) {
+    const card = document.createElement('div');
+    card.className = 'card dig-bible';
+    card.innerHTML = `<div class="card-head"><span class="label" id="digLabel${i}">Bible ${i + 1}</span><button class="small-btn" id="digSel${i}">Select Bible</button></div><div class="dig-body word-flow" id="digBody${i}"></div>`;
+    host.appendChild(card);
+    $('digSel' + i).onclick = () => digOpenPick(i);
+  }
+}
+
+function digProjectName(scope) {
+  const t = titles(), v = state.verse;
+  if (scope === 'source') return named('Source', t.source);
+  if (scope === 'work') return named(v && v.work2_enabled ? `Work Text ${v.active_work}` : 'Work Text', t.work);
+  if (scope === 'ref1') return named(v ? otherWorkLabel(v) : 'Reference 1', t.ref1);
+  return named('Reference 2', t.ref2);
+}
+
+function digSourceOf(sel) {
+  if (!sel) return null;
+  return sel.kind === 'project' ? 'project:' + sel.scope : sel.path;
+}
+function digNameOf(sel) {
+  if (!sel) return '';
+  return sel.kind === 'project' ? digProjectName(sel.scope) : sel.title || sel.name || 'Bible';
+}
+
+async function digRenderPanel(i) {
+  const sel = dig.sel[i], body = $('digBody' + i);
+  $('digLabel' + i).textContent = sel ? digNameOf(sel) : `Bible ${i + 1}`;
+  $('digSel' + i).textContent = sel ? 'Change' : 'Select Bible';
+  if (!sel) { body.innerHTML = '<span class="muted">Select a Bible for this panel.</span>'; return; }
+  if (!dig.ref) { body.innerHTML = '<span class="muted">Tap a verse reference in the dictionary entry.</span>'; return; }
+  const r = dig.ref;
+  let verses;
+  try { verses = await invoke('dig_chapter', { source: digSourceOf(sel), book: r.book, chapter: r.chap }); }
+  catch (e) { body.textContent = String(e); return; }
+  if (dig.ref !== r) return; // another reference was tapped meanwhile
+  body.innerHTML = '';
+  if (!verses.length) { body.innerHTML = `<span class="muted">${esc(r.label)} is not in this Bible.</span>`; return; }
+  const head = document.createElement('div');
+  head.className = 'dig-ref';
+  head.textContent = r.label;
+  body.appendChild(head);
+  let first = null;
+  for (const [label, text] of verses) {
+    const n = parseInt(label, 10);
+    const sp = document.createElement('span');
+    sp.className = 'dv' + (n >= r.v && n <= r.vend ? ' hit' : '');
+    sp.innerHTML = `<sup>${esc(label)}</sup> ${esc(text)} `;
+    body.appendChild(sp);
+    if (!first && sp.classList.contains('hit')) first = sp;
+  }
+  if (first) body.scrollTop = Math.max(0, first.offsetTop - body.offsetTop - 22);
+}
+
+async function digRenderBibles() {
+  digBuildPanels();
+  await Promise.all([0, 1, 2].map(digRenderPanel));
+}
+
+// ---- Select Bible ----
+function digOpenPick(i) {
+  dig.pickFor = i;
+  $('digPickTitle').textContent = `Select Bible for panel ${i + 1}`;
+  const list = $('digPickList');
+  list.innerHTML = '';
+  const add = (label, fn, cur) => {
+    const b = document.createElement('button');
+    b.className = 'small-btn full' + (cur ? ' on' : '');
+    b.textContent = label;
+    b.onclick = () => guarded(async () => { await fn(); });
+    list.appendChild(b);
+  };
+  const cur = dig.sel[i];
+  const set = sel => { dig.sel[i] = sel; digSaveSel(); $('digPickModal').classList.add('hidden'); return digRenderPanel(i); };
+  const v = state.verse;
+  const scopes = ['source', 'work'];
+  if (v && (v.work2_enabled || v.ref1)) scopes.push('ref1');
+  scopes.push('ref2');
+  for (const s of scopes) add('Project: ' + digProjectName(s), () => set({ kind: 'project', scope: s }), cur && cur.kind === 'project' && cur.scope === s);
+  for (const f of digRecent()) add('File: ' + (f.title || f.name), () => set({ kind: 'file', path: f.path, title: f.title, name: f.name }), cur && cur.kind === 'file' && cur.path === f.path);
+  add('Choose a Bible file from the phone…', async () => {
+    const files = await pickBibleFiles();
+    if (!files.length) return;
+    toast('Reading ' + (files.length === 1 ? files[0][0] : files.length + ' files') + '…', 30000);
+    try {
+      const info = await invoke('dig_open', { files });
+      const entry = { kind: 'file', path: info.path, title: info.title, name: files[0][0] };
+      digRememberFile({ path: info.path, title: info.title, name: files[0][0] });
+      $('toast').classList.add('hidden');
+      await set(entry);
+    } finally { $('toast').classList.add('hidden'); }
+  });
+  if (cur) add('Clear this panel', () => set(null));
+  $('digPickModal').classList.remove('hidden');
+}
+$('btnCloseDigPick').onclick = () => $('digPickModal').classList.add('hidden');
+
+// Opening the tab: the entry follows the selected Source word.
+window.digShow = async function () {
+  digLoadSel();
+  digBuildPanels();
+  await digShowEntry();
+  await digRenderBibles();
+};

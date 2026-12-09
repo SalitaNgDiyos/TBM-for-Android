@@ -706,7 +706,6 @@ async function loadVerse(pareId) {
   state.curChap = c;
   $('navMain').textContent = `${v.book_name} ${v.chapter_label}:${v.label}`;
   $('navProj').textContent = state.project ? state.project.name : '';
-  $('dockVerse').textContent = 'Verse ' + v.label;
   const t = titles();
   const workName = named(v.work2_enabled ? `Work Text ${v.active_work}` : 'Work Text', t.work);
   $('workLabel').textContent = workName;
@@ -860,12 +859,13 @@ async function refreshChapterView() {
 
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  ['Work', 'Chapter', 'Notes'].forEach(p => {
+  ['Work', 'Dig', 'Chapter', 'Notes'].forEach(p => {
     $('tab' + p).classList.toggle('hidden', p.toLowerCase() !== name);
   });
   $('dock').classList.toggle('hidden', name !== 'work' || !state.project);
   $('detailsDock').classList.toggle('hidden', !(detailsInDock() && name === 'work' && state.project));
   if (name === 'chapter') guarded(refreshChapterView);
+  if (name === 'dig' && window.digShow) guarded(window.digShow);
 }
 
 // Menu -> Work Texts shown: 1 or 2 (kept on this phone).
@@ -1336,8 +1336,6 @@ $('btnSaveEdit2').onclick = () => guarded(async () => {
 
 // ---- navigation ----------------------------------------------------------------
 
-$('btnPrevVerse').onclick = () => guarded(() => stepVerse(-1));
-$('btnNextVerse').onclick = () => guarded(() => stepVerse(1));
 
 async function stepVerse(delta) {
   if (!state.verse || !state.chapterVerses.length) return;

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Edmund P. Valdez
 mod chlog;
 mod dict;
+mod dig;
 mod find;
 mod import;
 mod publish;
@@ -302,6 +303,71 @@ fn find_replace(
 fn find_restore(state: State<AppState>, scope: String, items: Vec<(String, String)>, keep: bool, what: String) -> Result<usize, String> {
     let mut conn = open_conn(&state)?;
     find::restore(&mut conn, &scope, &items, keep, &what)
+}
+
+// ---- Dig tab: reference Bibles read in place ----
+
+#[derive(Serialize)]
+struct DigInfo {
+    path: String,
+    title: String,
+}
+
+/// Keeps the chosen Bible files in the app's own folder (the picker's copies live in a cache
+/// Android may clear) and reads them. Nothing is added to the project.
+#[tauri::command(async)]
+fn dig_open(app: AppHandle, files: Vec<(String, String)>) -> Result<DigInfo, String> {
+    if files.is_empty() {
+        return Err("No file chosen.".to_string());
+    }
+    let dir = app_dir(&app, "refbibles")?.join(now_stamp());
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut last = PathBuf::new();
+    for (name, from) in &files {
+        let safe: String = name.chars().filter(|c| c.is_alphanumeric() || " ._-".contains(*c)).collect();
+        let to = dir.join(if safe.is_empty() { "bible" } else { &safe });
+        fs::copy(from, &to).map_err(|e| e.to_string())?;
+        last = to;
+    }
+    let path = if files.len() == 1 { last } else { dir };
+    let path = path.to_string_lossy().to_string();
+    let m = dig::load(&path)?;
+    Ok(DigInfo { path, title: m.title.clone() })
+}
+
+/// Re-reads a Bible kept earlier (when the Dig tab opens).
+#[tauri::command(async)]
+fn dig_load(path: String) -> Result<DigInfo, String> {
+    let m = dig::load(&path)?;
+    Ok(DigInfo { path, title: m.title.clone() })
+}
+
+/// One chapter as (verse label, plain text), from a project text ("project:work", "project:source",
+/// "project:ref1", "project:ref2") or from a Bible file kept by dig_open.
+#[tauri::command(async)]
+fn dig_chapter(state: State<AppState>, source: String, book: i32, chapter: i32) -> Result<Vec<(String, String)>, String> {
+    if let Some(scope) = source.strip_prefix("project:") {
+        let slot = find::scope_slot(scope).ok_or_else(|| "Unknown project text.".to_string())?;
+        let conn = open_conn(&state)?;
+        let like = format!("{},{},%", book, chapter);
+        let sql = format!("SELECT pare_id, coalesce({},'') FROM pares WHERE pare_id LIKE ?1", slot.column());
+        let mut st = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map(params![like], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        let mut out: Vec<(i32, String, String)> = Vec::new();
+        for (id, text) in rows.flatten() {
+            let label = id.rsplit(',').next().unwrap_or("").to_string();
+            let t = dig::plain(&text);
+            if !t.is_empty() {
+                out.push((label.parse().unwrap_or(0), label, t));
+            }
+        }
+        out.sort_by_key(|x| x.0);
+        return Ok(out.into_iter().map(|x| (x.1, x.2)).collect());
+    }
+    let m = dig::load(&source)?;
+    Ok(dig::chapter(&m, book, chapter))
 }
 
 // ---- Project change log (desktop Project change log) ----
@@ -1528,6 +1594,9 @@ pub fn run() {
             set_panel_order,
             get_details_pos,
             set_details_pos,
+            dig_open,
+            dig_load,
+            dig_chapter,
             find_scan,
             find_replace,
             find_restore,

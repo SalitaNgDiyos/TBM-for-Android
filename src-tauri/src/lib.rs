@@ -6,6 +6,7 @@ mod dig;
 mod find;
 mod import;
 mod memory;
+mod patch;
 mod publish;
 mod tbm;
 mod texts;
@@ -107,6 +108,12 @@ struct GitHubConfig {
     token: String,
     #[serde(default)]
     auto_commit: bool,
+    /// Commit a chapter patch to the repo when a chapter is finished.
+    #[serde(default)]
+    chapter_patch: bool,
+    /// Folder of the repo that holds the chapter patches.
+    #[serde(default)]
+    patch_folder: String,
 }
 
 fn now_stamp() -> String {
@@ -1113,6 +1120,8 @@ fn get_github_config(app: AppHandle, state: State<AppState>, other: Option<bool>
         folder: read_info(&conn, &slot_key(KEY_GH_BOOK_FOLDER, o)).trim().to_string(),
         token: read_token(&app),
         auto_commit: publish_flag(&conn, &slot_key(KEY_GH_AUTO_COMMIT, o), false),
+        chapter_patch: publish_flag(&conn, &slot_key(KEY_GH_CHAPTER_PATCH, o), false),
+        patch_folder: patch_folder(&conn, o),
     })
 }
 
@@ -1132,10 +1141,19 @@ fn save_github_config(app: AppHandle, state: State<AppState>, cfg: GitHubConfig,
     write_info(&conn, &slot_key(KEY_GH_BOOK_BRANCH, o), cfg.branch.trim())?;
     write_info(&conn, &slot_key(KEY_GH_BOOK_FOLDER, o), cfg.folder.trim())?;
     write_info(&conn, &slot_key(KEY_GH_AUTO_COMMIT, o), if cfg.auto_commit { "1" } else { "0" })?;
+    write_info(&conn, &slot_key(KEY_GH_CHAPTER_PATCH, o), if cfg.chapter_patch { "1" } else { "0" })?;
+    write_info(&conn, &slot_key(KEY_GH_PATCH_FOLDER, o), cfg.patch_folder.trim().trim_matches('/'))?;
     write_token(&app, &cfg.token)
 }
 
 const KEY_GH_AUTO_COMMIT: &str = "github.auto_commit_on_verse_change";
+const KEY_GH_CHAPTER_PATCH: &str = "github.chapter_patch_on_finish";
+const KEY_GH_PATCH_FOLDER: &str = "github.chapter_patch_folder";
+
+fn patch_folder(conn: &Connection, other: bool) -> String {
+    let f = read_info(conn, &slot_key(KEY_GH_PATCH_FOLDER, other)).trim().trim_matches('/').to_string();
+    if f.is_empty() { "patch".to_string() } else { f }
+}
 
 /// The desktop's "Auto-commit verse to GitHub on verse change" switch (per Work Text).
 #[tauri::command(async)]
@@ -1308,6 +1326,193 @@ fn commit_book(conn: &Connection, token: &str, book_id: i32) -> Result<String, S
             code,
             resp.into_string().unwrap_or_default().chars().take(300).collect::<String>()
         )),
+        Err(e) => Err(format!("Could not reach GitHub: {}", e)),
+    }
+}
+
+
+// ---- patches (the desktop's Create patch / Apply patch) and chapter patches ----
+
+#[tauri::command(async)]
+fn patch_create(app: AppHandle, state: State<AppState>, chapters: Vec<String>) -> Result<(String, String), String> {
+    let conn = open_conn(&state)?;
+    let mut refs: Vec<String> = Vec::new();
+    for ch in &chapters {
+        let mut it = ch.split(',');
+        if let (Some(Ok(b)), Some(Ok(c))) = (it.next().map(|x| x.trim().parse::<i32>()), it.next().map(|x| x.trim().parse::<i32>())) {
+            refs.extend(patch::chapter_state(&conn, b, c)?.0);
+        }
+    }
+    if refs.is_empty() {
+        return Err("Choose at least one chapter.".to_string());
+    }
+    let p = patch::collect(&conn, &refs)?;
+    let ctx = read_context(&conn);
+    let base = if chapters.len() == 1 {
+        let (b, c, _) = parse_ref(&format!("{},0", chapters[0].trim())).unwrap_or((0, 0, 0));
+        let c = chapters[0].split(',').nth(1).and_then(|x| x.trim().parse::<i32>().ok()).unwrap_or(c);
+        format!("{} {}", tree_book_name(b), chapter_label(&ctx.versification, b, c))
+    } else {
+        let name = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+        let stem = Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("project").to_string();
+        format!("{} patch", stem)
+    };
+    let out_name = stamped_name(&format!("{}.ibpatch", base));
+    let out = app_dir(&app, "exports")?.join(&out_name);
+    fs::write(&out, patch::to_bytes(&p)?).map_err(|e| e.to_string())?;
+    texts::log_project_change(&conn, "Patch", &format!("Created patch ({} verse(s))", p.entries.len()), &out_name)?;
+    Ok((out.to_string_lossy().to_string(), out_name))
+}
+
+#[derive(Serialize)]
+struct PatchVerse {
+    reference: String,
+    label: String,
+    kind: patch::Kind,
+}
+
+#[derive(Serialize)]
+struct PatchChapter {
+    key: String,
+    name: String,
+    verses: Vec<PatchVerse>,
+}
+
+#[derive(Serialize)]
+struct PatchPreview {
+    chapters: Vec<PatchChapter>,
+    total: usize,
+    new: usize,
+    same: usize,
+    missing: usize,
+    has_catalog: bool,
+    project_statuses: Vec<StatusDef>,
+}
+
+#[tauri::command(async)]
+fn patch_read(state: State<AppState>, path: String) -> Result<PatchPreview, String> {
+    let conn = open_conn(&state)?;
+    let ctx = read_context(&conn);
+    let p = patch::from_bytes(&fs::read(&path).map_err(|e| e.to_string())?)?;
+    let mut chapters: Vec<PatchChapter> = Vec::new();
+    let (mut n, mut s, mut m) = (0, 0, 0);
+    for e in &p.entries {
+        let kind = patch::kind_of(&conn, e);
+        match kind {
+            patch::Kind::New => n += 1,
+            patch::Kind::Same => s += 1,
+            patch::Kind::Missing => m += 1,
+        }
+        let (b, c, v) = parse_ref(&e.reference).unwrap_or((0, 0, 0));
+        let key = format!("{},{}", b, c);
+        if chapters.last().map_or(true, |x| x.key != key) {
+            chapters.push(PatchChapter { key: key.clone(), name: format!("{} {}", tree_book_name(b), chapter_label(&ctx.versification, b, c)), verses: Vec::new() });
+        }
+        if let Some(ch) = chapters.last_mut() {
+            ch.verses.push(PatchVerse { reference: e.reference.clone(), label: verse_label(&ctx.versification, b, c, v), kind });
+        }
+    }
+    Ok(PatchPreview { chapters, total: p.entries.len(), new: n, same: s, missing: m, has_catalog: !p.catalog.is_empty(), project_statuses: read_statuses(&conn) })
+}
+
+#[tauri::command(async)]
+fn patch_status_plan(state: State<AppState>, path: String, refs: Vec<String>) -> Result<Vec<patch::StatusPlan>, String> {
+    let conn = open_conn(&state)?;
+    let p = patch::from_bytes(&fs::read(&path).map_err(|e| e.to_string())?)?;
+    let sel: std::collections::HashSet<String> = refs.into_iter().collect();
+    Ok(patch::status_plan(&conn, &p, Some(&sel)))
+}
+
+#[tauri::command(async)]
+fn patch_apply(app: AppHandle, state: State<AppState>, path: String, refs: Vec<String>, map: Vec<(i32, i32)>) -> Result<patch::Applied, String> {
+    let p = patch::from_bytes(&fs::read(&path).map_err(|e| e.to_string())?)?;
+    let dest = current_path(&state)?;
+    {
+        let conn = Connection::open(&dest).map_err(|e| e.to_string())?;
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+    keep_copy(&app, &dest, "before-patch")?;
+    let mut conn = open_conn(&state)?;
+    let sel: std::collections::HashSet<String> = refs.into_iter().collect();
+    let r = patch::apply(&mut conn, &p, Some(&sel), &map.into_iter().collect())?;
+    if r.updated > 0 {
+        texts::log_project_change(&conn, "Patch", &format!("Applied patch on Android ({} verse(s) updated)", r.updated), &Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string())?;
+        write_info(&conn, "association.memory.built_revision", "0")?;
+    }
+    Ok(r)
+}
+
+/// Commits the chapter patch of the chapter this verse belongs to (when "Commit a chapter patch when a
+/// chapter is finished" is on and every verse of the chapter has the last status; `force` skips both
+/// checks): `<patch folder>/<Book> <Chapter>.ibpatch` in the repo. Nothing is sent when the file in the
+/// repo already holds the same verses.
+#[tauri::command(async)]
+fn chapter_patch_commit(app: AppHandle, state: State<AppState>, pare_id: String, force: Option<bool>) -> Result<String, String> {
+    let force = force.unwrap_or(false);
+    let conn = open_conn(&state)?;
+    migrate_old_github_settings(&app, &conn)?;
+    if !force && !publish_flag(&conn, KEY_GH_CHAPTER_PATCH, false) {
+        return Ok("off".to_string());
+    }
+    let (book, chapter, _) = parse_ref(&pare_id).ok_or("Bad verse reference")?;
+    let (refs, finished) = patch::chapter_state(&conn, book, chapter)?;
+    if refs.is_empty() {
+        return Ok("empty".to_string());
+    }
+    if !force && !finished {
+        return Ok("not finished".to_string());
+    }
+    let token = read_token(&app);
+    let (owner, repo) = parse_owner_repo(&read_info(&conn, KEY_GH_REPO_URL)).ok_or("No GitHub repository is set.")?;
+    if token.is_empty() {
+        return Err("No GitHub token is set.".to_string());
+    }
+    let auth = format!("Bearer {}", token);
+    let api = format!("https://api.github.com/repos/{}/{}", owner, repo);
+    let mut branch = read_info(&conn, KEY_GH_BOOK_BRANCH).trim().to_string();
+    if branch.is_empty() {
+        branch = read_info(&conn, KEY_GH_BRANCH_NAME).trim().to_string();
+    }
+    if branch.is_empty() {
+        let info = gh_get(&api, &auth)?.ok_or_else(|| format!("Repository {}/{} not found.", owner, repo))?;
+        branch = info.get("default_branch").and_then(|v| v.as_str()).unwrap_or("main").to_string();
+    }
+    let ctx = read_context(&conn);
+    let label = format!("{} {}", tree_book_name(book), chapter_label(&ctx.versification, book, chapter));
+    let path = format!("{}/{}.ibpatch", patch_folder(&conn, false), label);
+    let local = patch::collect(&conn, &refs)?;
+    let url = format!("{}/contents/{}", api, encode_path(&path));
+    let existing = gh_get(&format!("{}?ref={}", url, encode_path(&branch)), &auth)?;
+    let mut sha = None;
+    if let Some(json) = existing {
+        sha = json.get("sha").and_then(|s| s.as_str()).map(str::to_string);
+        if let Some(b64) = json.get("content").and_then(|s| s.as_str()) {
+            let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(clean) {
+                if let Ok(remote) = patch::from_bytes(&bytes) {
+                    if remote.entries == local.entries {
+                        return Ok(format!("No changes: {} already holds this chapter", path));
+                    }
+                }
+            }
+        }
+    }
+    let mut payload = serde_json::json!({
+        "message": format!("Patch {}", label),
+        "content": base64::engine::general_purpose::STANDARD.encode(patch::to_bytes(&local)?),
+        "branch": branch,
+    });
+    if let Some(s) = sha {
+        payload["sha"] = serde_json::json!(s);
+    }
+    match ureq::put(&url)
+        .set("Authorization", &auth)
+        .set("Accept", "application/vnd.github+json")
+        .set("User-Agent", "TBM-for-Android")
+        .send_json(payload)
+    {
+        Ok(_) => Ok(format!("Committed patch {} ({} verses)", label, local.entries.len())),
+        Err(ureq::Error::Status(code, resp)) => Err(format!("HTTP {}: {}", code, resp.into_string().unwrap_or_default().chars().take(200).collect::<String>())),
         Err(e) => Err(format!("Could not reach GitHub: {}", e)),
     }
 }
@@ -1969,6 +2174,11 @@ pub fn run() {
             dig_load,
             dig_chapter,
             find_scan,
+            patch_create,
+            patch_read,
+            patch_status_plan,
+            patch_apply,
+            chapter_patch_commit,
             find_replace,
             find_restore,
             change_log_list,

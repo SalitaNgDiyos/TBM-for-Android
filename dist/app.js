@@ -172,8 +172,35 @@ function noteMarker(raw, n) {
 }
 $('btnCloseNote').onclick = () => $('noteModal').classList.add('hidden');
 
+// theWord text-style tags, as the reader draws them: <FR> words of Jesus (red), <FI> added words (italic),
+// <FO> Old Testament quotation, <FU> underline, <b> <i> <u> <s> <sup> <sub> and <font color=...>.
+const FX_OPEN = { '<FR>': 'fr', '<FI>': 'fi', '<FO>': 'fo', '<FU>': 'fu', '<b>': 'b', '<i>': 'i', '<u>': 'u', '<s>': 's', '<sup>': 'sup', '<sub>': 'sub' };
+const FX_CLOSE = { '<Fr>': 'fr', '<Fi>': 'fi', '<Fo>': 'fo', '<Fu>': 'fu', '</b>': 'b', '</i>': 'i', '</u>': 'u', '</s>': 's', '</sup>': 'sup', '</sub>': 'sub' };
+const newFx = () => ({ set: new Set(), colors: [] });
+// Opens or closes a style for a tag piece; true when the tag was a style tag.
+function fxTag(v, fx) {
+  let m;
+  if (FX_OPEN[v]) { fx.set.add(FX_OPEN[v]); return true; }
+  if (FX_CLOSE[v]) { fx.set.delete(FX_CLOSE[v]); return true; }
+  if ((m = /^<font\s+color\s*=\s*"?([^">\s]+)"?\s*>$/i.exec(v))) {
+    let c = m[1];
+    if (/^[0-9a-f]{6}$/i.test(c)) c = '#' + c;
+    fx.colors.push(window.CSS && CSS.supports('color', c) ? c : '');
+    return true;
+  }
+  if (v === '</font>') { fx.colors.pop(); return true; }
+  return false;
+}
+const fxOn = fx => fx.set.size > 0 || fx.colors.some(Boolean);
+function fxStyle(el, fx) {
+  fx.set.forEach(k => el.classList.add('fx-' + k));
+  const c = [...fx.colors].reverse().find(Boolean);
+  if (c) el.style.color = c;
+}
+
 function renderVerse(container, syntagms, classOf, onTap, onHold) {
   let noteNo = 0;
+  const fx = newFx();
   container.innerHTML = '';
   let para = null;
   const newPara = cls => {
@@ -186,6 +213,7 @@ function renderVerse(container, syntagms, classOf, onTap, onHold) {
     if (s.kind === 'meta' || s.kind === 'tag') {
       const v = s.text;
       let m;
+      if (fxTag(v, fx)) return;
       if (isNote(v)) para.appendChild(noteMarker(v, ++noteNo));
       else if (v === '<CM>') newPara('p-spaced');
       else if (v === '<CI>') newPara('p-tight');
@@ -203,12 +231,18 @@ function renderVerse(container, syntagms, classOf, onTap, onHold) {
       return;
     }
     if (s.kind === 'space') {
-      para.appendChild(document.createTextNode(' '));
+      if (fxOn(fx)) {
+        const gap = document.createElement('span');
+        gap.textContent = ' ';
+        fxStyle(gap, fx);
+        para.appendChild(gap);
+      } else para.appendChild(document.createTextNode(' '));
       return;
     }
     const sp = document.createElement('span');
     sp.className = (s.kind === 'word' ? 'tok' : 'punct') + (classOf ? classOf(idx, s) : '');
     sp.textContent = s.text;
+    fxStyle(sp, fx);
     if (s.kind === 'word' && onTap) attachTap(sp, idx, onTap, onHold);
     para.appendChild(sp);
   });
@@ -558,6 +592,7 @@ async function commitPairs(other) {
   const xml = Tok.serializePairs(other ? state.pairs2 : state.pairs);
   const newStatus = statusAfterLinks(other);
   await invoke('save_verse_pairs', { pareId: state.verse.pare_id, pairs: xml, status: newStatus, other: !!other });
+  markTouched();
   if (other) state.verse.pairs2 = xml;
   else state.verse.pairs = xml;
   if (newStatus !== null) {
@@ -689,6 +724,7 @@ function fillDots(box, other) {
     d.onclick = () => guarded(async () => {
       if (!state.verse) return;
       await invoke('set_verse_status', { pareId: state.verse.pare_id, status: s.id, other });
+      markTouched();
       if (other) updateStatus2(s.id);
       else updateStatusDots(s.id);
     });
@@ -757,7 +793,22 @@ $('thirdSelect').onchange = () => {
   render();
 };
 
+// A verse changed on this screen (text, links or status): when you leave it, a finished chapter gets its patch.
+function markTouched() {
+  if (state.verse) state.touchedVerse = state.verse.pare_id;
+}
+
+function chapterPatchOnLeave(pareId) {
+  const t = state.touchedVerse;
+  if (!t || t === pareId) return;
+  state.touchedVerse = null;
+  invoke('chapter_patch_commit', { pareId: t }).then(r => {
+    if (r && /^Committed/.test(r)) toast('GitHub: ' + r);
+  }).catch(() => toast('Chapter patch skipped (offline/error)', 3000));
+}
+
 async function loadVerse(pareId) {
+  chapterPatchOnLeave(pareId);
   if (state.autoPending && state.autoPending !== pareId) {
     const left = state.autoPending;
     state.autoPending = null;
@@ -823,6 +874,7 @@ function centerActiveVerse() {
 function renderChapterFlow(container, lines) {
   const ver = state.verse && state.verse.tokenizer_version;
   let para = null, vspan = null, noteNo = 0;
+  let fx = newFx();
   const newPara = cls => {
     para = document.createElement('div');
     para.className = 'vpara' + (cls ? ' ' + cls : '');
@@ -835,6 +887,7 @@ function renderChapterFlow(container, lines) {
     const go = () => guarded(async () => { switchTab('work'); await loadVerse(line.pare_id); });
     let started = false;
     vspan = null;
+    fx = newFx();
     const ensure = () => {
       if (!vspan) {
         vspan = document.createElement('span');
@@ -856,6 +909,7 @@ function renderChapterFlow(container, lines) {
       if (s.kind === 'meta' || s.kind === 'tag') {
         const v = s.text;
         let m;
+        if (fxTag(v, fx)) continue;
         if (isNote(v)) { begin(); ensure().appendChild(noteMarker(v, ++noteNo)); }
         else if (v === '<CM>') newPara('p-spaced');
         else if (v === '<CI>') newPara('p-tight');
@@ -872,9 +926,22 @@ function renderChapterFlow(container, lines) {
         }
         continue;
       }
-      if (s.kind === 'space') { (vspan || para).appendChild(document.createTextNode(' ')); continue; }
+      if (s.kind === 'space') {
+        if (fxOn(fx)) {
+          const gap = document.createElement('span');
+          gap.textContent = ' ';
+          fxStyle(gap, fx);
+          (vspan || para).appendChild(gap);
+        } else (vspan || para).appendChild(document.createTextNode(' '));
+        continue;
+      }
       begin();
-      ensure().appendChild(document.createTextNode(s.text));
+      if (fxOn(fx)) {
+        const w = document.createElement('span');
+        w.textContent = s.text;
+        fxStyle(w, fx);
+        ensure().appendChild(w);
+      } else ensure().appendChild(document.createTextNode(s.text));
     }
     if (!started) { begin(); const e = document.createElement('span'); e.className = 'muted'; e.textContent = ' (empty)'; ensure().appendChild(e); }
     para.appendChild(document.createTextNode(' '));
@@ -1366,7 +1433,7 @@ $('btnSaveEdit').onclick = () => guarded(async () => {
     if (lost > 0) toast(`${lost} link(s) removed: their words were deleted`, 5000);
   }
   await invoke('save_verse_text', { pareId: v.pare_id, workText: text, pairs, other: false });
-  if (text !== v.work_text) state.autoPending = v.pare_id;
+  if (text !== v.work_text) { state.autoPending = v.pare_id; markTouched(); }
   state.editing = false;
   $('editBox').classList.add('hidden');
   $('workWords').classList.remove('hidden');
@@ -1589,6 +1656,8 @@ async function loadGitHubSettings() {
   $('ghFolder').value = cfg.folder || '';
   $('ghToken').value = cfg.token || '';
   $('chkAutoCommit').checked = !!cfg.auto_commit;
+  $('chkChapterPatch').checked = !!cfg.chapter_patch;
+  $('ghPatchFolder').value = cfg.patch_folder && cfg.patch_folder !== 'patch' ? cfg.patch_folder : '';
   $('btnGhFor1').classList.toggle('on', ghWork() === 1);
   $('btnGhFor2').classList.toggle('on', ghWork() === 2);
 }
@@ -1688,6 +1757,8 @@ async function saveGitHubSettings() {
       folder: $('ghFolder').value,
       token: $('ghToken').value,
       auto_commit: $('chkAutoCommit').checked,
+      chapter_patch: $('chkChapterPatch').checked,
+      patch_folder: $('ghPatchFolder').value,
     },
     other: ghOther(),
   });

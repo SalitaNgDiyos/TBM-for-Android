@@ -283,6 +283,8 @@
       <button id="btnTexts" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M9 11h6M9 15h6"/></svg></span><span class="dtt">Texts &amp; books</span></button>
       <button id="btnChangeLog" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span><span class="dtt">Change log</span></button>
       <button id="btnExportUsfm" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 14v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg></span><span class="dtt">Export book (.usfm)</span></button>
+      <button id="btnPatchCreate" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M12 11v6M9 14h6"/></svg></span><span class="dtt">Create patch</span></button>
+      <button id="btnPatchApply" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M9 15l2 2 4-4"/></svg></span><span class="dtt">Apply patch</span></button>
       <button id="btnPublish" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-8A6 6 0 0 1 18 9a4 4 0 0 1 0 9"/><path d="M12 12v7m0-7-3 3m3-3 3 3"/></svg></span><span class="dtt">Publish to GitHub</span></button>
 
         <div class="dlab">View</div>
@@ -338,6 +340,37 @@
     </div>
   </div>
 
+  <div id="patchModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong id="patchTitle">Patch</strong>
+        <button id="btnClosePatch" class="small-btn">Close</button>
+      </div>
+      <div id="patchCreate" class="hidden">
+        <p class="edit-note">Choose the chapters to put in a patch file (Source text, Work Text, links, comments and status of every verse). Apply it on another copy of the project, here or on the PC.</p>
+        <div class="edit-actions">
+          <button id="btnPatchAll" class="small-btn">Select all</button>
+          <button id="btnPatchNone" class="small-btn">Deselect all</button>
+        </div>
+        <div id="patchBooks" class="patch-books"></div>
+        <button id="btnPatchMake" class="primary-btn">Create patch</button>
+      </div>
+      <div id="patchApply" class="hidden">
+        <p id="patchSummary" class="edit-note"></p>
+        <div class="edit-actions">
+          <button id="btnPatchSelAll" class="small-btn">Select all</button>
+          <button id="btnPatchSelNone" class="small-btn">Deselect all</button>
+        </div>
+        <div id="patchChapters" class="patch-books"></div>
+        <div id="patchStatuses" class="hidden">
+          <p class="edit-note">This patch uses statuses that this project has under other names. Check how each one is applied:</p>
+          <div id="patchStatusRows"></div>
+        </div>
+        <button id="btnPatchGo" class="primary-btn">Apply patch</button>
+      </div>
+    </div>
+  </div>
+
   <div id="ghModal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">
@@ -354,6 +387,11 @@
         <input id="ghFolder" placeholder="Folder (optional)" autocapitalize="off" autocorrect="off" spellcheck="false" />
         <input id="ghToken" type="password" placeholder="GitHub access token (kept on this phone only)" autocapitalize="off" autocorrect="off" spellcheck="false" />
         <label class="check-row"><input type="checkbox" id="chkAutoCommit" /> <span>Auto-commit the edited verse when I move to another verse (only that verse; skipped quietly when offline)</span></label>
+        <label class="check-row"><input type="checkbox" id="chkChapterPatch" /> <span>Commit a chapter patch when I finish a chapter (every verse at the last status). It goes to the folder below as "Book Chapter".</span></label>
+        <input id="ghPatchFolder" placeholder="Patch folder in the repository (default: patch)" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        <div class="edit-actions">
+          <button id="btnChapterPatchNow" class="small-btn">Commit this chapter's patch now</button>
+        </div>
         <div class="edit-actions">
           <button id="btnSaveGh" class="small-btn">Save Settings</button>
           <button id="btnCommitGh" class="primary-btn small">Commit Current Book</button>
@@ -522,6 +560,7 @@
   <script src="tools.js"></script>
   <script src="dig.js"></script>
   <script src="memory.js"></script>
+  <script src="patch.js"></script>
   <script src="guide.js"></script>
 </body>
 </html>

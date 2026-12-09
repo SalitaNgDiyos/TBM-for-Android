@@ -300,3 +300,32 @@ body.dual .main-area { padding-bottom: calc(92px + var(--dock-h, 0px)); }
 .ask-text { white-space: pre-wrap; font-size: 14px; line-height: 1.45; }
 .ask-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 body.dual .toast { bottom: auto; top: 76px; }
+
+/* movable word details: the grip sits above the fold header while rearranging */
+.card.details > .details-grip { align-self: flex-start; padding: 4px 12px 0 8px; }
+body.rearranging .details-dock { outline: 2px dashed var(--accent); outline-offset: 2px; min-height: 28px; }
+body.rearranging #detailsDock.hidden { display: block !important; position: fixed; min-height: 34px; border: 2px dashed var(--accent); border-radius: 10px; }
+
+/* Find & Replace, Go to verse, change log */
+#gotoInput, #findWhat, #findRepl, #logSearch { width: 100%; box-sizing: border-box; padding: 8px 10px; font-size: 15px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); margin-top: 8px; }
+.goto-preview { min-height: 20px; margin-top: 6px; font-size: 13px; color: var(--accent); }
+.find-card, .log-card { max-width: 520px; }
+.find-tabs { margin-bottom: 4px; }
+.find-row { display: flex; gap: 6px; align-items: center; }
+.find-row input { flex: 1; }
+.find-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.find-grid label { display: flex; flex-direction: column; gap: 3px; }
+.find-grid select, #logCategory { width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 13px; }
+.find-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 13px; }
+.find-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+.find-count { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.find-results, .log-list { max-height: 34vh; overflow-y: auto; margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; }
+.find-hit, .log-row { padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 13px; cursor: pointer; }
+.find-hit.cur, .log-row.cur { background: var(--surface-2); outline: 2px solid var(--accent); outline-offset: -2px; }
+.find-ref, .log-when { font-weight: 600; font-size: 12px; }
+.find-new { color: var(--accent); }
+.find-pill { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(90px + env(safe-area-inset-bottom, 0px)); z-index: 60; display: flex; gap: 6px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 24px; padding: 4px 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
+.pill-text { border: 0; background: transparent; color: var(--text); font-size: 13px; padding: 4px 8px; }
+.log-details { max-height: 24vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12px; font-family: monospace; white-space: pre-wrap; word-break: break-word; margin-top: 4px; }
+.log-detail-head { margin-top: 8px; font-size: 13px; }
+.diff-add { color: #1a7f37; } .diff-del { color: #c62828; }

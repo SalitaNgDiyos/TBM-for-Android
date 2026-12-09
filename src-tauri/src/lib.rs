@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Edmund P. Valdez
+mod chlog;
 mod dict;
+mod find;
 mod import;
 mod publish;
 mod tbm;
@@ -270,6 +272,71 @@ fn switch_work_text(state: State<AppState>, pare_id: String) -> Result<ProjectSu
     build_project_summary(&conn, &path, &name)
 }
 
+// ---- Find & Replace in project (desktop Ctrl+F / Ctrl+H) ----
+
+#[tauri::command(async)]
+fn find_scan(state: State<AppState>, opts: find::FindOpts, compute: bool) -> Result<find::FindResult, String> {
+    let conn = open_conn(&state)?;
+    find::scan(&conn, &opts, compute)
+}
+
+/// Replace All (`only` empty) or Replace in one verse. A copy of the project
+/// is kept first, since this changes many verses.
+#[tauri::command(async)]
+fn find_replace(
+    app: AppHandle,
+    state: State<AppState>,
+    opts: find::FindOpts,
+    keep: bool,
+    only: Option<String>,
+) -> Result<find::ReplaceDone, String> {
+    if only.is_none() {
+        keep_copy(&app, &current_path(&state)?, "before-replace")?;
+    }
+    let mut conn = open_conn(&state)?;
+    find::replace(&mut conn, &opts, keep, only.as_deref())
+}
+
+/// Undo / Redo of a Replace: the given verse texts go back.
+#[tauri::command(async)]
+fn find_restore(state: State<AppState>, scope: String, items: Vec<(String, String)>, keep: bool, what: String) -> Result<usize, String> {
+    let mut conn = open_conn(&state)?;
+    find::restore(&mut conn, &scope, &items, keep, &what)
+}
+
+// ---- Project change log (desktop Project change log) ----
+
+#[tauri::command(async)]
+fn change_log_list(state: State<AppState>) -> Result<Vec<chlog::Entry>, String> {
+    let conn = open_conn(&state)?;
+    chlog::list(&conn)
+}
+
+#[tauri::command(async)]
+fn change_log_add_note(state: State<AppState>, text: String) -> Result<(), String> {
+    let conn = open_conn(&state)?;
+    chlog::add_note(&conn, &text)
+}
+
+/// The entries with these ids (all when empty) as a text report or CSV file.
+#[tauri::command(async)]
+fn change_log_export(app: AppHandle, state: State<AppState>, ids: Vec<i64>, format: String) -> Result<(String, String), String> {
+    let conn = open_conn(&state)?;
+    let all = chlog::list(&conn)?;
+    let entries: Vec<chlog::Entry> = if ids.is_empty() { all } else { all.into_iter().filter(|e| ids.contains(&e.id)).collect() };
+    let title = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+    let path = current_path(&state)?;
+    let stamp = now_stamp();
+    let exported = format!("{} UTC", stamp.replace('_', " "));
+    let base = path.file_stem().and_then(|s| s.to_str()).unwrap_or("project").to_string();
+    let csv = format == "csv";
+    let name = format!("{}_changelog_{}.{}", base, stamp, if csv { "csv" } else { "txt" });
+    let body = if csv { chlog::format_csv(&entries) } else { chlog::format_text(&title, &path.to_string_lossy(), &exported, &entries) };
+    let out = app_dir(&app, "exports")?.join(&name);
+    fs::write(&out, body).map_err(|e| e.to_string())?;
+    Ok((out.to_string_lossy().to_string(), name))
+}
+
 /// The order of the four Bible panels, as the desktop keeps it in the project
 /// ("layout.panel_order": four slot numbers 0-3, each once; 0 Source, 1 Work
 /// Text 1, 2 Work Text 2 (or Reference 1), 3 Reference 2).
@@ -278,6 +345,36 @@ fn get_panel_order(state: State<AppState>) -> Result<String, String> {
     let conn = open_conn(&state)?;
     let raw = read_info(&conn, "layout.panel_order");
     Ok(clean_panel_order(&raw).unwrap_or_else(|| "0,1,2,3".to_string()))
+}
+
+/// Where the word details sit: "auto", "dock" (bar at the bottom) or "after:N"
+/// (right under the panel of slot N). Kept in the project, per layout.
+#[tauri::command(async)]
+fn get_details_pos(state: State<AppState>) -> Result<String, String> {
+    let conn = open_conn(&state)?;
+    let raw = read_info(&conn, "mobile.details_pos");
+    Ok(clean_details_pos(&raw))
+}
+
+#[tauri::command(async)]
+fn set_details_pos(state: State<AppState>, pos: String) -> Result<(), String> {
+    let conn = open_conn(&state)?;
+    write_info(&conn, "mobile.details_pos", &clean_details_pos(&pos))
+}
+
+fn clean_details_pos(raw: &str) -> String {
+    let t = raw.trim();
+    if t == "dock" {
+        return "dock".to_string();
+    }
+    if let Some(n) = t.strip_prefix("after:") {
+        if let Ok(n) = n.parse::<u8>() {
+            if n <= 3 {
+                return format!("after:{}", n);
+            }
+        }
+    }
+    "auto".to_string()
 }
 
 #[tauri::command(async)]
@@ -1429,6 +1526,14 @@ pub fn run() {
             open_project_file,
             get_panel_order,
             set_panel_order,
+            get_details_pos,
+            set_details_pos,
+            find_scan,
+            find_replace,
+            find_restore,
+            change_log_list,
+            change_log_add_note,
+            change_log_export,
             import_project_bytes,
             list_recent_projects,
             list_chapter_verses,

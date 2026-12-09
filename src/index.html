@@ -149,11 +149,95 @@
         <strong>Go to Verse</strong>
         <button id="btnCloseNav" class="small-btn">Close</button>
       </div>
+      <button id="btnNavType" class="small-btn full">Type a reference (jn 3 16)…</button>
       <div class="nav-selectors">
         <select id="selBook"></select>
         <select id="selChapter"></select>
       </div>
       <div id="verseGrid" class="verse-grid"></div>
+    </div>
+  </div>
+
+
+  <div id="gotoModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>Go to verse</strong>
+        <button id="btnCloseGoto" class="small-btn">Close</button>
+      </div>
+      <p class="edit-note">Type a reference and press Go: <code>jn 3 16</code>, <code>jn 3:16</code>, <code>1co 13:4</code>, <code>ps 23</code>, <code>jude 5</code>, <code>3 16</code> (this book), <code>:16</code> (this chapter). Book names work in English, Tagalog and the project's own names.</p>
+      <input id="gotoInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="jn 3 16" />
+      <div id="gotoPreview" class="goto-preview"></div>
+      <div class="edit-actions"><button id="btnGotoGo" class="primary-btn small">Go</button></div>
+    </div>
+  </div>
+
+  <div id="findModal" class="modal hidden">
+    <div class="modal-card find-card">
+      <div class="modal-head">
+        <strong>Find &amp; Replace in project</strong>
+        <button id="btnCloseFind" class="small-btn">Close</button>
+      </div>
+      <div class="seg find-tabs"><button id="tabFindBtn" class="small-btn on">Find</button><button id="tabReplaceBtn" class="small-btn">Replace</button></div>
+      <div class="find-row"><input id="findWhat" list="findHist" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Find what" /><datalist id="findHist"></datalist></div>
+      <div id="replaceRow" class="find-row hidden"><input id="findRepl" list="replHist" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Replace with" /><datalist id="replHist"></datalist><button id="btnFindSwap" class="small-btn" title="Swap">&#8644;</button></div>
+      <div class="find-grid">
+        <label>Look in <select id="findScope"></select></label>
+        <label>Range <select id="findRange"><option value="all">Whole project</option><option value="book">Current book</option><option value="chapter">Current chapter</option></select></label>
+      </div>
+      <div class="find-grid">
+        <label>Search mode <select id="findMode"><option value="normal">Normal</option><option value="extended">Extended (\n \r \t \0 \xHH \uHHHH)</option><option value="regex">Regular expression</option></select></label>
+      </div>
+      <div class="find-checks">
+        <label><input id="fMatchCase" type="checkbox" /> Match case</label>
+        <label><input id="fWhole" type="checkbox" /> Match whole words</label>
+        <label id="fDotRow" class="hidden"><input id="fDot" type="checkbox" /> . matches newline</label>
+        <label><input id="fWrap" type="checkbox" checked /> Wrap around</label>
+        <label id="fKeepRow" class="hidden"><input id="fKeep" type="checkbox" checked /> Keep word links</label>
+        <label><input id="fRaw" type="checkbox" /> Show raw tags</label>
+      </div>
+      <div class="find-actions">
+        <button id="btnFindPrev" class="small-btn">&lsaquo; Find prev</button>
+        <button id="btnFindNext" class="small-btn">Find next &rsaquo;</button>
+        <button id="btnFindAll" class="primary-btn small">Find all</button>
+      </div>
+      <div id="replaceActions" class="find-actions hidden">
+        <button id="btnReplaceOne" class="small-btn">Replace</button>
+        <button id="btnReplaceAll" class="primary-btn small">Replace all</button>
+        <button id="btnFindUndo" class="small-btn">Undo</button>
+        <button id="btnFindRedo" class="small-btn">Redo</button>
+      </div>
+      <div id="findCount" class="find-count"></div>
+      <div id="findResults" class="find-results"></div>
+    </div>
+  </div>
+
+  <div id="findPill" class="find-pill hidden">
+    <button id="pillPrev" class="round-btn" aria-label="Previous result">&lsaquo;</button>
+    <button id="pillText" class="pill-text">Find</button>
+    <button id="pillNext" class="round-btn" aria-label="Next result">&rsaquo;</button>
+    <button id="pillClose" class="round-btn" aria-label="Hide">&times;</button>
+  </div>
+
+  <div id="logModal" class="modal hidden">
+    <div class="modal-card log-card">
+      <div class="modal-head">
+        <strong>Project change log</strong>
+        <button id="btnCloseLog" class="small-btn">Close</button>
+      </div>
+      <div id="logCount" class="find-count"></div>
+      <input id="logSearch" type="search" autocomplete="off" placeholder="Search" />
+      <select id="logCategory"></select>
+      <div id="logList" class="log-list"></div>
+      <div class="log-detail-head"><strong>Details</strong></div>
+      <div id="logDetails" class="log-details"></div>
+      <div id="logMore" class="find-actions hidden"><span id="logMoreText"></span><button id="btnLogMore" class="small-btn">Show 200 more</button><button id="btnLogAll" class="small-btn">Show all verses</button></div>
+      <div class="find-actions">
+        <button id="btnLogNote" class="small-btn">Add note…</button>
+        <button id="btnLogCopy" class="small-btn">Copy</button>
+        <button id="btnLogExport" class="small-btn">Export…</button>
+        <button id="btnLogRefresh" class="small-btn">Refresh</button>
+      </div>
     </div>
   </div>
 
@@ -173,6 +257,11 @@
           <div class="seg"><button id="btnShow1" class="small-btn">1</button><button id="btnShow2" class="small-btn">2</button></div></div>
         <button id="btnSwitchWork" class="small-btn full hidden">Switch to Work Text 2</button>
         <button id="btnRearrange" class="small-btn full">Rearrange Bible panels</button>
+        <div class="two-btn">
+          <button id="btnFind" class="small-btn">Find &amp; Replace…</button>
+          <button id="btnGoto" class="small-btn">Go to verse…</button>
+        </div>
+        <button id="btnChangeLog" class="small-btn full">Project change log…</button>
         <button id="btnExportProject" class="primary-btn full">Save .tbm / .bib Copy</button>
         <button id="btnExportUsfm" class="small-btn full">Export Current Book (.usfm)</button>
       </div>
@@ -366,6 +455,8 @@
   <div id="toast" class="toast hidden"></div>
   <script src="tokenizer.js"></script>
   <script src="app.js"></script>
+  <script src="lookup.js"></script>
+  <script src="tools.js"></script>
   <script src="guide.js"></script>
 </body>
 </html>

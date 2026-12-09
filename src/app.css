@@ -197,6 +197,9 @@ html[data-theme="sky"] {
 .dock-nav { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .dock-verse { min-width: 62px; text-align: center; }
 .round-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 20px; line-height: 1; padding: 0; }
+.dock-unlink { border-radius: 22px; padding: 10px 14px; font-size: 13px; font-weight: 600; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+.dock-unlink.hidden { display: none; }
+.dock-confirm.hidden { display: none; }
 .dock-confirm { border-radius: 22px; padding: 11px 18px; }
 .two-btn { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .toast { bottom: 88px; }
@@ -417,6 +420,8 @@ html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--dsign
 .dig-cmt-body { font-size: var(--cmt-fs, 14px); height: 30vh; overflow-y: auto; touch-action: pan-y; }
 #tabDig.entry-folded .dig-body { height: 42vh; }
 #tabDig.entry-folded .dig-cmt-body { height: 38vh; }
+.cmt-grip { height: 22px; display: flex; align-items: center; justify-content: center; touch-action: none; cursor: ns-resize; }
+.cmt-grip span { width: 56px; height: 5px; border-radius: 3px; background: var(--border); }
 .cmt-entry { border-left: 3px solid #c47a1c; padding: 2px 0 4px 8px; margin-bottom: 8px; }
 .cmt-entry.chapter { border-left-style: dashed; }
 .cmt-ref { font-weight: 700; font-size: 12px; color: var(--muted); margin-bottom: 2px; }

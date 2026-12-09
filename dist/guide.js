@@ -19,33 +19,34 @@
       'The small text under the title shows the name of the current status.',
     ], show: { sel: '#statusDots', text: 'Tap a dot to set this verse\'s status.' } },
     { id: 'link', title: 'Linking Source words to Work Text words', body: [
-      '1. Turn on Associate in the bottom bar. (It is always off when a project opens.)',
+      '1. Turn on Link in the bottom bar. (It is always off when a project opens.)',
       '2. The next unlinked Source word is selected for you. Tap other Source words to add or remove them: one tap each.',
       '3. Tap the Work Text words that translate it. Each tap adds or removes a word.',
       '4. Tap Confirm (bottom right). The words become linked and the next Source word is selected.',
       'You can also go the other way round: tap the Work Text words first, then tap the Source word.',
       'Shortcut: tap and hold a Work Text word (in either Work Text) to add it to the words you have marked and Confirm in one step. It works with several Source or Work Text words selected.',
-      'If you tap a word with Associate off and then turn Associate on, that word stays selected (no jump to the next word until you Confirm).',
+      'If you tap a word with Link off and then turn Link on, that word stays selected (no jump to the next word until you Confirm).',
       'Linked words are shown stronger, unlinked words dimmer. Only the selected word and the words linked to a tapped word are highlighted.',
-    ], show: { sel: '#dock .switch', text: 'Turn Associate on to start linking.' } },
+    ], show: { sel: '#dock .switch', text: 'Turn Link on to start linking.' } },
     { id: 'unlink', title: 'Unlinking and clearing', body: [
-      'With Associate on, tap a linked Source word and then Unlink to remove just that link.',
+      'With Link off, tap a linked word (Source or Work Text): an Unlink button appears inside the bottom bar, next to the Link switch. Tap it to remove just that link.',
+      'With Link on, select a linked Source word and the same Unlink button removes its link.',
       'Clear drops the words you have selected without changing any link.',
     ], show: { sel: '#btnClearSel', text: 'Clear removes your current selection.' } },
     { id: 'details', title: 'Word details and dictionaries', body: [
-      'With Associate off, tap any word to see its Strong\'s number, dictionary meaning and morph code in Word details.',
+      'With Link off, tap any word to see its Strong\'s number, dictionary meaning and morph code in Word details.',
       'Tap the dictionary line to open the full entry, laid out as on the PC.',
       'Choose the dictionaries in Menu → Dictionaries. A .dct.twm file is read where it is on the phone, with no copy.',
     ], show: { sel: '#detailsBody', text: 'Word details appear here when you tap a word.' } },
-    { id: 'memory', title: 'Past translations (association memory)', body: [
-      'Under Word details, "Past translations" lists how the selected Source word was translated before in this project, most used first, with the number of times (the desktop\'s Translation Memory).',
-      'Select (the default): tap a translation and its words are marked in the Work Text (Associate turns on with that Source word); tap Confirm to link them.',
+    { id: 'memory', title: 'Translation memory', body: [
+      'Under Word details, "Translation memory" lists how the selected Source word was translated before in this project, most used first, with the number of times (as the desktop\'s Translation Memory panel).',
+      'Select (the default): tap a translation and its words are marked in the Work Text (Link turns on with that Source word); tap Confirm to link them.',
       'Replace: highlight the Work Text word or words first (or let the app use the words already linked to the Source word), then tap a translation: those words are replaced by it and linked to the Source word. Other links stay on their words.',
       'A green "+N linked" count comes from linked projects (next topic).',
-      'Tap the "Past translations" heading (▾) to fold the panel away and tap it again to open it. The phone remembers it.',
-    ], show: { sel: '#detailsCard', text: 'Past translations are under Word details.' } },
+      'Tap the "Translation memory" heading (▾) to fold the panel away and tap it again to open it. The phone remembers it.',
+    ], show: { sel: '#detailsCard', text: 'Translation memory is under Word details.' } },
     { id: 'linkedmem', title: 'Linked association memory', body: [
-      'Menu → Linked association memory attaches other .tbm or .bib projects on the phone (for example the AMB New Testament while you work on the Old Testament). Their links are added to the past translations, shown in green.',
+      'Menu → Linked association memory attaches other .tbm or .bib projects on the phone (for example the AMB New Testament while you work on the Old Testament). Their links are added to the translation memory, shown in green.',
       'The files are only read, never changed, and they are read where they are, so links saved in them later show up by themselves. Each row says how many links it remembers; ▲ ▼ change the order, Remove takes it off.',
       'The list is kept in the project for this phone. The PC keeps its own list of files on the computer; the screen tells you which ones it has.',
     ], show: { sel: '#btnMenu', text: 'Open the Menu, then Linked association memory.' } },
@@ -71,6 +72,7 @@
       'The reference Bibles draw theWord text formatting: headings (<TS>), words of Jesus in red (<FR>), added words in italics (<FI>), Old Testament quotations (<FO>), underline (<FU>) and bold, italic, underline, strike-through, superscript and subscript, besides the paragraphs and indents. Notes are left out.',
       'Tap the title of the dictionary entry (▾) to fold it away and give the Bibles and commentaries more room; tap it again to open it. The phone remembers it.',
       'Commentaries: under the Bibles, "+ Add" chooses a theWord commentary (.cmt.twm, also zipped or .gz). Up to seven are kept, each in its own tab; Remove takes the open one off. A commentary shows its notes on the verse you tapped in Dig, else on the verse open on the Link tab: verse notes first, then notes on a passage, then on the chapter. Verse references in a note are live too. Pinch on a commentary to change its text size (the phone remembers it).',
+      'Drag the bar under a commentary up or down to resize the panel (double-tap the bar to go back to the standard height). The phone remembers the height.',
       'Paragraphs and indents of the chosen Bible (new paragraphs, poetry lines, indented lines) are shown as in the original; a Bible without such marks stays one flowing paragraph.',
     ], show: { sel: '.tab[data-tab=dig]', text: 'Dig is here.' } },
     { id: 'find', title: 'Find & Replace, Go to verse', body: [
@@ -156,8 +158,8 @@
     { sel: '#sourceWords', text: 'The Source text. Dim words are not linked yet; stronger words are linked.' },
     { sel: '#workWords', text: 'Your Work Text. Words you tap here are matched with the selected Source word.' },
     { sel: '#detailsBody', text: 'Word details: Strong\'s number, meaning and morph code for the word you tapped.' },
-    { sel: '#dock .switch', text: 'Associate: turn it on to link words.' },
-    { sel: '#btnConfirm', text: 'Confirm links the selected words. It appears when Associate is on.', force: true },
+    { sel: '#dock .switch', text: 'Link: turn it on to link words.' },
+    { sel: '#btnConfirm', text: 'Confirm links the selected words. It appears when Link is on.', force: true },
   ];
 
   let ring = null, tip = null;

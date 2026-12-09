@@ -300,9 +300,14 @@ function render() {
 
   // Association bar
   // visibility only, so the screen never shifts under the finger
+  // Link on: Confirm (plus Unlink when a selected Source word is linked).
+  // Link off: Unlink only, and only while the word you tapped is linked.
+  const canUnlink = state.linkMode
+    ? !!(dstLinkedTo(state.sel).size || (state.dual && dstLinkedTo(state.sel, state.pairs2).size))
+    : focusIsLinked();
+  $('btnConfirm').classList.toggle('hidden', !state.linkMode);
   $('btnConfirm').classList.toggle('invisible', !state.linkMode);
-  const canUnlink = dstLinkedTo(state.sel).size || (state.dual && dstLinkedTo(state.sel, state.pairs2).size);
-  $('btnUnlink').classList.toggle('invisible', !(state.linkMode && canUnlink));
+  $('btnUnlink').classList.toggle('hidden', !canUnlink);
   $('btnConfirm').disabled = !state.sel.size;
   const target = state.dual ? 'words of Work Text 1 or 2' : 'Work Text words';
   $('linkState').textContent = !state.linkMode
@@ -583,7 +588,38 @@ async function confirmLink() {
   refresh();
 }
 
+// Link off: is the tapped word (Source, Work Text or the other Work Text) part of a link?
+function focusIsLinked() {
+  const f = state.focus;
+  if (!f || state.linkMode || !state.verse) return false;
+  const has = (pairs, k) => (pairs || []).some(p => p[k].includes(f.idx));
+  if (f.side === 'src') return has(state.pairs, 'a') || (state.dual && has(state.pairs2, 'a'));
+  if (f.side === 'dst') return has(state.pairs, 'b');
+  return !!state.dual && has(state.pairs2, 'b');
+}
+
+// Unlink for the tapped word while Link is off: removes the link(s) it belongs to.
+async function unlinkFocus() {
+  const f = state.focus;
+  if (!f) return;
+  const k = f.side === 'src' ? 'a' : 'b';
+  let any = false;
+  if (f.side !== 'dst2') {
+    const before = state.pairs.length;
+    state.pairs = state.pairs.filter(p => !p[k].includes(f.idx));
+    if (state.pairs.length !== before) { await commitPairs(false); any = true; }
+  }
+  if (state.dual && f.side !== 'dst') {
+    const before2 = state.pairs2.length;
+    state.pairs2 = state.pairs2.filter(p => !p[k].includes(f.idx));
+    if (state.pairs2.length !== before2) { await commitPairs(true); any = true; }
+  }
+  if (any) toast('Unlinked');
+  refresh();
+}
+
 async function unlinkSelection() {
+  if (!state.linkMode) return unlinkFocus();
   if (!state.sel.size) return;
   const before = state.pairs.length;
   state.pairs = state.pairs.filter(p => !p.a.some(i => state.sel.has(i)));

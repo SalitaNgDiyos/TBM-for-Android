@@ -324,8 +324,10 @@ function digBuildCmts() {
   card.className = 'card dig-cmt';
   card.innerHTML = '<div class="dig-sec">Commentaries</div><div class="atags cmt" id="cmtTabs"></div>' +
     '<div class="card-head"><span class="label" id="cmtLabel">Commentary</span><button class="small-btn" id="cmtRemove">Remove</button></div>' +
-    '<div class="dig-cmt-body details-body" id="cmtBody"></div>';
+    '<div class="dig-cmt-body details-body" id="cmtBody"></div>' +
+    '<div class="cmt-grip" id="cmtGrip" title="Drag to resize the commentary"><span></span></div>';
   host.appendChild(card);
+  digSetupCmtResize();
   $('cmtBody').addEventListener('click', digRefClick);
   $('cmtRemove').onclick = () => {
     if (!dig.cmts.length) return;
@@ -334,6 +336,28 @@ function digBuildCmts() {
     digSaveCmts();
     guarded(digRenderCmts);
   };
+}
+
+// The commentary panel is resized by dragging the bar under it; the height is remembered.
+function digSetupCmtResize() {
+  const body = $('cmtBody'), grip = $('cmtGrip');
+  const lim = h => Math.round(Math.min(window.innerHeight * 0.85, Math.max(90, h)));
+  try { const h = parseFloat(localStorage.getItem('tbm.cmtH')); if (h > 0) body.style.height = lim(h) + 'px'; } catch (_) {}
+  let y0 = 0, h0 = 0, on = false;
+  grip.addEventListener('pointerdown', e => {
+    on = true; y0 = e.clientY; h0 = body.getBoundingClientRect().height;
+    try { grip.setPointerCapture(e.pointerId); } catch (_) {}
+    e.preventDefault();
+  });
+  grip.addEventListener('pointermove', e => { if (on) body.style.height = lim(h0 + e.clientY - y0) + 'px'; });
+  const end = () => {
+    if (!on) return;
+    on = false;
+    try { localStorage.setItem('tbm.cmtH', String(Math.round(body.getBoundingClientRect().height))); } catch (_) {}
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('dblclick', () => { body.style.height = ''; try { localStorage.removeItem('tbm.cmtH'); } catch (_) {} });
 }
 
 function digCmtName(c) { return c.abbrev || c.title || c.name || 'Commentary'; }

@@ -546,6 +546,38 @@ pub fn build_book_text(conn: &Connection, ctx: &ProjectContext, book: i32) -> Re
     Ok((out, count))
 }
 
+/// The desktop's MergePlainDestinationText for one verse: the line of this verse in the
+/// repo's book file is replaced by `new_line`; a verse not in the file yet is put in
+/// project order; every other line stays as it is. `order` lists the "Abbr C:V " prefixes
+/// of the book's verses in project order.
+pub fn merge_verse_line(remote: &str, order: &[String], prefix: &str, new_line: &str) -> String {
+    let norm = remote.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = norm.split('\n').map(str::to_string).collect();
+    while lines.last().map(|l| l.is_empty()).unwrap_or(false) {
+        lines.pop();
+    }
+    if let Some(i) = lines.iter().position(|l| l.starts_with(prefix)) {
+        lines[i] = new_line.to_string();
+    } else {
+        let my = order.iter().position(|o| o == prefix);
+        let mut at = lines.len();
+        if let Some(my) = my {
+            for (i, l) in lines.iter().enumerate() {
+                if let Some(k) = order.iter().position(|o| l.starts_with(o.as_str())) {
+                    if k > my {
+                        at = i;
+                        break;
+                    }
+                }
+            }
+        }
+        lines.insert(at, new_line.to_string());
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
 /// Owner and repository from "https://github.com/owner/repo(.git)" or "owner/repo".
 pub fn parse_owner_repo(url: &str) -> Option<(String, String)> {
     let mut s = url.trim();
@@ -844,6 +876,22 @@ pub fn switch_active_destination(conn: &mut Connection) -> Result<i32, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn merge_verse_line_replaces_inserts_and_appends() {
+        let order: Vec<String> = ["Gen 1:1 ", "Gen 1:2 ", "Gen 1:3 ", "Gen 1:4 "].iter().map(|s| s.to_string()).collect();
+        let remote = "Gen 1:1 a\nGen 1:3 c\n";
+        // replace
+        assert_eq!(merge_verse_line(remote, &order, "Gen 1:3 ", "Gen 1:3 C"), "Gen 1:1 a\nGen 1:3 C\n");
+        // insert in project order
+        assert_eq!(merge_verse_line(remote, &order, "Gen 1:2 ", "Gen 1:2 b"), "Gen 1:1 a\nGen 1:2 b\nGen 1:3 c\n");
+        // append at the end
+        assert_eq!(merge_verse_line(remote, &order, "Gen 1:4 ", "Gen 1:4 d"), "Gen 1:1 a\nGen 1:3 c\nGen 1:4 d\n");
+        // CRLF remote, other lines kept
+        assert_eq!(merge_verse_line("Gen 1:1 a\r\nGen 1:3 c\r\n", &order, "Gen 1:1 ", "Gen 1:1 A"), "Gen 1:1 A\nGen 1:3 c\n");
+        // empty remote
+        assert_eq!(merge_verse_line("", &order, "Gen 1:1 ", "Gen 1:1 a"), "Gen 1:1 a\n");
+    }
+
     use super::*;
 
     #[test]

@@ -89,6 +89,12 @@
       'Each Work Text has its own status circles and its own Edit button.',
       'The GitHub settings, Commit Current Book and Publish belong to each Work Text, as on the PC: in Menu → GitHub settings, choose "Settings of Work Text 1" or "Work Text 2" first.',
     ], show: { sel: '#btnMenu', text: 'Open the Menu: Work Texts and Switch to Work Text are under View.' } },
+    { id: 'autocommit', title: 'Auto-commit a verse to GitHub', body: [
+      'Menu → GitHub settings → "Auto-commit the edited verse when I move to another verse" (same option as the PC, saved in the project for that Work Text). It needs the repository to be saved first.',
+      'After you save an edit of the Work Text, the moment you go to another verse that verse alone is sent to GitHub: only its line in the book file changes, with the message "Update Genesis 1:2".',
+      'If the phone is offline or GitHub refuses, a short message says it was skipped. Nothing is lost: the verse goes with your next Commit Current Book.',
+      'Only edits of the Work Text count; changing word links does not send anything.',
+    ], show: { sel: '#btnMenu', text: 'Open the Menu, then GitHub settings.' } },
     { id: 'texts', title: 'Texts & books (replace text, add Bible books)', body: [
       'Menu → Texts & books is the PC\'s Texts tab. Choose a text at the top: Source, Work Text (1 / 2), Reference 1 or Reference 2.',
       'Short title: the name shown beside the panel name (for example "Work Text - AMB"). Type it and tap Apply.',

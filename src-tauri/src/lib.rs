@@ -104,6 +104,8 @@ struct GitHubConfig {
     branch: String,
     folder: String,
     token: String,
+    #[serde(default)]
+    auto_commit: bool,
 }
 
 fn now_stamp() -> String {
@@ -905,6 +907,7 @@ fn get_github_config(app: AppHandle, state: State<AppState>, other: Option<bool>
         branch,
         folder: read_info(&conn, &slot_key(KEY_GH_BOOK_FOLDER, o)).trim().to_string(),
         token: read_token(&app),
+        auto_commit: publish_flag(&conn, &slot_key(KEY_GH_AUTO_COMMIT, o), false),
     })
 }
 
@@ -923,7 +926,104 @@ fn save_github_config(app: AppHandle, state: State<AppState>, cfg: GitHubConfig,
     write_info(&conn, &slot_key(KEY_GH_REPO_URL, o), &url)?;
     write_info(&conn, &slot_key(KEY_GH_BOOK_BRANCH, o), cfg.branch.trim())?;
     write_info(&conn, &slot_key(KEY_GH_BOOK_FOLDER, o), cfg.folder.trim())?;
+    write_info(&conn, &slot_key(KEY_GH_AUTO_COMMIT, o), if cfg.auto_commit { "1" } else { "0" })?;
     write_token(&app, &cfg.token)
+}
+
+const KEY_GH_AUTO_COMMIT: &str = "github.auto_commit_on_verse_change";
+
+/// The desktop's "Auto-commit verse to GitHub on verse change" switch (per Work Text).
+#[tauri::command(async)]
+fn set_auto_commit(state: State<AppState>, on: bool, other: Option<bool>) -> Result<(), String> {
+    let conn = open_conn(&state)?;
+    let o = is_other(&conn, other);
+    if on && parse_owner_repo(&read_info(&conn, &slot_key(KEY_GH_REPO_URL, o))).is_none() {
+        return Err("This project is not linked to a GitHub repository yet. Save the repository in GitHub settings first.".to_string());
+    }
+    write_info(&conn, &slot_key(KEY_GH_AUTO_COMMIT, o), if on { "1" } else { "0" })
+}
+
+/// Commits only one verse (the desktop's CommitSingleVerseToGitHub): its line is merged into
+/// the book file in the repo, every other line stays. Does nothing unless the switch is on.
+#[tauri::command(async)]
+fn github_commit_verse(app: AppHandle, state: State<AppState>, pare_id: String) -> Result<String, String> {
+    let conn = open_conn(&state)?;
+    migrate_old_github_settings(&app, &conn)?;
+    if !publish_flag(&conn, KEY_GH_AUTO_COMMIT, false) {
+        return Ok("off".to_string());
+    }
+    let ctx = read_context(&conn);
+    let (book, chapter, row) = parse_ref(&pare_id).ok_or("Bad verse reference")?;
+    let text: String = conn
+        .query_row("SELECT pare_texto_destino FROM pares WHERE pare_id = ?1", params![pare_id], |r| r.get::<_, Option<String>>(0))
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    if text.trim().is_empty() {
+        return Ok("empty".to_string());
+    }
+    let token = read_token(&app);
+    let (owner, repo) = parse_owner_repo(&read_info(&conn, KEY_GH_REPO_URL)).ok_or("No GitHub repository is set.")?;
+    if token.is_empty() {
+        return Err("No GitHub token is set.".to_string());
+    }
+    let auth = format!("Bearer {}", token);
+    let api = format!("https://api.github.com/repos/{}/{}", owner, repo);
+    let mut branch = read_info(&conn, KEY_GH_BOOK_BRANCH).trim().to_string();
+    if branch.is_empty() {
+        branch = read_info(&conn, KEY_GH_BRANCH_NAME).trim().to_string();
+    }
+    if branch.is_empty() {
+        let info = gh_get(&api, &auth)?.ok_or_else(|| format!("Repository {}/{} not found.", owner, repo))?;
+        branch = info.get("default_branch").and_then(|v| v.as_str()).unwrap_or("main").to_string();
+    }
+    let line = book_verse_line(&ctx.versification, book, chapter, row, &text);
+    let prefix = format!("{} {}:{} ", book_abbrev(&ctx.versification, book), chapter_label(&ctx.versification, book, chapter), verse_label(&ctx.versification, book, chapter, row));
+    let mut order: Vec<String> = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT pare_id FROM pares WHERE pare_id LIKE ?1 ORDER BY rowid").map_err(|e| e.to_string())?;
+        let ids = stmt.query_map(params![format!("{},%", book)], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        for id in ids {
+            if let Some((b, c, v)) = parse_ref(&id.map_err(|e| e.to_string())?) {
+                order.push(format!("{} {}:{} ", book_abbrev(&ctx.versification, b), chapter_label(&ctx.versification, b, c), verse_label(&ctx.versification, b, c, v)));
+            }
+        }
+    }
+    let path = book_repo_path(&read_info(&conn, KEY_GH_BOOK_FOLDER), &ctx.versification, book);
+    let url = format!("{}/contents/{}", api, encode_path(&path));
+    let existing = gh_get(&format!("{}?ref={}", url, encode_path(&branch)), &auth)?;
+    let (mut sha, mut remote) = (None, String::new());
+    if let Some(json) = existing {
+        sha = json.get("sha").and_then(|s| s.as_str()).map(str::to_string);
+        if let Some(b64) = json.get("content").and_then(|s| s.as_str()) {
+            let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(clean) {
+                remote = String::from_utf8_lossy(&bytes).to_string();
+            }
+        }
+    }
+    let merged = if remote.trim().is_empty() { format!("{}\n", line) } else { merge_verse_line(&remote, &order, &prefix, &line) };
+    if sha.is_some() && merged == remote.replace("\r\n", "\n") {
+        return Ok("No changes".to_string());
+    }
+    let label = format!("{} {}:{}", tree_book_name(book), chapter_label(&ctx.versification, book, chapter), verse_label(&ctx.versification, book, chapter, row));
+    let mut payload = serde_json::json!({
+        "message": format!("Update {}", label),
+        "content": base64::engine::general_purpose::STANDARD.encode(merged.as_bytes()),
+        "branch": branch,
+    });
+    if let Some(s) = sha {
+        payload["sha"] = serde_json::json!(s);
+    }
+    match ureq::put(&url)
+        .set("Authorization", &auth)
+        .set("Accept", "application/vnd.github+json")
+        .set("User-Agent", "TBM-for-Android")
+        .send_json(payload)
+    {
+        Ok(_) => Ok(format!("Committed {}", label)),
+        Err(ureq::Error::Status(code, _)) => Err(format!("HTTP {}", code)),
+        Err(e) => Err(format!("Could not reach GitHub: {}", e)),
+    }
 }
 
 fn gh_get(url: &str, auth: &str) -> Result<Option<serde_json::Value>, String> {
@@ -1617,6 +1717,8 @@ pub fn run() {
             get_github_config,
             save_github_config,
             github_commit_book,
+            github_commit_verse,
+            set_auto_commit,
             get_publish_settings,
             publish_github,
             switch_work_text,

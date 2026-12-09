@@ -114,6 +114,19 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .vpara { margin: 0; }
 .vpara.p-spaced { margin-top: 0.7em; }
 .vhead { font-weight: 700; font-size: 15px; margin: 0.4em 0 0.2em; color: var(--muted); }
+.tok.fx-fr, .punct.fx-fr, .cverse .fx-fr, .vpara .fx-fr { color: #d9463c; }
+.tok.fx-fr:not(.linked) { opacity: .72; }
+.tok.fx-fr.selected { color: var(--sel-text); opacity: 1; }
+.tok.fx-fr.marked { color: #fff; opacity: 1; }
+.tok.fx-fr.paired-hi { color: var(--w-linked); opacity: 1; }
+.fx-fi { font-style: italic; }
+.fx-fo { font-weight: 600; }
+.fx-fu, .fx-u { text-decoration: underline; }
+.fx-b { font-weight: 700; }
+.fx-i { font-style: italic; }
+.fx-s { text-decoration: line-through; }
+.fx-sup { vertical-align: super; font-size: .72em; }
+.fx-sub { vertical-align: sub; font-size: .72em; }
 .tok.marked { background: var(--accent); color: #fff; }
 .tok.selected { background: var(--sel-bg); color: var(--sel-text); }
 .tok.paired-hi, .punct.paired-hi { background: var(--pair-bg); color: var(--w-linked); }
@@ -449,3 +462,15 @@ html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--dsign
 /* fold the Past translations panel */
 .mem-box.folded #memChips, .mem-box.folded #memNote, .mem-box.folded .mem-mode { display: none; }
 .mem-fold { background: none; border: none; color: inherit; padding: 0; cursor: pointer; display: flex; align-items: center; gap: 6px; text-align: left; }
+
+/* patches */
+.patch-books { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; max-height: 46vh; overflow-y: auto; }
+.patch-book { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+.patch-book-head { display: flex; align-items: center; gap: 10px; }
+.patch-book-name { font-weight: 600; font-size: 14px; text-align: left; background: none; border: none; color: var(--text); padding: 0; }
+.patch-chaps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.patch-chap { min-width: 38px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 13px; }
+.patch-chap.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.patch-chap.same, .patch-chap.missing { opacity: .4; }
+.patch-status-row { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 13px; }
+.patch-status-row select { padding: 8px; border-radius: 8px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }

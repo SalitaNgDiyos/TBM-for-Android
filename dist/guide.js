@@ -45,6 +45,12 @@
       'A green "+N linked" count comes from linked projects (next topic).',
       'Tap the "Translation memory" heading (▾) to fold the panel away and tap it again to open it. The phone remembers it.',
     ], show: { sel: '#detailsCard', text: 'Translation memory is under Word details.' } },
+    { id: 'patches', title: 'Patches', body: [
+      'A patch is the desktop iBiblia\'s .ibpatch file: the Source, Work Text, links, comments and status of chosen verses. The phone makes and reads the same files.',
+      'Menu → Create patch: tick the chapters (or a whole book) and tap Make patch; the phone offers to save the file.',
+      'Menu → Apply patch: pick a patch file. The phone lists the chapters with how many verses differ from your project; tap a chapter name to pick single verses. Identical verses are left alone. Statuses are matched by name, and you can change the match before applying. The patch goes into the Work Text, and a backup of the project is kept first.',
+      'Settings → GitHub: "Commit a chapter patch when a chapter is finished" saves one patch per chapter (named like "Genesis 1.ibpatch") in a folder of your repo, "patch" unless you choose another. A chapter is finished when every verse that has Source text has the last status. The button below it commits the current chapter\'s patch now.',
+    ], show: { sel: '#btnMenu', text: 'Create patch and Apply patch are in the Menu.' } },
     { id: 'linkedmem', title: 'Linked association memory', body: [
       'Menu → Linked association memory attaches other .tbm or .bib projects on the phone (for example the AMB New Testament while you work on the Old Testament). Their links are added to the translation memory, shown in green.',
       'The files are only read, never changed, and they are read where they are, so links saved in them later show up by themselves. Each row says how many links it remembers; ▲ ▼ change the order, Remove takes it off.',

@@ -76,6 +76,16 @@ function memRender() {
     : 'Tap one to put its words in place of the highlighted Work Text words (they are linked to the Source word).';
 }
 
+// The panel folds with its heading; the phone remembers it.
+function memSetFold(folded, save) {
+  $('memBox').classList.toggle('folded', folded);
+  $('btnMemFold').setAttribute('aria-expanded', String(!folded));
+  $('memFoldArrow').innerHTML = folded ? '&#9656;' : '&#9662;';
+  if (save) { try { localStorage.setItem('tbm.memFolded', folded ? '1' : '0'); } catch (_) {} }
+}
+$('btnMemFold').onclick = () => memSetFold(!$('memBox').classList.contains('folded'), true);
+try { memSetFold(localStorage.getItem('tbm.memFolded') === '1', false); } catch (_) {}
+
 $('btnMemSelect').onclick = () => { mem.mode = 'select'; memRender(); };
 $('btnMemReplace').onclick = () => { mem.mode = 'replace'; memRender(); };
 

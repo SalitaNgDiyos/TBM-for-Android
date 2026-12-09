@@ -42,6 +42,7 @@
       'Select (the default): tap a translation and its words are marked in the Work Text (Associate turns on with that Source word); tap Confirm to link them.',
       'Replace: highlight the Work Text word or words first (or let the app use the words already linked to the Source word), then tap a translation: those words are replaced by it and linked to the Source word. Other links stay on their words.',
       'A green "+N linked" count comes from linked projects (next topic).',
+      'Tap the "Past translations" heading (▾) to fold the panel away and tap it again to open it. The phone remembers it.',
     ], show: { sel: '#detailsCard', text: 'Past translations are under Word details.' } },
     { id: 'linkedmem', title: 'Linked association memory', body: [
       'Menu → Linked association memory attaches other .tbm or .bib projects on the phone (for example the AMB New Testament while you work on the Old Testament). Their links are added to the past translations, shown in green.',
@@ -67,8 +68,9 @@
       'Select a Source word on the Link tab, then open Dig. The upper part shows its dictionary entry (the one Menu → Dictionaries uses). With several Strong\'s numbers on the word, tap the number you want.',
       'Pinch on the entry to change its text size. Verse references in the entry are live: tap one and the Bible below shows that chapter with the verse marked, in the middle of the panel.',
       'The reference Bibles are in three tabs; each tab has Select Bible. Pick a text of the project (Source, Work Text, Reference 1 or 2) or a Bible file from the phone: theWord (.ont .ot .nt), e-Sword (.bblx .bbli .bbl), USFM or USFX (including the deuterocanon books), also zipped or .gz. The files are only read, nothing is imported into the project, and each tab remembers its choice.',
+      'The reference Bibles draw theWord text formatting: headings (<TS>), words of Jesus in red (<FR>), added words in italics (<FI>), Old Testament quotations (<FO>), underline (<FU>) and bold, italic, underline, strike-through, superscript and subscript, besides the paragraphs and indents. Notes are left out.',
       'Tap the title of the dictionary entry (▾) to fold it away and give the Bibles and commentaries more room; tap it again to open it. The phone remembers it.',
-      'Commentaries: under the Bibles, "+ Add" chooses a theWord commentary (.cmt.twm, also zipped or .gz). Up to seven are kept, each in its own tab; Remove takes the open one off. A commentary shows its notes on the verse you tapped in Dig, else on the verse open on the Link tab: verse notes first, then notes on a passage, then on the chapter. Verse references in a note are live too.',
+      'Commentaries: under the Bibles, "+ Add" chooses a theWord commentary (.cmt.twm, also zipped or .gz). Up to seven are kept, each in its own tab; Remove takes the open one off. A commentary shows its notes on the verse you tapped in Dig, else on the verse open on the Link tab: verse notes first, then notes on a passage, then on the chapter. Verse references in a note are live too. Pinch on a commentary to change its text size (the phone remembers it).',
       'Paragraphs and indents of the chosen Bible (new paragraphs, poetry lines, indented lines) are shown as in the original; a Bible without such marks stays one flowing paragraph.',
     ], show: { sel: '.tab[data-tab=dig]', text: 'Dig is here.' } },
     { id: 'find', title: 'Find & Replace, Go to verse', body: [

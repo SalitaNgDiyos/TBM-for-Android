@@ -346,6 +346,19 @@ a.vref.cur { background: var(--accent); color: #fff; border-radius: 4px; padding
 .dig-tabs .small-btn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dig-ref { font-weight: 700; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .dv sup { font-size: .6em; color: var(--muted); }
+.fx-fr { color: #d23b32; }
+.fx-fi { font-style: italic; }
+.fx-fo { font-weight: 600; color: var(--accent); }
+.fx-fu, .fx-u { text-decoration: underline; }
+.fx-b { font-weight: 700; }
+.fx-i { font-style: italic; }
+.fx-s { text-decoration: line-through; }
+.fx-sup { vertical-align: super; font-size: .7em; }
+.fx-sub { vertical-align: sub; font-size: .7em; }
+.dhead { font-weight: 700; margin: 6px 0 2px; color: var(--muted); }
+.dhead.h1 { font-size: 1.05em; }
+.dhead.h2 { font-size: 1em; }
+.dhead.h3 { font-size: .95em; font-style: italic; }
 .dv.hit { background: var(--hl, rgba(255, 200, 0, .28)); border-radius: 3px; }
 .dig-pick-list .small-btn { text-align: left; }
 .dig-pick-list .small-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -401,7 +414,7 @@ html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--dsign
 .atags.cmt .atag.on { background: #c47a1c; color: #fff; }
 .atag.add, .atags.cmt .atag.add { color: var(--accent); background: rgba(76, 141, 255, 0.14); }
 .dig-cmt { margin-bottom: 8px; }
-.dig-cmt-body { height: 30vh; overflow-y: auto; touch-action: pan-y; }
+.dig-cmt-body { font-size: var(--cmt-fs, 14px); height: 30vh; overflow-y: auto; touch-action: pan-y; }
 #tabDig.entry-folded .dig-body { height: 42vh; }
 #tabDig.entry-folded .dig-cmt-body { height: 38vh; }
 .cmt-entry { border-left: 3px solid #c47a1c; padding: 2px 0 4px 8px; margin-bottom: 8px; }
@@ -427,3 +440,7 @@ html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--dsign
 .linked-info small.ok { color: #2fae5f; } .linked-info small.err { color: #e5484d; }
 .linked-tools { display: flex; gap: 4px; flex: none; }
 .linked-tools .small-btn { min-width: 0; padding: 4px 8px; }
+
+/* fold the Past translations panel */
+.mem-box.folded #memChips, .mem-box.folded #memNote, .mem-box.folded .mem-mode { display: none; }
+.mem-fold { background: none; border: none; color: inherit; padding: 0; cursor: pointer; display: flex; align-items: center; gap: 6px; text-align: left; }

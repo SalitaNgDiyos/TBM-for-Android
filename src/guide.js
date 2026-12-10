@@ -53,6 +53,21 @@
     { id: 'copyword', title: 'Copy a word', body: [
       'Touch and hold a word for half a second to copy it: Source words, Work Text words (with Link off; with Link on, holding a Work Text word still links it), the third panel, the Chapter tab and the Dig tab, including the dictionary entry.',
     ], show: { sel: '#btnMenu', text: 'Hold any word to copy it.' } },
+    { id: 'diffview', title: 'See what will change before a Replace', body: [
+      'Menu → Texts & books: when you tap Apply for Replace the whole text, Replace books or Add books, the phone first shows "Changes to be made": how many verses would change, the count per book, and each changed verse as the change log shows it, with the words that go in red and the new words in green.',
+      'Nothing is saved by this view. Tap Apply these changes to go on, or Back to change your choice.',
+      'Only the first 2000 changed verses can be looked through; all of them are applied.',
+    ], show: { sel: '#btnMenu', text: 'The Changes view appears when you tap Apply in Texts.' } },
+    { id: 'backup', title: 'Backup and restore', body: [
+      'Menu → Backup and restore: type a note if you like and tap Back up now. The phone makes a zip like the PC\'s (the project file and a backup.ini) named like "Project_backup_2026-12-10_1742.tbm.zip" in the app, and offers to save a copy to your phone. Times are UTC.',
+      'The list shows the backups of this project, newest first, with the date, type (Manual, Automatic or Phone copy), note and how many verses are associated. Phone copies are the ones the phone keeps before it replaces text, applies a patch or restores.',
+      'Tap a backup to restore it. The open project is replaced by the backup, after a "before-restore" copy of the project as it is now, so nothing is lost. "Other backup file…" restores from a zip that you pick, such as one made on the PC.',
+    ], show: { sel: '#btnMenu', text: 'Backup and restore is in the Menu.' } },
+    { id: 'newproject', title: 'New project', body: [
+      'Menu → New project: choose the scenario (Translation association, where you link a source text and a translated text, or Translation, where the work text is written in the app), a name, the part of the Bible (Old Testament, New Testament or Whole Bible) and the tokenizer version.',
+      'Choose the texts as theWord modules or USFM. The Source text is required, and the Work text too for an association project. Reference texts are optional, and all of them can be added later in Menu → Texts & books.',
+      'The project is kept on this phone as "name.tbm" and opens when it is made. Verses follow the KJV numbering; the PC\'s other Old Testament layouts and the dictionary pages of the wizard are not on the phone yet.',
+    ], show: { sel: '#btnMenu', text: 'New project is in the Menu.' } },
     { id: 'patches', title: 'Patches', body: [
       'A patch is the desktop iBiblia\'s .ibpatch file: the Source, Work Text, links, comments and status of chosen verses. The phone makes and reads the same files.',
       'Menu → Create patch: tick the chapters (or a whole book) and tap Make patch; the phone offers to save the file.',

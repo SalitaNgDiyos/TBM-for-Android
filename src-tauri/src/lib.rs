@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Edmund P. Valdez
+mod backup;
 mod chlog;
 mod dict;
 mod dig;
 mod find;
 mod import;
 mod memory;
+mod newproj;
 mod patch;
 mod publish;
 mod tbm;
@@ -2135,6 +2137,145 @@ fn import_compare(state: State<AppState>, slot: String, pare_id: String) -> Resu
     Ok(ImportCompare { project, file })
 }
 
+// ---- Backup and restore (desktop project_backup.pas) ----
+
+fn project_base(state: &State<AppState>) -> Result<String, String> {
+    let path = current_path(state)?;
+    Ok(path.file_stem().and_then(|s| s.to_str()).unwrap_or("project").to_string())
+}
+
+/// A zipped backup of the open project, kept in the app's backups folder.
+/// With `save` it is also offered to the phone's storage.
+#[tauri::command(async)]
+fn backup_create(app: AppHandle, state: State<AppState>, note: String) -> Result<backup::BackupInfo, String> {
+    let path = current_path(&state)?;
+    let base = project_base(&state)?;
+    let dir = app_dir(&app, "backups")?;
+    let zip = backup::make_backup(&path, &dir, &base, note.trim(), &now_stamp(), false)?;
+    backup::read_info(&zip)
+}
+
+#[tauri::command(async)]
+fn backup_list(app: AppHandle, state: State<AppState>) -> Result<Vec<backup::BackupInfo>, String> {
+    let base = project_base(&state)?;
+    Ok(backup::list_for(&app_dir(&app, "backups")?, &base))
+}
+
+/// What a chosen zip is (the "Other backup file" button).
+#[tauri::command(async)]
+fn backup_inspect(path: String) -> Result<backup::BackupInfo, String> {
+    backup::read_info(Path::new(&path))
+}
+
+/// Replaces the open project with a backup (a zip, or a raw phone copy). A
+/// copy of what is open now is kept first, as `before-restore`.
+#[tauri::command(async)]
+fn backup_restore(app: AppHandle, state: State<AppState>, path: String) -> Result<ProjectSummary, String> {
+    let from = PathBuf::from(&path);
+    if !from.is_file() {
+        return Err("The backup file was not found.".into());
+    }
+    let current = current_path(&state)?;
+    let name = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+    let staging = app_dir(&app, "backups")?.join(format!(".restore_{}.tmp", now_stamp()));
+    let _ = fs::remove_file(&staging);
+    let lower = path.to_lowercase();
+    if lower.ends_with(".zip") {
+        backup::extract_project(&from, &staging)?;
+    } else {
+        fs::copy(&from, &staging).map_err(|e| e.to_string())?;
+        if let Err(e) = backup::validate_project(&staging) {
+            let _ = fs::remove_file(&staging);
+            return Err(e);
+        }
+    }
+    let kept = keep_copy(&app, &current, "before-restore")?;
+    // the open project is replaced by the checked backup
+    let _ = fs::remove_file(current.with_extension("tbm-wal"));
+    let _ = fs::remove_file(current.with_extension("tbm-shm"));
+    if let Err(e) = fs::rename(&staging, &current).or_else(|_| fs::copy(&staging, &current).map(|_| ()).and_then(|_| fs::remove_file(&staging))) {
+        return Err(format!("Could not put the backup in place: {} (your project was not changed).", e));
+    }
+    activate(&state, &current, &name, kept)
+}
+
+// ---- Create a new project (desktop New project wizard) ----
+
+/// An empty project of the chosen part of the Bible. `scenario` is
+/// "association" or "translation"; `scope` is OT, NT or ONT.
+#[tauri::command(async)]
+fn create_project(
+    app: AppHandle,
+    state: State<AppState>,
+    name: String,
+    scenario: String,
+    scope: String,
+    tokenizer: i32,
+) -> Result<ProjectSummary, String> {
+    if name.trim().is_empty() {
+        return Err("Please choose a name for your project".into());
+    }
+    let file = newproj::file_name_for(&name);
+    if file.is_empty() {
+        return Err("The project name needs some letters or digits for the file name.".into());
+    }
+    let dest = app_dir(&app, "projects")?.join(&file);
+    newproj::create_database(&dest, &name, &scenario, &scope, tokenizer)?;
+    activate(&state, &dest, &file, String::new())
+}
+
+#[derive(Serialize)]
+struct ImportPreview {
+    applied: usize,
+    changed: usize,
+    total: usize,
+    shown: usize,
+    books: Vec<(String, usize)>,
+    items: Vec<texts::DiffItem>,
+}
+
+/// Dry run of Replace / Replace whole text / Add: nothing is saved. Gives the
+/// verses that would change with their text before and after (the PC's
+/// "what words are about to be replaced" view).
+#[tauri::command(async)]
+fn import_preview(
+    state: State<AppState>,
+    slot: String,
+    kind: String,
+    refs: Vec<String>,
+    keep: bool,
+    rules: Vec<bool>,
+    whole_bible: bool,
+) -> Result<ImportPreview, String> {
+    let src = staged(&state)?;
+    let slot = texts::Slot::parse(&slot)?;
+    let ctx_ver;
+    let mut conn = open_conn(&state)?;
+    ctx_ver = read_context(&conn).versification;
+    let (res, items) = texts::preview(|| match kind.as_str() {
+        "whole" => texts::replace_whole(&mut conn, slot, &src, keep, &rules),
+        "replace" => texts::apply_books(&mut conn, slot, false, &src, &refs, keep, false),
+        "add" => texts::apply_books(&mut conn, slot, true, &src, &refs, false, whole_bible),
+        _ => Err(format!("Unknown action {}", kind)),
+    })?;
+    let mut per: BTreeMap<i32, usize> = BTreeMap::new();
+    for it in &items {
+        if let Some((b, _, _)) = parse_ref(&it.pare_id) {
+            *per.entry(b).or_default() += 1;
+        }
+    }
+    let mut books: Vec<(i32, usize)> = per.into_iter().collect();
+    books.sort_by_key(|(b, _)| book_sort_rank(&ctx_ver, *b));
+    let books = books
+        .into_iter()
+        .map(|(b, n)| (src.book_names.get(&b).cloned().unwrap_or_else(|| display_book_name(&ctx_ver, b)), n))
+        .collect();
+    let total = items.len();
+    let mut items = items;
+    items.truncate(2000);
+    Ok(ImportPreview { applied: res.applied, changed: res.changed, total, shown: items.len(), books, items })
+}
+
 #[derive(Serialize)]
 struct ImportApplied {
     result: texts::ApplyResult,
@@ -2251,6 +2392,12 @@ pub fn run() {
             import_candidates,
             import_compare,
             import_apply,
+            import_preview,
+            create_project,
+            backup_create,
+            backup_list,
+            backup_inspect,
+            backup_restore,
             dictionary_settings,
             activate_dictionary,
             choose_dictionary,

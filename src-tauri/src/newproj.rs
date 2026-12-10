@@ -6,6 +6,8 @@
 // verse of the chosen part of the Bible, in the KJV layout.
 
 use crate::publish::kjv_slots;
+use crate::tbm::profiles;
+use std::collections::HashMap;
 use rusqlite::{params, Connection};
 use std::path::Path;
 
@@ -48,13 +50,61 @@ pub fn file_name_for(name: &str) -> String {
     }
 }
 
+/// The rows of a new project: (pare_id, pare_ref). KJV layout, or one of the
+/// profile layouts for the Old Testament part (the desktop's
+/// TBibleReferenceEnumerator: the layout's books in its order, its chapters
+/// and verse counts, and the KJV verse each row matches); the New Testament
+/// is always KJV.
+pub fn rows_for(scope: &str, versification: &str) -> Result<Vec<(String, String)>, String> {
+    let kjv_rows = |books: std::ops::RangeInclusive<i32>| -> Vec<(String, String)> {
+        kjv_slots(scope)
+            .into_iter()
+            .filter(|(b, _, _)| books.contains(b))
+            .map(|(b, c, v)| {
+                let id = format!("{},{},{}", b, c, v);
+                (id.clone(), id)
+            })
+            .collect()
+    };
+    if versification.is_empty() || versification == "kjv" {
+        return Ok(kjv_rows(1..=66));
+    }
+    let Some(p) = profiles().get(versification) else {
+        return Err(format!("Unknown Old Testament layout {}", versification));
+    };
+    let mut rows = Vec::new();
+    if scope != "NT" {
+        let over: HashMap<(i32, i32, i32), (i32, i32, i32)> = p.kjv.iter().map(|g| ((g[0], g[1], g[2]), (g[3], g[4], g[5]))).collect();
+        for book in &p.order {
+            for ch in p.chapters.iter().filter(|c| c[0] == *book) {
+                for v in 1..=ch[2] {
+                    let id = format!("{},{},{}", book, ch[1], v);
+                    let r = match over.get(&(*book, ch[1], v)) {
+                        None => id.clone(),
+                        Some((kb, kc, kv)) if *kb > 0 => format!("{},{},{}", kb, kc, kv),
+                        Some(_) => String::new(),
+                    };
+                    rows.push((id, r));
+                }
+            }
+        }
+    }
+    if scope != "OT" {
+        rows.extend(kjv_slots("NT").into_iter().map(|(b, c, v)| {
+            let id = format!("{},{},{}", b, c, v);
+            (id.clone(), id)
+        }));
+    }
+    Ok(rows)
+}
+
 pub fn valid_scope(scope: &str) -> bool {
     matches!(scope, "OT" | "NT" | "ONT")
 }
 
 /// Creates the project file at `path` (which must not exist). On any failure
 /// the half-made file is removed.
-pub fn create_database(path: &Path, name: &str, scenario: &str, scope: &str, tokenizer: i32) -> Result<usize, String> {
+pub fn create_database(path: &Path, name: &str, scenario: &str, scope: &str, tokenizer: i32, versification: &str) -> Result<usize, String> {
     if !valid_scope(scope) {
         return Err("Choose Old Testament, New Testament or Whole Bible.".into());
     }
@@ -70,13 +120,13 @@ pub fn create_database(path: &Path, name: &str, scenario: &str, scope: &str, tok
         for s in INDEXES {
             tx.execute(s, []).map_err(|e| e.to_string())?;
         }
-        let slots = kjv_slots(scope);
+        let slots = rows_for(scope, versification)?;
         {
             let mut ins = tx
-                .prepare("INSERT INTO pares (pare_id, pare_ref, pare_texto_origem, pare_texto_destino, pare_texto_consulta1, pare_texto_consulta2, pare_pares, pare_situacao, pare_comentarios) VALUES (?1, ?1, '', '', '', '', '', 0, '')")
+                .prepare("INSERT INTO pares (pare_id, pare_ref, pare_texto_origem, pare_texto_destino, pare_texto_consulta1, pare_texto_consulta2, pare_pares, pare_situacao, pare_comentarios) VALUES (?1, ?2, '', '', '', '', '', 0, '')")
                 .map_err(|e| e.to_string())?;
-            for (b, c, v) in &slots {
-                ins.execute(params![format!("{},{},{}", b, c, v)]).map_err(|e| e.to_string())?;
+            for (id, r) in &slots {
+                ins.execute(params![id, r]).map_err(|e| e.to_string())?;
             }
         }
         let translation = scenario == "translation";
@@ -91,6 +141,9 @@ pub fn create_database(path: &Path, name: &str, scenario: &str, scope: &str, tok
         ];
         if translation {
             info.push(("status.catalog", TRANSLATION_STATUSES.to_string()));
+        }
+        if versification != "kjv" && !versification.is_empty() {
+            info.push(("project.versification", versification.to_string()));
         }
         for (k, v) in info {
             tx.execute("INSERT INTO info (id, valor) VALUES (?1, ?2)", params![k, v]).map_err(|e| e.to_string())?;
@@ -122,22 +175,46 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         for (scope, n) in [("NT", 7957), ("OT", 23145), ("ONT", 31102)] {
             let p = d.join(format!("{}.tbm", scope));
-            assert_eq!(create_database(&p, "T", "association", scope, 2).unwrap(), n);
+            assert_eq!(create_database(&p, "T", "association", scope, 2, "kjv").unwrap(), n);
             let c = Connection::open(&p).unwrap();
             let rows: i64 = c.query_row("SELECT count(*) FROM pares", [], |r| r.get(0)).unwrap();
             assert_eq!(rows as usize, n);
             let first: String = c.query_row("SELECT pare_id FROM pares ORDER BY rowid LIMIT 1", [], |r| r.get(0)).unwrap();
             assert_eq!(first, if scope == "NT" { "40,1,1" } else { "1,1,1" });
-            assert!(create_database(&p, "T", "association", scope, 2).is_err());
+            assert!(create_database(&p, "T", "association", scope, 2, "kjv").is_err());
         }
         let p = d.join("tr.tbm");
-        create_database(&p, "Tr", "translation", "NT", 3).unwrap();
+        create_database(&p, "Tr", "translation", "NT", 3, "kjv").unwrap();
         let c = Connection::open(&p).unwrap();
         let sc: String = c.query_row("SELECT valor FROM info WHERE id='project.scenario'", [], |r| r.get(0)).unwrap();
         assert_eq!(sc, "translation");
         assert_eq!(crate::tbm::read_statuses(&c).len(), 5);
-        assert!(create_database(&d.join("bad.tbm"), "x", "association", "XX", 2).is_err());
+        assert!(create_database(&d.join("bad.tbm"), "x", "association", "XX", 2, "kjv").is_err());
         assert!(!d.join("bad.tbm").exists());
+        // the PC's layouts: row counts as the desktop's tables, first row, KJV refs
+        for (key, ot, first) in [("lxx_brenton", 28597, "1,1,1"), ("lxx_rahlfs", 29204, "1,1,1"), ("lxx_swete", 29410, "1,1,1"), ("catholic_douay", 27860, "1,1,1"), ("orthodox", 28627, "1,1,1")] {
+            let p = d.join(format!("{}.tbm", key));
+            assert_eq!(create_database(&p, "L", "association", "OT", 2, key).unwrap(), ot);
+            let c = Connection::open(&p).unwrap();
+            let f: String = c.query_row("SELECT pare_id FROM pares ORDER BY rowid LIMIT 1", [], |r| r.get(0)).unwrap();
+            assert_eq!(f, first);
+            let v: String = c.query_row("SELECT valor FROM info WHERE id='project.versification'", [], |r| r.get(0)).unwrap();
+            assert_eq!(v, key);
+        }
+        let p = d.join("b_ont.tbm");
+        let n = create_database(&p, "B", "association", "ONT", 2, "lxx_brenton").unwrap();
+        assert_eq!(n, 28597 + 7957);
+        let c = Connection::open(&p).unwrap();
+        // Brenton Gen 10 row 28 shares its KJV verse (Gen 10:28 is a split)
+        let r: String = c.query_row("SELECT pare_ref FROM pares WHERE pare_id='1,10,28'", [], |r| r.get(0)).unwrap();
+        assert_eq!(r, "1,10,28");
+        let r: String = c.query_row("SELECT pare_ref FROM pares WHERE pare_id='1,17,4'", [], |r| r.get(0)).unwrap();
+        assert_eq!(r, "1,17,3");
+        let last: String = c.query_row("SELECT pare_id FROM pares ORDER BY rowid DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(last, "66,22,21");
+        let nt1: String = c.query_row("SELECT pare_id FROM pares WHERE rowid = 28598", [], |r| r.get(0)).unwrap();
+        assert_eq!(nt1, "40,1,1");
+        assert!(create_database(&d.join("u.tbm"), "x", "association", "OT", 2, "nope").is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

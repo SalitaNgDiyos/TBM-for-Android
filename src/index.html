@@ -64,6 +64,8 @@
           <p class="edit-note">Tags such as &lt;PF&gt; or notes &lt;RF&gt;…&lt;Rf&gt; are kept as written. Word links stay on their words.</p>
           <textarea id="txtWorkEdit" rows="5" placeholder="Enter Work Text..."></textarea>
           <div class="edit-actions">
+            <button id="btnUndoEdit" class="small-btn" disabled>Undo</button>
+            <button id="btnRedoEdit" class="small-btn" disabled>Redo</button>
             <button id="btnCancelEdit" class="small-btn">Cancel</button>
             <button id="btnSaveEdit" class="primary-btn small">Save</button>
           </div>
@@ -83,6 +85,8 @@
           <p class="edit-note">Tags such as &lt;PF&gt; or notes &lt;RF&gt;…&lt;Rf&gt; are kept as written. Word links stay on their words.</p>
           <textarea id="txtWork2Edit" rows="5" placeholder="Enter Work Text..."></textarea>
           <div class="edit-actions">
+            <button id="btnUndoEdit2" class="small-btn" disabled>Undo</button>
+            <button id="btnRedoEdit2" class="small-btn" disabled>Redo</button>
             <button id="btnCancelEdit2" class="small-btn">Cancel</button>
             <button id="btnSaveEdit2" class="primary-btn small">Save</button>
           </div>
@@ -280,6 +284,8 @@
         <div class="dlab">Project</div>
       <button id="btnOpen" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="dtt">Open project</span></button>
       <button id="btnNewProject" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span class="dtt">New project</span></button>
+      <button id="btnCompact" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d='M5 8h14M5 12h14M5 16h14M9 4l3 3 3-3M9 20l3-3 3 3'/></svg></span><span class="dtt">Compact project</span></button>
+      <button id="btnRebuildMem" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d='M20 12a8 8 0 1 1-2.5-5.8M20 4v4h-4'/></svg></span><span class="dtt">Rebuild association memory</span></button>
       <button id="btnBackup" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v12H4zM8 7V4h8v3M9 13h6"/></svg></span><span class="dtt">Backup and restore</span></button>
       <button id="btnRecent" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span><span class="dtt">Recent projects</span></button>
       <button id="btnCloseProject" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></span><span class="dtt">Close project</span></button>
@@ -393,7 +399,15 @@
         <button id="npNT" class="small-btn on">New Testament</button>
         <button id="npONT" class="small-btn">Whole Bible</button>
       </div>
-      <p class="edit-note">The verses follow the KJV numbering (the other Old Testament layouts of the PC are not on the phone yet).</p>
+      <p class="edit-note">Old Testament layout (the New Testament always follows the KJV)</p>
+      <select id="npVers">
+        <option value="kjv" selected>KJV numbering</option>
+        <option value="lxx_brenton">Brenton LXX</option>
+        <option value="lxx_rahlfs">Rahlfs LXX</option>
+        <option value="lxx_swete">Swete LXX</option>
+        <option value="orthodox">Orthodox</option>
+        <option value="catholic_douay">Douay (Catholic)</option>
+      </select>
       <p class="edit-note">Tokenizer version</p>
       <select id="npTok">
         <option value="1">Version 1 - Original tokenizer</option>
@@ -679,6 +693,7 @@
   <script src="memory.js"></script>
   <script src="patch.js"></script>
   <script src="projectio.js"></script>
+  <script src="editundo.js"></script>
   <script src="diffview.js"></script>
   <script src="backup.js"></script>
   <script src="newproject.js"></script>

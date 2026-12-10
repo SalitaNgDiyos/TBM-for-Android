@@ -848,8 +848,8 @@ async function loadVerse(pareId) {
   updateStatus2(v.status2 || 0);
 
   $('txtComments').value = v.comments || '';
-  if (state.editing) $('txtWorkEdit').value = v.work_text;
-  if (state.editing2) $('txtWork2Edit').value = v.ref1;
+  if (state.editing) { $('txtWorkEdit').value = v.work_text; editUndoOpen('a'); }
+  if (state.editing2) { $('txtWork2Edit').value = v.ref1; editUndoOpen('b'); }
 
   await loadChapterList();
   await refreshChapterView();
@@ -1231,6 +1231,7 @@ async function onProjectLoaded(summary) {
   state.project = summary;
   state.autoPending = null;
   state.touchedVerse = null;
+  editUndoReset();
   state.editing = false;
   state.editing2 = false;
   state.linkMode = false; // association is always off when a project opens
@@ -1414,6 +1415,7 @@ $('btnEditToggle').onclick = () => {
   $('workWords').classList.toggle('hidden', state.editing);
   if (state.editing) {
     $('txtWorkEdit').value = state.verse.work_text;
+    editUndoOpen('a');
     $('txtWorkEdit').focus();
   }
 };
@@ -1426,6 +1428,7 @@ $('btnCancelEdit').onclick = () => {
 
 $('btnSaveEdit').onclick = () => guarded(async () => {
   if (!state.verse) return;
+  editUndoRecord('a');
   const text = $('txtWorkEdit').value;
   const v = state.verse;
   let pairs = null;
@@ -1458,12 +1461,14 @@ $('btnEdit2Toggle').onclick = () => {
   $('work2Words').classList.toggle('hidden', state.editing2);
   if (state.editing2) {
     $('txtWork2Edit').value = state.verse.ref1;
+    editUndoOpen('b');
     $('txtWork2Edit').focus();
   }
 };
 $('btnCancelEdit2').onclick = closeEdit2;
 $('btnSaveEdit2').onclick = () => guarded(async () => {
   if (!state.verse) return;
+  editUndoRecord('b');
   const text = $('txtWork2Edit').value;
   const v = state.verse;
   let pairs = null;
@@ -1693,6 +1698,8 @@ $('btnMenu').onclick = () => guarded(async () => {
   $('btnTexts').classList.toggle('hidden', !state.project);
   $('btnCloseProject').classList.toggle('hidden', !state.project);
   $('btnBackup').classList.toggle('hidden', !state.project);
+  $('btnCompact').classList.toggle('hidden', !state.project);
+  $('btnRebuildMem').classList.toggle('hidden', !state.project);
   showShown();
   const sw = $('btnSwitchWork');
   sw.classList.toggle('hidden', !w2);

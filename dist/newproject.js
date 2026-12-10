@@ -34,6 +34,7 @@ function npDraw() {
   $('npTrans').classList.toggle('on', np.scenario === 'translation');
   $('npScenarioNote').textContent = NP_NOTES[np.scenario];
   for (const s of ['OT', 'NT', 'ONT']) $('np' + s).classList.toggle('on', np.scope === s);
+  $('npVers').disabled = np.scope === 'NT';
   const f = npFileName();
   $('npFile').textContent = f ? `Kept on this phone as ${f}` : '';
   const box = $('npTexts');
@@ -72,6 +73,7 @@ $('btnNewProject').onclick = () => {
   np.texts = { source: null, work: null, ref1: null, ref2: null };
   $('npName').value = 'New association project';
   $('npTok').value = '2';
+  $('npVers').value = 'kjv';
   npDraw();
   $('newProjModal').classList.remove('hidden');
 };
@@ -85,6 +87,7 @@ $('npTrans').onclick = () => {
   np.scenario = 'translation'; npDraw();
 };
 for (const s of ['OT', 'NT', 'ONT']) $('np' + s).onclick = () => { np.scope = s; npDraw(); };
+$('npVers').onchange = npDraw;
 $('npName').oninput = npDraw;
 
 $('btnNpCreate').onclick = () => guarded(async () => {
@@ -96,6 +99,7 @@ $('btnNpCreate').onclick = () => guarded(async () => {
     toast('Creating the project…', 60000);
     const s = await invoke('create_project', {
       name: $('npName').value.trim(), scenario: np.scenario, scope: np.scope, tokenizer: Number($('npTok').value),
+      versification: np.scope === 'NT' ? 'kjv' : $('npVers').value,
     });
     $('newProjModal').classList.add('hidden');
     await onProjectLoaded(s);

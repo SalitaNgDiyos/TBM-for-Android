@@ -63,10 +63,14 @@
       'The list shows the backups of this project, newest first, with the date, type (Manual, Automatic or Phone copy), note and how many verses are associated. Phone copies are the ones the phone keeps before it replaces text, applies a patch or restores.',
       'Tap a backup to restore it. The open project is replaced by the backup, after a "before-restore" copy of the project as it is now, so nothing is lost. "Other backup file…" restores from a zip that you pick, such as one made on the PC.',
     ], show: { sel: '#btnMenu', text: 'Backup and restore is in the Menu.' } },
+    { id: 'maintenance', title: 'Maintenance', body: [
+      'Menu → Compact project: closes the project, keeps a "before-compact" copy, packs the file with VACUUM to free unused space, and tells you the size before and after.',
+      'Menu → Rebuild association memory: asks the PC to rebuild its suggestion tables the next time it opens the project, and refreshes the phone\'s own memory now. It tells you how many links the memory holds.',
+    ], show: { sel: '#btnMenu', text: 'Both are in the Menu.' } },
     { id: 'newproject', title: 'New project', body: [
-      'Menu → New project: choose the scenario (Translation association, where you link a source text and a translated text, or Translation, where the work text is written in the app), a name, the part of the Bible (Old Testament, New Testament or Whole Bible) and the tokenizer version.',
+      'Menu → New project: choose the scenario (Translation association, where you link a source text and a translated text, or Translation, where the work text is written in the app), a name, the part of the Bible (Old Testament, New Testament or Whole Bible), the Old Testament layout and the tokenizer version.',
       'Choose the texts as theWord modules or USFM. The Source text is required, and the Work text too for an association project. Reference texts are optional, and all of them can be added later in Menu → Texts & books.',
-      'The project is kept on this phone as "name.tbm" and opens when it is made. Verses follow the KJV numbering; the PC\'s other Old Testament layouts and the dictionary pages of the wizard are not on the phone yet.',
+      'The project is kept on this phone as "name.tbm" and opens when it is made. The Old Testament layout is KJV numbering, or one of the PC\'s: Brenton, Rahlfs, Swete, Orthodox or Douay. It sets the books, chapters and verse rows exactly as the PC does, and each row remembers the KJV verse it matches. The New Testament always follows the KJV. The dictionary pages of the PC wizard are not on the phone yet.',
     ], show: { sel: '#btnMenu', text: 'New project is in the Menu.' } },
     { id: 'patches', title: 'Patches', body: [
       'A patch is the desktop iBiblia\'s .ibpatch file: the Source, Work Text, links, comments and status of chosen verses. The phone makes and reads the same files.',
@@ -87,6 +91,7 @@
     { id: 'edit', title: 'Editing the Work Text', body: [
       'Tap Edit on the Work Text panel, change the text, and tap Save. Tags such as <PF> or notes <RF>…<Rf> are kept as written.',
       'Links stay on their words when you edit.',
+      'Undo and Redo sit beside Cancel while you edit (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z on a keyboard). The steps are unlimited and kept for each verse and text, even after Save, after you close the editor or move to another verse, until you open another project.',
     ], show: { sel: '#btnEditToggle', text: 'Edit the Work Text here.' } },
     { id: 'panels', title: 'Rearranging the Bible panels', body: [
       'Menu → Rearrange Bible panels puts a grip (≡) on every panel of the Link tab.',

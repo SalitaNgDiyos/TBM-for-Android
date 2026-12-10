@@ -76,3 +76,25 @@ $('btnBackupOther').onclick = () => guarded(async () => {
   catch (e) { toast(String(e), 6000); return; }
   await restoreFrom(path, `${info.created || files[0][0]}` + (info.project_name ? ` of ${info.project_name}` : ''));
 });
+
+// ---- Maintenance (the desktop's File -> Maintenance) ----
+$('btnCompact').onclick = () => guarded(async () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  $('moreModal').classList.add('hidden');
+  const yes = await ask('Compact project',
+    'Compacting rewrites the project file so it takes less room. It can take a little while on a large project. A copy is kept first.\n\nGo on?',
+    [['no', 'Cancel'], ['yes', 'Compact', true]]);
+  if (yes !== 'yes') return;
+  await leaveProject();
+  toast('Compacting\u2026', 120000);
+  const r = await invoke('maint_compact');
+  toast(`Compacted: ${fmtSize(r.before)} \u2192 ${fmtSize(r.after)}`, 6000);
+});
+
+$('btnRebuildMem').onclick = () => guarded(async () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  $('moreModal').classList.add('hidden');
+  toast('Rebuilding the association memory\u2026', 120000);
+  const n = await invoke('maint_rebuild_memory');
+  toast(`Association memory rebuilt: ${n} link${n === 1 ? '' : 's'} read. The PC rebuilds its own when it opens this project.`, 7000);
+});

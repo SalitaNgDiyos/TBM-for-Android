@@ -2211,6 +2211,7 @@ fn create_project(
     scenario: String,
     scope: String,
     tokenizer: i32,
+    versification: Option<String>,
 ) -> Result<ProjectSummary, String> {
     if name.trim().is_empty() {
         return Err("Please choose a name for your project".into());
@@ -2220,8 +2221,52 @@ fn create_project(
         return Err("The project name needs some letters or digits for the file name.".into());
     }
     let dest = app_dir(&app, "projects")?.join(&file);
-    newproj::create_database(&dest, &name, &scenario, &scope, tokenizer)?;
+    newproj::create_database(&dest, &name, &scenario, &scope, tokenizer, versification.as_deref().unwrap_or("kjv"))?;
     activate(&state, &dest, &file, String::new())
+}
+
+// ---- Maintenance (desktop File -> Maintenance) ----
+
+#[derive(Serialize)]
+struct Compacted {
+    before: u64,
+    after: u64,
+    kept: String,
+}
+
+/// Compact project (the desktop's Vacuum project): SQLite's VACUUM gives back
+/// the space of deleted data. A copy is kept first, as `before-compact`.
+#[tauri::command(async)]
+fn maint_compact(app: AppHandle, state: State<AppState>) -> Result<Compacted, String> {
+    let path = current_path(&state)?;
+    {
+        let c = Connection::open(&path).map_err(|e| e.to_string())?;
+        let _ = c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+    let before = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let kept = keep_copy(&app, &path, "before-compact")?;
+    {
+        let c = open_conn(&state)?;
+        c.execute_batch("VACUUM;").map_err(|e| format!("Could not compact the project: {}", e))?;
+        let _ = c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+    let after = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    Ok(Compacted { before, after, kept })
+}
+
+/// Rebuild association memory (the desktop's Rebuild suggestion database): the
+/// phone's memory is forgotten and built again from the verses now, and the
+/// project is marked so the PC rebuilds its own memory tables when it opens it.
+#[tauri::command(async)]
+fn maint_rebuild_memory(state: State<AppState>) -> Result<usize, String> {
+    let path = current_path(&state)?;
+    {
+        let conn = open_conn(&state)?;
+        write_info(&conn, "association.memory.built_revision", "0")?;
+    }
+    memory::forget(&path);
+    let idx = memory::index_for(&path)?;
+    Ok(idx.pairs as usize)
 }
 
 #[derive(Serialize)]
@@ -2394,6 +2439,8 @@ pub fn run() {
             import_apply,
             import_preview,
             create_project,
+            maint_compact,
+            maint_rebuild_memory,
             backup_create,
             backup_list,
             backup_inspect,

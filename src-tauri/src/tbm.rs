@@ -36,6 +36,13 @@ pub struct Profile {
     /// Rows that are only part of a KJV verse (desktop KjvPart).
     #[serde(default)]
     pub parts: std::collections::HashSet<String>,
+    /// Every chapter of the layout: [book, chapter, verses], in file order.
+    #[serde(default)]
+    pub chapters: Vec<[i32; 3]>,
+    /// The KJV verse a row matches: [book, chapter, row, kjv book, kjv chapter, kjv verse]
+    /// (kjv book 0 = none).
+    #[serde(default)]
+    pub kjv: Vec<[i32; 6]>,
 }
 
 /// Verse layouts copied from the desktop app by scripts/gen-profiles.py.

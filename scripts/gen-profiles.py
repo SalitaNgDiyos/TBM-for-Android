@@ -48,7 +48,22 @@ def parse(path: Path, prefix: str) -> dict:
                 m.group(1)):
             if int(part):
                 parts.append(f'{b},{c},{i}')
-    return {'order': order, 'labels': labels, 'parts': sorted(set(parts))}
+    # every chapter with its verse count (the rows of a new project), in file order
+    chapters = []
+    m = re.search(prefix + r'Chapters\s*:\s*array\[[^\]]*\]\s*of\s*TRahlfsChapterDef\s*=\s*\((.*?)\n  \);', text, re.S)
+    if not m:
+        raise SystemExit(f'{path.name}: chapters not found')
+    for b, c, n in re.findall(r'BookID:\s*(\d+);\s*Chapter:\s*(\d+);\s*VerseCount:\s*(\d+)', m.group(1)):
+        chapters.append([int(b), int(c), int(n)])
+    # the KJV verse each row matches (book 0 = none)
+    kjv = []
+    m = re.search(prefix + r'KjvOverrides\s*:\s*array\[[^\]]*\]\s*of\s*TRahlfsKjvOverrideDef\s*=\s*\((.*?)\n  \);', text, re.S)
+    if m:
+        for g in re.findall(
+                r'BookID:\s*(-?\d+);\s*Chapter:\s*(-?\d+);\s*VerseIndex:\s*(-?\d+);\s*KjvBook:\s*(-?\d+);\s*KjvChapter:\s*(-?\d+);\s*KjvVerse:\s*(-?\d+)',
+                m.group(1)):
+            kjv.append([int(x) for x in g])
+    return {'order': order, 'labels': labels, 'parts': sorted(set(parts)), 'chapters': chapters, 'kjv': kjv}
 
 
 def main() -> None:
@@ -60,7 +75,7 @@ def main() -> None:
     dest.write_text(json.dumps(out, ensure_ascii=False, separators=(',', ':'), sort_keys=True) + '\n',
                     encoding='utf-8')
     for key, val in out.items():
-        print(f'{key}: {len(val["order"])} books, {len(val["labels"])} labels, {len(val["parts"])} parts')
+        print(f'{key}: {len(val["order"])} books, {len(val["labels"])} labels, {len(val["parts"])} parts, {len(val["chapters"])} chapters, {sum(c[2] for c in val["chapters"])} verses, {len(val["kjv"])} kjv rows')
 
 
 if __name__ == '__main__':

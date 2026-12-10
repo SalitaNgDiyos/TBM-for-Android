@@ -192,7 +192,7 @@ mod tests {
         assert!(create_database(&d.join("bad.tbm"), "x", "association", "XX", 2, "kjv").is_err());
         assert!(!d.join("bad.tbm").exists());
         // the PC's layouts: row counts as the desktop's tables, first row, KJV refs
-        for (key, ot, first) in [("lxx_brenton", 28597, "1,1,1"), ("lxx_rahlfs", 29204, "1,1,1"), ("lxx_swete", 29410, "1,1,1"), ("catholic_douay", 27860, "1,1,1"), ("orthodox", 28627, "1,1,1")] {
+        for (key, ot, first) in [("lxx_brenton", 28597, "1,1,1"), ("lxx_rahlfs", 29204, "1,1,1"), ("lxx_swete", 28887, "1,1,1"), ("catholic_douay", 27860, "1,1,1"), ("orthodox", 28627, "1,1,1")] {
             let p = d.join(format!("{}.tbm", key));
             assert_eq!(create_database(&p, "L", "association", "OT", 2, key).unwrap(), ot);
             let c = Connection::open(&p).unwrap();

@@ -482,3 +482,9 @@ html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--dsign
 .small-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 #exportModal .edit-actions { justify-content: flex-start; margin: 4px 0 10px; }
 #exportModal .patch-chaps { margin-bottom: 10px; }
+
+.diff-list{max-height:48vh;font-size:12px}
+.diff-item{border-bottom:1px solid var(--border);padding:4px 0}
+.diff-item>b{display:block;margin-bottom:2px}
+.diff-item .dl{white-space:pre-wrap;word-break:break-word}
+#npName, #bkNote, #npTok { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 15px; font-family: inherit; margin: 4px 0; }

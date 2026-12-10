@@ -279,6 +279,8 @@
       <div class="drawer-scroll">
         <div class="dlab">Project</div>
       <button id="btnOpen" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="dtt">Open project</span></button>
+      <button id="btnNewProject" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span class="dtt">New project</span></button>
+      <button id="btnBackup" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v12H4zM8 7V4h8v3M9 13h6"/></svg></span><span class="dtt">Backup and restore</span></button>
       <button id="btnRecent" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span><span class="dtt">Recent projects</span></button>
       <button id="btnCloseProject" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></span><span class="dtt">Close project</span></button>
       <button id="btnExportProject" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg></span><span class="dtt">Save a copy (.tbm / .bib)</span></button>
@@ -367,6 +369,64 @@
       </div>
       <p id="expNote" class="edit-note"></p>
       <button id="btnExportGo" class="primary-btn">Export</button>
+    </div>
+  </div>
+
+  <div id="newProjModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>New project</strong>
+        <button id="btnCloseNewProj" class="small-btn">Close</button>
+      </div>
+      <p class="edit-note">Scenario</p>
+      <div class="edit-actions" style="justify-content:flex-start">
+        <button id="npAssoc" class="small-btn on">Translation association</button>
+        <button id="npTrans" class="small-btn">Translation</button>
+      </div>
+      <p id="npScenarioNote" class="edit-note"></p>
+      <p class="edit-note">Project name</p>
+      <input id="npName" type="text" autocomplete="off" />
+      <p id="npFile" class="edit-note"></p>
+      <p class="edit-note">Scope</p>
+      <div class="edit-actions" style="justify-content:flex-start">
+        <button id="npOT" class="small-btn">Old Testament</button>
+        <button id="npNT" class="small-btn on">New Testament</button>
+        <button id="npONT" class="small-btn">Whole Bible</button>
+      </div>
+      <p class="edit-note">The verses follow the KJV numbering (the other Old Testament layouts of the PC are not on the phone yet).</p>
+      <p class="edit-note">Tokenizer version</p>
+      <select id="npTok">
+        <option value="1">Version 1 - Original tokenizer</option>
+        <option value="2" selected>Version 2 - Hebrew punctuation support</option>
+        <option value="3">Version 3 - English quote punctuation</option>
+      </select>
+      <p class="edit-note">Texts (theWord module or USFM). You can also add or change them later in Menu → Texts &amp; books.</p>
+      <div id="npTexts" class="patch-books"></div>
+      <p id="npReview" class="edit-note"></p>
+      <div class="edit-actions">
+        <button id="btnNpCancel" class="small-btn">Cancel</button>
+        <button id="btnNpCreate" class="primary-btn">Create project</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="backupModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>Backup and restore</strong>
+        <button id="btnCloseBackup" class="small-btn">Close</button>
+      </div>
+      <p class="edit-note">Back up the open project</p>
+      <input id="bkNote" type="text" placeholder="Note (optional)" autocomplete="off" />
+      <div class="edit-actions">
+        <button id="btnBackupNow" class="primary-btn">Back up now</button>
+      </div>
+      <p id="bkDone" class="edit-note"></p>
+      <p class="edit-note">Backups of this project, newest first (times are UTC). Tap one to restore it.</p>
+      <div id="bkList" class="patch-books"></div>
+      <div class="edit-actions">
+        <button id="btnBackupOther" class="small-btn">Other backup file…</button>
+      </div>
     </div>
   </div>
 
@@ -586,6 +646,22 @@
     </div>
   </div>
 
+  <div id="diffModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>Changes to be made</strong>
+        <button id="btnCloseDiff" class="small-btn">Back</button>
+      </div>
+      <p id="diffSummary" class="edit-note"></p>
+      <div id="diffBooks" class="edit-note"></div>
+      <div id="diffList" class="log-details diff-list"></div>
+      <div class="edit-actions">
+        <button id="btnDiffMore" class="small-btn hidden">Show more</button>
+        <button id="btnDiffApply" class="primary-btn">Apply these changes</button>
+      </div>
+    </div>
+  </div>
+
   <div id="askModal" class="modal hidden ask-modal">
     <div class="modal-card">
       <strong id="askTitle"></strong>
@@ -603,6 +679,9 @@
   <script src="memory.js"></script>
   <script src="patch.js"></script>
   <script src="projectio.js"></script>
+  <script src="diffview.js"></script>
+  <script src="backup.js"></script>
+  <script src="newproject.js"></script>
   <script src="copyword.js"></script>
   <script src="guide.js"></script>
 </body>

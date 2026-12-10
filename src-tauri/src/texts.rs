@@ -11,7 +11,45 @@ use crate::import::{self, remap_pairs, verse_words, ImportSource, FIRST_APOCRYPH
 use crate::publish::{detect_scope, kjv_slots};
 use crate::tbm::*;
 use rusqlite::{params, Connection, OptionalExtension};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// One verse a text change would alter (the preview before Replace).
+#[derive(serde::Serialize, Debug, Clone)]
+pub struct DiffItem {
+    pub pare_id: String,
+    pub label: String,
+    pub before: String,
+    pub after: String,
+}
+
+thread_local! {
+    static PREVIEW: Cell<bool> = Cell::new(false);
+    static DIFFS: RefCell<Vec<DiffItem>> = RefCell::new(Vec::new());
+}
+
+/// Ends an import transaction: committed normally, rolled back in a preview.
+fn end_tx(tx: rusqlite::Transaction) -> Result<(), String> {
+    if PREVIEW.with(|p| p.get()) {
+        tx.rollback().map_err(|e| e.to_string())
+    } else {
+        tx.commit().map_err(|e| e.to_string())
+    }
+}
+
+/// Runs `work` as a dry run: nothing is saved, and the verses it would change
+/// come back with their text before and after.
+pub fn preview<F>(work: F) -> Result<(ApplyResult, Vec<DiffItem>), String>
+where
+    F: FnOnce() -> Result<ApplyResult, String>,
+{
+    PREVIEW.with(|p| p.set(true));
+    DIFFS.with(|d| d.borrow_mut().clear());
+    let res = work();
+    PREVIEW.with(|p| p.set(false));
+    let diffs = DIFFS.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    res.map(|r| (r, diffs))
+}
 
 const STATUS_NEEDS_REVIEW: i32 = 2;
 const STATUS_ASSOCIATED: i32 = 3;
@@ -411,6 +449,16 @@ impl Applier {
         )? && before != text
         {
             self.changed += 1;
+            if PREVIEW.with(|p| p.get()) {
+                DIFFS.with(|d| {
+                    d.borrow_mut().push(DiffItem {
+                        pare_id: pare_id.to_string(),
+                        label: readable_ref(pare_id),
+                        before: before.clone(),
+                        after: text.to_string(),
+                    })
+                });
+            }
             if self.lines.len() < 600 {
                 self.lines.push(format!("  - {}:", readable_ref(pare_id)));
                 self.lines.push(format!(
@@ -677,7 +725,7 @@ pub fn replace_whole(
             ap.details()
         ),
     )?;
-    tx.commit().map_err(|e| e.to_string())?;
+    end_tx(tx)?;
     Ok(ApplyResult {
         applied: ap.applied,
         changed: ap.changed,
@@ -1158,7 +1206,7 @@ pub fn apply_books(
         &summary,
         &format!("Source file: {}\n{}", src.file_name, ap.details()),
     )?;
-    tx.commit().map_err(|e| e.to_string())?;
+    end_tx(tx)?;
     Ok(ApplyResult {
         applied: ap.applied,
         changed: ap.changed,
@@ -1298,6 +1346,23 @@ mod tests {
     }
 
     #[test]
+    fn preview_changes_nothing_and_lists_the_verses() {
+        let mut c = project(&[("40,1,1", "a", "old words", ""), ("40,1,2", "b", "same", "")]);
+        let s = source(&[(40, 1, 1, "new words"), (40, 1, 2, "same")]);
+        let refs = vec!["40,1,1".to_string(), "40,1,2".to_string()];
+        let (res, diffs) = preview(|| apply_books(&mut c, Slot::Work, false, &s, &refs, false, false)).unwrap();
+        assert_eq!(res.changed, 1);
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].pare_id, "40,1,1");
+        assert_eq!(diffs[0].before, "old words");
+        assert_eq!(diffs[0].after, "new words");
+        assert_eq!(get(&c, "40,1,1").0, "old words");
+        // the real run changes it, and no stale preview state is left behind
+        apply_books(&mut c, Slot::Work, false, &s, &refs, false, false).unwrap();
+        assert_eq!(get(&c, "40,1,1").0, "new words");
+    }
+
+    #[test]
     fn clear_and_titles() {
         let mut c = project(&[("40,1,1", "a", "b", "<par a=\"0\" b=\"0\">")]);
         set_title(&c, Slot::Work, "AMB").unwrap();
@@ -1346,6 +1411,38 @@ pub fn usfm_labels(
 mod real_project {
     use super::*;
     use crate::import::{load_files, UsfmPlacement};
+
+    /// Replace the Source of a project copy with a theWord module and dump before/after per row:
+    /// TBM_TEST_PROJECT=p.tbm TBM_TEST_MODULE=m.ot TBM_TEST_OUT=dir cargo test --lib real_source_replace -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_source_replace() {
+        let path = std::env::var("TBM_TEST_PROJECT").expect("TBM_TEST_PROJECT");
+        let module = std::env::var("TBM_TEST_MODULE").expect("TBM_TEST_MODULE");
+        let out = std::env::var("TBM_TEST_OUT").unwrap_or("/tmp".into());
+        let tmp = std::path::Path::new(&out).join("copy.tbm");
+        std::fs::copy(&path, &tmp).unwrap();
+        let mut conn = Connection::open(&tmp).unwrap();
+        let dump = |conn: &Connection| -> Vec<(String, String, String, String)> {
+            let mut st = conn.prepare("SELECT pare_id, coalesce(pare_ref,''), coalesce(pare_texto_origem,''), coalesce(pare_pares,'') FROM pares ORDER BY rowid").unwrap();
+            let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().flatten().collect();
+            r
+        };
+        let before = dump(&conn);
+        let bytes = std::fs::read(&module).unwrap();
+        let name = std::path::Path::new(&module).file_name().unwrap().to_string_lossy().to_string();
+        let src = load_files(&[(name, bytes)], &UsfmPlacement { keep_overflow: false, resolve_label: None }).unwrap();
+        println!("module kind {} scope {} lines {} rules {}", src.kind, src.module_scope, src.module_lines.len(), src.rules.len());
+        let off = vec![false; src.rules.len()];
+        let r = replace_whole(&mut conn, Slot::Source, &src, true, &off).unwrap();
+        println!("{}", r.message);
+        let after = dump(&conn);
+        let mut f = String::new();
+        for (b, a) in before.iter().zip(after.iter()) {
+            f.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{}\n", b.0, b.1, b.2.replace('\t', " "), b.3, a.2.replace('\t', " "), a.3));
+        }
+        std::fs::write(std::path::Path::new(&out).join("rows.tsv"), f).unwrap();
+    }
 
     /// TBM_TEST_PROJECT=path cargo test --lib real_texts -- --ignored --nocapture
     #[test]

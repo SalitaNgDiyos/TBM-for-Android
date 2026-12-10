@@ -1692,6 +1692,7 @@ $('btnMenu').onclick = () => guarded(async () => {
   $('shownRow').classList.toggle('hidden', !w2);
   $('btnTexts').classList.toggle('hidden', !state.project);
   $('btnCloseProject').classList.toggle('hidden', !state.project);
+  $('btnBackup').classList.toggle('hidden', !state.project);
   showShown();
   const sw = $('btnSwitchWork');
   sw.classList.toggle('hidden', !w2);
@@ -2190,16 +2191,29 @@ $('btnImportApply').onclick = () => guarded(async () => {
     }
   }
   const btn = $('btnImportApply');
+  const doApply = async () => {
+    btn.disabled = true;
+    toast('Applying…', 60000);
+    try {
+      const res = await invoke('import_apply', {
+        slot: t.slot, kind, refs, keep, rules, wholeBible, pareId: state.verse ? state.verse.pare_id : '',
+      });
+      await afterTextsChange(res.summary, res.result.message + (res.result.added_rows ? ` (${res.result.added_rows} new verse rows)` : ''));
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  // Show what will change first (nothing is saved by the preview).
   btn.disabled = true;
-  toast('Applying…', 60000);
+  toast('Working out the changes…', 60000);
+  let prev;
   try {
-    const res = await invoke('import_apply', {
-      slot: t.slot, kind, refs, keep, rules, wholeBible, pareId: state.verse ? state.verse.pare_id : '',
-    });
-    await afterTextsChange(res.summary, res.result.message + (res.result.added_rows ? ` (${res.result.added_rows} new verse rows)` : ''));
+    prev = await invoke('import_preview', { slot: t.slot, kind, refs, keep, rules, wholeBible });
   } finally {
     btn.disabled = false;
   }
+  $('toast').classList.add('hidden');
+  showDiffPreview(prev, doApply);
 });
 
 // ---- About ----

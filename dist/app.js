@@ -1374,6 +1374,32 @@ window.__tbmPicked = (path, name) => guarded(async () => {
 });
 window.__tbmPickFailed = msg => toast('Open failed: ' + msg, 6000);
 
+// A Bible text picked on the Open screen (a theWord module, USFM or a zip):
+// not a project, so say what it is and offer a new project made with it.
+function notProjectKind(name) {
+  const n = name.toLowerCase();
+  if (/\.(tbm|bib)\.zip$/.test(n) || /_(auto)?backup_/.test(n)) return 'backup';
+  if (/\.(ont|ot|nt)$/.test(n)) return 'module';
+  if (/\.(usfm|sfm)$/.test(n)) return 'usfm';
+  return 'zip';
+}
+window.__tbmNotProject = (path, name) => guarded(async () => {
+  const kind = notProjectKind(name);
+  if (kind === 'backup') {
+    await ask('This is a backup', `"${name}" is a project backup, not a project. Open the project, then Menu → Backup and restore → Other backup file… to restore it.`, [['ok', 'OK', true]]);
+    return;
+  }
+  const what = kind === 'module' ? 'a theWord Bible module' : kind === 'usfm' ? 'a USFM Bible file' : 'a zip file (for example zipped USFM)';
+  const where = state.project
+    ? 'To load it into the open project, use Menu → Texts & books.'
+    : 'To load it into a project, open the project first, then use Menu → Texts & books.';
+  const r = await ask('Not a project file', `"${name}" is ${what}, not a project (.tbm or .bib). ${where} You can also start a new project with it as the Source text.`, [
+    ['cancel', 'Close', false], ['new', 'New project with it', true],
+  ]);
+  if (r !== 'new') return;
+  if (typeof npStartWith === 'function') npStartWith({ name, files: [[name, path]] });
+});
+
 function openFilePicker() {
   if (window.TbmFiles && window.TbmFiles.pickProject) {
     window.TbmFiles.pickProject();
@@ -1962,11 +1988,29 @@ function pickBibleFiles() {
   });
 }
 
+// import_read, asking which folder to use when a zip has the same books in
+// several folders (for example English/ and Greek/).
+async function importRead(files) {
+  try {
+    return await invoke('import_read', { files, folder: null });
+  } catch (e) {
+    const m = String(e);
+    if (!m.startsWith('ZIPFOLDERS:')) throw e;
+    let dirs = [];
+    try { dirs = JSON.parse(m.slice('ZIPFOLDERS:'.length)); } catch (_) {}
+    $('toast').classList.add('hidden');
+    const r = await ask('Which folder?', 'This zip has the same books in more than one folder. Which folder holds the text you want?',
+      [...dirs.map((d, i) => ['d' + i, d || '(top of the zip)', i === 0]), ['cancel', 'Cancel', false]]);
+    if (r === 'cancel') throw new Error('Nothing was loaded.');
+    return await invoke('import_read', { files, folder: dirs[Number(r.slice(1))] });
+  }
+}
+
 async function readBibleFiles() {
   const files = await pickBibleFiles();
   if (!files.length) return null;
   toast('Reading ' + (files.length === 1 ? files[0][0] : files.length + ' files') + '…', 30000);
-  const summary = await invoke('import_read', { files });
+  const summary = await importRead(files);
   $('toast').classList.add('hidden');
   return summary;
 }

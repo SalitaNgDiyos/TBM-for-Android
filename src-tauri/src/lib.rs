@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Edmund P. Valdez
+mod align;
 mod backup;
 mod chlog;
 mod dict;
@@ -2062,7 +2063,7 @@ struct ImportSummary {
 /// Reads the Bible file(s) chosen in the Texts tab. `files` are (name, path)
 /// pairs of copies the Android picker made in the app's cache.
 #[tauri::command(async)]
-fn import_read(state: State<AppState>, files: Vec<(String, String)>) -> Result<ImportSummary, String> {
+fn import_read(state: State<AppState>, files: Vec<(String, String)>, folder: Option<String>) -> Result<ImportSummary, String> {
     let conn = open_conn(&state)?;
     let ctx = read_context(&conn);
     let mut loaded = Vec::new();
@@ -2073,7 +2074,7 @@ fn import_read(state: State<AppState>, files: Vec<(String, String)>) -> Result<I
     let (keep, labels) = texts::usfm_labels(&conn)?;
     let res = labels.map(|m| move |b: i32, c: i32, l: &str| m.get(&(b, c, l.to_string())).copied());
     let resolve: Option<&dyn Fn(i32, i32, &str) -> Option<i32>> = res.as_ref().map(|f| f as &dyn Fn(i32, i32, &str) -> Option<i32>);
-    let src = import::load_files(&loaded, &import::UsfmPlacement { keep_overflow: keep, resolve_label: resolve })?;
+    let src = import::load_files_in(&loaded, &import::UsfmPlacement { keep_overflow: keep, resolve_label: resolve }, folder.as_deref())?;
     for (_, path) in &files {
         let _ = fs::remove_file(path);
     }
@@ -2106,6 +2107,16 @@ fn stage_import_bytes(app: AppHandle, file_name: String, bytes_b64: String) -> R
     let clean: String = Path::new(&file_name).file_name().and_then(|s| s.to_str()).unwrap_or("bible").to_string();
     let dest = app_dir(&app, "bible-import")?.join(format!("{}_{}", now_stamp(), clean));
     fs::write(&dest, raw).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+/// A text file (the alignment list) put in the cache for the Android "save as".
+#[tauri::command(async)]
+fn stage_text_file(app: AppHandle, file_name: String, text: String) -> Result<String, String> {
+    let clean: String = Path::new(&file_name).file_name().and_then(|s| s.to_str()).unwrap_or("list.txt").to_string();
+    let dir = app_dir(&app, "reports")?;
+    let dest = dir.join(clean);
+    fs::write(&dest, text.replace('\n', "\r\n")).map_err(|e| e.to_string())?;
     Ok(dest.to_string_lossy().to_string())
 }
 
@@ -2277,6 +2288,9 @@ struct ImportPreview {
     shown: usize,
     books: Vec<(String, usize)>,
     items: Vec<texts::DiffItem>,
+    alignment: align::Alignment,
+    report: String,
+    file: String,
 }
 
 /// Dry run of Replace / Replace whole text / Add: nothing is saved. Gives the
@@ -2297,6 +2311,8 @@ fn import_preview(
     let ctx_ver;
     let mut conn = open_conn(&state)?;
     ctx_ver = read_context(&conn).versification;
+    let alignment = align::check(&conn, &src, &kind, &refs)?;
+    let report = align::report(&alignment, &src.file_name);
     let (res, items) = texts::preview(|| match kind.as_str() {
         "whole" => texts::replace_whole(&mut conn, slot, &src, keep, &rules),
         "replace" => texts::apply_books(&mut conn, slot, false, &src, &refs, keep, false),
@@ -2318,7 +2334,23 @@ fn import_preview(
     let total = items.len();
     let mut items = items;
     items.truncate(2000);
-    Ok(ImportPreview { applied: res.applied, changed: res.changed, total, shown: items.len(), books, items })
+    Ok(ImportPreview { applied: res.applied, changed: res.changed, total, shown: items.len(), books, items, alignment, report, file: src.file_name.clone() })
+}
+
+#[derive(Serialize)]
+struct AlignmentOnly {
+    alignment: align::Alignment,
+    report: String,
+}
+
+/// The verse alignment check alone (New project uses it before loading a text).
+#[tauri::command(async)]
+fn import_alignment(state: State<AppState>, kind: String, refs: Vec<String>) -> Result<AlignmentOnly, String> {
+    let src = staged(&state)?;
+    let conn = open_conn(&state)?;
+    let alignment = align::check(&conn, &src, &kind, &refs)?;
+    let report = align::report(&alignment, &src.file_name);
+    Ok(AlignmentOnly { alignment, report })
 }
 
 #[derive(Serialize)]
@@ -2438,6 +2470,8 @@ pub fn run() {
             import_compare,
             import_apply,
             import_preview,
+            import_alignment,
+            stage_text_file,
             create_project,
             maint_compact,
             maint_rebuild_memory,

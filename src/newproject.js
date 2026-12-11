@@ -66,6 +66,12 @@ function npDraw() {
   $('btnNpCreate').disabled = !!p;
 }
 
+function npStartWith(source) {
+  $('btnNewProject').onclick();
+  np.texts.source = source;
+  npDraw();
+}
+
 $('btnNewProject').onclick = () => {
   $('moreModal').classList.add('hidden');
   np.scenario = 'association';
@@ -109,13 +115,24 @@ $('btnNpCreate').onclick = () => guarded(async () => {
       if (!t) continue;
       toast(`Loading the ${label.toLowerCase()}…`, 120000);
       try {
-        const sum = await invoke('import_read', { files: t.files });
+        const sum = await importRead(t.files);
+        const chk = await invoke('import_alignment', { kind: 'whole', refs: [] });
+        if (chk.alignment.perfect) {
+          toast(`${label}: perfectly aligned with the ${chk.alignment.layout} layout (${fmtN(chk.alignment.matched)} verses).`, 4000);
+        } else {
+          $('toast').classList.add('hidden');
+          if (!(await confirmAlignment(chk.alignment, chk.report, t.name))) {
+            toast(`The ${label.toLowerCase()} was not loaded. Add it later in Menu → Texts & books.`, 6000);
+            continue;
+          }
+          toast(`Loading the ${label.toLowerCase()}…`, 120000);
+        }
         const res = await invoke('import_apply', {
           slot, kind: 'whole', refs: [], keep: false, rules: sum.rules.map(r => !!r.on), wholeBible: false, pareId: '',
         });
         last = res.summary;
       } catch (e) {
-        toast(`The ${label.toLowerCase()} was not loaded: ${e}. The project is created; add it in Settings, Texts.`, 9000);
+        toast(`The ${label.toLowerCase()} was not loaded: ${e}. The project is created; add it in Menu → Texts & books.`, 9000);
         await new Promise(r => setTimeout(r, 1500));
       }
     }

@@ -488,3 +488,19 @@ html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--dsign
 .diff-item>b{display:block;margin-bottom:2px}
 .diff-item .dl{white-space:pre-wrap;word-break:break-word}
 #npName, #bkNote, #npTok { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 15px; font-family: inherit; margin: 4px 0; }
+
+/* verse alignment check before an import */
+:root{--al-ok-bg:#163d26;--al-ok-fg:#bdf5cf;--al-warn-bg:#4a3510;--al-warn-fg:#ffe2a8}
+html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--al-ok-bg:#d3f3dc;--al-ok-fg:#0c5a24;--al-warn-bg:#fde7b8;--al-warn-fg:#6b4200}
+.align-box{border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin:6px 0}
+.align-head{border-radius:8px;padding:8px 10px;font-weight:600;font-size:14px}
+.align-head.ok{background:var(--al-ok-bg);color:var(--al-ok-fg)}
+.align-head.warn{background:var(--al-warn-bg);color:var(--al-warn-fg)}
+.align-books{font-size:12px;color:var(--muted);margin:4px 0}
+.align-books div{display:flex;justify-content:space-between;gap:8px;padding:1px 0;border-bottom:1px dotted var(--border)}
+.align-list{max-height:34vh;overflow:auto;font-size:12.5px;margin:4px 0}
+.align-list div{padding:3px 0;border-bottom:1px solid var(--border)}
+.align-list .k-missing::before,.align-list .k-shared::before,.align-list .k-nokjv::before{content:"\2212  ";color:var(--dsign-del);font-weight:700}
+.align-list .k-extra::before,.align-list .k-joined::before{content:"+  ";color:var(--dsign-add);font-weight:700}
+.align-list .k-book::before{content:"\25A0  ";color:var(--muted)}
+.align-ack{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:6px}

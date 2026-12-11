@@ -58,6 +58,12 @@
       'Nothing is saved by this view. Tap Apply these changes to go on, or Back to change your choice.',
       'Only the first 2000 changed verses can be looked through; all of them are applied.',
     ], show: { sel: '#btnMenu', text: 'The Changes view appears when you tap Apply in Texts.' } },
+    { id: 'alignment', title: 'Do the verses line up?', body: [
+      'Before a text is loaded (Menu → Texts & books: Replace the whole text, Replace books or Add Bible books, and New project), the app checks the file\'s verses against the verse layout of the project: KJV, Brenton, Rahlfs, Swete, Orthodox or Douay, the Deuterocanon books included.',
+      'When every verse has its place, a green notice says "Perfectly aligned" with the number of verses.',
+      'When they do not line up, an amber warning gives the numbers (verses filled, project verses the file leaves empty, verses of the file with no place), the books concerned, and the list of verses to fix, such as "Genesis 31:51: the project has this verse, the file has no text for it". Copy the list or Save the list (a .txt file) to send it to whoever fixes the file. Tick "I understand…" to load it anyway.',
+      'A theWord module (.ot, .ont) is in KJV verse lines, so in an LXX project the verses the KJV numbers differently are listed, and the Deuterocanon books (not in a theWord module) are left as they are.',
+    ] },
     { id: 'backup', title: 'Backup and restore', body: [
       'Menu → Backup and restore: type a note if you like and tap Back up now. The phone makes a zip like the PC\'s (the project file and a backup.ini) named like "Project_backup_2026-12-10_1742.tbm.zip" in the app, and offers to save a copy to your phone. Times are UTC.',
       'The list shows the backups of this project, newest first, with the date, type (Manual, Automatic or Phone copy), note and how many verses are associated. Phone copies are the ones the phone keeps before it replaces text, applies a patch or restores.',
@@ -69,7 +75,8 @@
     ], show: { sel: '#btnMenu', text: 'Both are in the Menu.' } },
     { id: 'newproject', title: 'New project', body: [
       'Menu → New project: choose the scenario (Translation association, where you link a source text and a translated text, or Translation, where the work text is written in the app), a name, the part of the Bible (Old Testament, New Testament or Whole Bible), the Old Testament layout and the tokenizer version.',
-      'Choose the texts as theWord modules or USFM. The Source text is required, and the Work text too for an association project. Reference texts are optional, and all of them can be added later in Menu → Texts & books.',
+      'Picking a theWord module, USFM file or zip on the Open screen by mistake: the app says what it is and offers a new project with it as the Source text.',
+      'Choose the texts as theWord modules or USFM (also zipped USFM: when a zip has the same books in several folders, for example English and Greek, the app asks which folder to use). The Source text is required, and the Work text too for an association project. Reference texts are optional, and all of them can be added later in Menu → Texts & books.',
       'The project is kept on this phone as "name.tbm" and opens when it is made. The Old Testament layout is KJV numbering, or one of the PC\'s: Brenton, Rahlfs, Swete, Orthodox or Douay. It sets the books, chapters and verse rows exactly as the PC does, and each row remembers the KJV verse it matches. The New Testament always follows the KJV. The dictionary pages of the PC wizard are not on the phone yet.',
     ], show: { sel: '#btnMenu', text: 'New project is in the Menu.' } },
     { id: 'patches', title: 'Patches', body: [

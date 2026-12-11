@@ -1469,16 +1469,23 @@ fn plain_heading(t: &str) -> String {
 /// JoinVerseTexts: two verses on one line, a blank between them except beside
 /// a paragraph boundary.
 pub fn join_verse_texts(a: &str, b: &str) -> String {
-    let boundary = |t: &str| t == "<CM>" || t == "<CI>" || t == "<CL>";
+    // (a byte slice could cut a Greek letter in two: compare the ends instead)
+    let tags = ["<CM>", "<CI>", "<CL>"];
     if a.is_empty() || b.is_empty() {
         format!("{}{}", a, b)
-    } else if a.len() >= 4 && boundary(&a[a.len() - 4..])
-        || b.get(..4).map(boundary).unwrap_or(false)
-    {
+    } else if tags.iter().any(|t| a.ends_with(t) || b.starts_with(t)) {
         format!("{}{}", a, b)
     } else {
         format!("{} {}", a, b)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn joining_greek_verses_does_not_cut_a_letter() {
+    assert_eq!(join_verse_texts("ἀρχῇ", "καὶ"), "ἀρχῇ καὶ");
+    assert_eq!(join_verse_texts("ῆῆ", "<CM>x"), "ῆῆ<CM>x");
+    assert_eq!(join_verse_texts("x<CL>", "ῆ"), "x<CL>ῆ");
 }
 
 fn is_lettered_label(l: &str) -> bool {
@@ -1863,10 +1870,34 @@ fn add_inline(
     }
 }
 
+/// The book code of a USFM file (its \id line).
+fn usfm_id(text: &str) -> String {
+    for l in text.lines().take(50) {
+        let l = l.trim_start();
+        if let Some(r) = l.strip_prefix("\\id ") {
+            return r.split_whitespace().next().unwrap_or("").to_uppercase();
+        }
+    }
+    String::new()
+}
+
+/// Error prefix when a .zip holds the same books in several folders (for
+/// example English/ and Greek/); the rest is a JSON list of the folders.
+pub const ZIP_FOLDERS: &str = "ZIPFOLDERS:";
+
 /// Reads the chosen files: one theWord module, USFM files, or a .zip of them.
 pub fn load_files(
     files: &[(String, Vec<u8>)],
     place: &UsfmPlacement,
+) -> Result<ImportSource, String> {
+    load_files_in(files, place, None)
+}
+
+/// As load_files; `folder` picks one folder of a .zip that has several.
+pub fn load_files_in(
+    files: &[(String, Vec<u8>)],
+    place: &UsfmPlacement,
+    folder: Option<&str>,
 ) -> Result<ImportSource, String> {
     let mut usfm: Vec<(String, String)> = Vec::new();
     let mut modules: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1875,19 +1906,64 @@ pub fn load_files(
         if lower_ext(name) == "zip" {
             let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.as_slice()))
                 .map_err(|e| format!("{}: not a readable .zip ({})", name, e))?;
-            let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+            let mut entries: Vec<(String, String, Vec<u8>)> = Vec::new();
             for i in 0..zip.len() {
                 let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
                 if f.is_dir() {
                     continue;
                 }
-                let n = f.name().rsplit('/').next().unwrap_or("").to_string();
+                let full = f.name().replace('\\', "/");
+                let (dir, n) = match full.rsplit_once('/') {
+                    Some((d, n)) => (d.to_string(), n.to_string()),
+                    None => (String::new(), full.clone()),
+                };
+                if dir.split('/').any(|p| p == "__MACOSX") {
+                    continue;
+                }
                 let mut data = Vec::new();
                 std::io::Read::read_to_end(&mut f, &mut data).map_err(|e| e.to_string())?;
-                entries.push((n, data));
+                entries.push((dir, n, data));
             }
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            for (n, data) in entries {
+            entries.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+            // The same book in two folders: the user picks the folder.
+            let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+            let mut clash = false;
+            let mut dirs: Vec<String> = Vec::new();
+            for (dir, n, data) in &entries {
+                if !is_usfm_name(n) {
+                    continue;
+                }
+                if !dirs.contains(dir) {
+                    dirs.push(dir.clone());
+                }
+                let id = usfm_id(&decode(data));
+                if id.is_empty() {
+                    continue;
+                }
+                match seen.get(&id) {
+                    Some(d) if d != dir => clash = true,
+                    _ => {
+                        seen.insert(id, dir.clone());
+                    }
+                }
+            }
+            let pick: Option<String> = match folder {
+                Some(f) if dirs.iter().any(|d| d == f) => Some(f.to_string()),
+                _ if clash => {
+                    return Err(format!(
+                        "{}{}",
+                        ZIP_FOLDERS,
+                        serde_json::to_string(&dirs).unwrap_or_default()
+                    ))
+                }
+                _ => None,
+            };
+            for (dir, n, data) in entries {
+                if let Some(p) = &pick {
+                    if &dir != p {
+                        continue;
+                    }
+                }
                 if is_usfm_name(&n) {
                     usfm.push((n, decode(&data)));
                 } else if is_theword_name(&n) {

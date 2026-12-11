@@ -112,7 +112,8 @@ class MainActivity : TauriActivity() {
         }
         name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
         val low = name.lowercase()
-        if (!low.endsWith(".tbm") && !low.endsWith(".bib")) {
+        val bible = listOf(".ont", ".ot", ".nt", ".usfm", ".sfm", ".zip").any { low.endsWith(it) }
+        if (!low.endsWith(".tbm") && !low.endsWith(".bib") && !bible) {
           js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote("Choose a .tbm or .bib project file (picked: " + name + ")") + ")")
           return@Thread
         }
@@ -121,6 +122,12 @@ class MainActivity : TauriActivity() {
         val out = File(dir, name)
         contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
           ?: throw Exception("cannot read the file")
+        if (bible) {
+          // A Bible text (theWord module, USFM or a zip), not a project: the
+          // app explains and offers a new project with it as the Source text.
+          js("window.__tbmNotProject && window.__tbmNotProject(" + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ")")
+          return@Thread
+        }
         js("window.__tbmPicked && window.__tbmPicked(" + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ")")
       } catch (e: Exception) {
         js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")

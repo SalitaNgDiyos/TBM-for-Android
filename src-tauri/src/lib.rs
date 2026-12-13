@@ -100,6 +100,8 @@ struct ChapterLine {
     label: String,
     text: String,
     source: String,
+    /// The links of the verse (pare_pares), for the Interlinear view.
+    pairs: String,
     status: i32,
 }
 
@@ -948,11 +950,12 @@ fn get_chapter_view(state: State<AppState>, book_id: i32, chapter: i32, panel: S
         "ref2" => "pare_texto_consulta2",
         _ => "pare_texto_destino",
     };
-    Ok(chapter_rows(&conn, book_id, chapter, &format!("{}, pare_texto_origem", col))?
+    Ok(chapter_rows(&conn, book_id, chapter, &format!("{}, pare_texto_origem, pare_pares", col))?
         .into_iter()
         .map(|(v, mut texts, st, id)| ChapterLine {
             pare_id: id,
             label: verse_label(&ctx.versification, book_id, chapter, v),
+            pairs: texts.pop().unwrap_or_default(),
             source: texts.pop().unwrap_or_default(),
             text: texts.pop().unwrap_or_default(),
             status: st,

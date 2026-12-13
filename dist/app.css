@@ -245,6 +245,20 @@ html[data-theme="sky"] {
 
 /* translator's notes and the chapter in paragraph form */
 .fnote { color: #f59e0b; font-weight: 700; font-size: 0.7em; vertical-align: super; font-style: italic; padding: 0 2px; margin-left: 1px; cursor: pointer; }
+.il-chapter { display: flex; flex-direction: column; gap: 10px; line-height: 1.25; }
+.il-verse { padding: 4px 6px; border: 1px solid transparent; border-radius: 8px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
+.il-verse.active { border-color: var(--accent); }
+.il-num { align-self: flex-start; margin-top: 2px; }
+.il-unit { display: inline-flex; flex-direction: column; align-items: flex-start; }
+.il-src { color: var(--text); }
+.il-gl { color: #417cbe; font-size: 0.78em; }
+html[data-theme="sepia"] .il-gl { color: #2f5f93; }
+.il-gl.added, .il-s.added { font-style: italic; }
+.il-s { color: #cc3300; font-size: 0.72em; margin-left: 2px; }
+.il-verse:has(.il-w) { display: block; }
+.il-verse:has(.il-w) .il-num { margin-right: 4px; }
+.chapter-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.chapter-controls select.hidden { display: none; }
 .chap-flow { font-size: var(--bible-fs, 17px); line-height: 1; padding: 10px 14px; }
 .cnum { font-size: 0.5em; font-weight: 700; color: var(--accent); vertical-align: super; margin-right: 2px; }
 .cverse.active {

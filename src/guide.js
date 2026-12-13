@@ -129,6 +129,7 @@
     { id: 'tabs', title: 'Link, Chapter and Notes', body: [
       'Link: the working screen (Source, Work Text, Word details and the third panel; the third panel shows either reference text).',
       'Chapter: the whole chapter in the panel you choose, with the current verse marked. Tap a verse to go there.',
+      'Interlinear (Chapter tab → Interlinear): each Source word with the Work Text words you linked to it. Choose the layout beside it, as on the PC: "Interlinear" puts the Work Text words in blue under the Source word, "Intralinear" puts them after it as small red text. Source words that follow each other in one link share a block; a word with no link shows nothing under it, so the view also shows what is still to link. Added words (in italic) stay italic. Tap a verse to go there.',
       'Notes: your editorial comments for the verse.',
     ], show: { sel: '.tabs', text: 'Switch screens here.' } },
     { id: 'themes', title: 'Themes', body: [

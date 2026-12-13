@@ -953,6 +953,7 @@ function renderChapterFlow(container, lines) {
 async function refreshChapterView() {
   if ($('tabChapter').classList.contains('hidden')) return;
   const panel = $('chapPanelSelect').value;
+  $('ilLayout').classList.toggle('hidden', panel !== 'interlinear');
   const lines = await invoke('get_chapter_view', {
     bookId: state.curBook,
     chapter: state.curChap,
@@ -966,28 +967,122 @@ async function refreshChapterView() {
     centerActiveVerse();
     return;
   }
-  container.className = 'chapter-lines';
-  for (const line of lines) {
-    const div = document.createElement('div');
-    div.className = 'chap-line' + (state.verse && line.pare_id === state.verse.pare_id ? ' active' : '');
-    if (panel === 'interlinear') {
-      const src = document.createElement('div');
-      src.className = 'chap-src';
-      src.textContent = stripTags(line.source);
-      div.appendChild(src);
-    }
-    const spanV = document.createElement('span');
-    spanV.className = 'chap-v';
-    spanV.textContent = line.label;
-    div.appendChild(spanV);
-    div.appendChild(document.createTextNode(stripTags(line.text) || '(empty)'));
-    div.onclick = () => guarded(async () => {
-      switchTab('work');
-      await loadVerse(line.pare_id);
-    });
-    container.appendChild(div);
-  }
+  container.className = 'card chap-flow il-chapter';
+  renderInterlinear(container, lines, $('ilLayout').value);
   centerActiveVerse();
+}
+
+// ---- Interlinear chapter ---------------------------------------------------
+// The desktop's Interlinear / Intralinear chapter view: every Source word with the Work Text
+// words linked to it. Stacked, the Source word sits over its Work Text words (blue); in the
+// line, the Work Text words follow the Source word as small red text. Source words that
+// follow each other in one link share one block; words with no link show nothing under them.
+function ilUnits(line, ver) {
+  const src = Tok.parseVerse(line.source || '', ver);
+  const dst = Tok.parseVerse(line.text || '', ver);
+  const pairs = Tok.parsePairs(line.pairs);
+  const gap = (a, b) => { // is there a space between two token positions?
+    for (let k = a + 1; k < b; k++) if (dst[k] && dst[k].kind === 'space') return true;
+    return false;
+  };
+  const glossOf = b => {
+    const ix = b.filter(i => dst[i] && (dst[i].kind === 'word' || dst[i].kind === 'punct')).sort((x, y) => x - y);
+    let txt = '';
+    ix.forEach((i, n) => { txt += (n && gap(ix[n - 1], i) ? ' ' : '') + dst[i].text; });
+    const added = ix.length > 0 && ix.every(i => dst[i].italic);
+    return { txt: txt.replace(/\s+-/g, '-'), added };
+  };
+  const linkable = s => s && (s.kind === 'word' || s.kind === 'punct');
+  const groups = new Map(); // first Source token -> { end, gloss }
+  const used = new Set();
+  for (const p of pairs) {
+    const a = p.a.filter(i => linkable(src[i])).sort((x, y) => x - y);
+    if (!a.length) continue;
+    const g = glossOf(p.b);
+    if (!g.txt) continue;
+    let start = a[0];
+    for (let n = 1; n <= a.length; n++) {
+      let joins = false;
+      if (n < a.length) {
+        joins = true;
+        for (let k = a[n - 1] + 1; k < a[n]; k++) if (src[k].kind === 'word' || src[k].kind === 'punct') { joins = false; break; }
+      }
+      if (!joins) {
+        if (!used.has(start)) { groups.set(start, { end: a[n - 1], g }); for (let k = start; k <= a[n - 1]; k++) used.add(k); }
+        start = a[n];
+      }
+    }
+  }
+  const out = [];
+  const join = (from, to) => {
+    let s = '';
+    for (let k = from; k <= to; k++) {
+      const x = src[k];
+      if (x.kind === 'word' || x.kind === 'punct') s += x.text;
+      else if (x.kind === 'space' && s) s += ' ';
+    }
+    return s.trim();
+  };
+  for (let i = 0; i < src.length; i++) {
+    const s = src[i];
+    const g = groups.get(i);
+    if (g) { out.push({ src: join(i, g.end), gloss: g.g.txt, added: g.g.added }); i = g.end; continue; }
+    if (s.kind === 'word') out.push({ src: s.text, gloss: '', added: false });
+    else if (s.kind === 'punct') {
+      if (out.length) out[out.length - 1].src += s.text;
+      else out.push({ src: s.text, gloss: '', added: false });
+    }
+  }
+  return out;
+}
+
+function renderInterlinear(container, lines, layout) {
+  const ver = state.verse && state.verse.tokenizer_version;
+  for (const line of lines) {
+    const row = document.createElement('div');
+    row.className = 'il-verse' + (state.verse && line.pare_id === state.verse.pare_id ? ' active' : '');
+    row.onclick = () => guarded(async () => { switchTab('work'); await loadVerse(line.pare_id); });
+    const n = document.createElement('span');
+    n.className = 'cnum il-num';
+    n.textContent = line.label;
+    row.appendChild(n);
+    let units = [];
+    try { units = ilUnits(line, ver); } catch (_) { units = []; }
+    if (!units.length) {
+      const e = document.createElement('span');
+      e.className = 'muted';
+      e.textContent = stripTags(line.source) ? stripTags(line.source) : '(empty)';
+      row.appendChild(e);
+    }
+    for (const u of units) {
+      if (layout === 'inline') {
+        const w = document.createElement('span');
+        w.className = 'il-w';
+        w.appendChild(document.createTextNode(u.src));
+        if (u.gloss) {
+          const sp = document.createElement('sup');
+          sp.className = 'il-s' + (u.added ? ' added' : '');
+          sp.textContent = u.gloss;
+          w.appendChild(sp);
+        }
+        row.appendChild(w);
+        row.appendChild(document.createTextNode(' '));
+      } else {
+        const b = document.createElement('span');
+        b.className = 'il-unit';
+        const s = document.createElement('span');
+        s.className = 'il-src';
+        s.textContent = u.src;
+        const g = document.createElement('span');
+        g.className = 'il-gl' + (u.added ? ' added' : '');
+        g.textContent = u.gloss || '\u00a0';
+        b.appendChild(s);
+        b.appendChild(g);
+        row.appendChild(b);
+      }
+    }
+    container.appendChild(row);
+  }
 }
 
 function switchTab(name) {
@@ -1539,6 +1634,11 @@ $('btnSaveComments').onclick = () => guarded(async () => {
 });
 
 $('chapPanelSelect').onchange = () => guarded(refreshChapterView);
+try { if (localStorage.getItem('tbm.ilLayout') === 'inline') $('ilLayout').value = 'inline'; } catch (_) {}
+$('ilLayout').onchange = () => {
+  try { localStorage.setItem('tbm.ilLayout', $('ilLayout').value); } catch (_) {}
+  guarded(refreshChapterView);
+};
 
 $('btnNav').onclick = () => {
   if (!state.project) return;

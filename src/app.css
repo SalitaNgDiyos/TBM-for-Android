@@ -518,3 +518,35 @@ html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--al-ok
 .align-list .k-extra::before,.align-list .k-joined::before{content:"+  ";color:var(--dsign-add);font-weight:700}
 .align-list .k-book::before{content:"\25A0  ";color:var(--muted)}
 .align-ack{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:6px}
+
+/* ---- Timotheos word-correction handoff ---- */
+.corr-banner {
+  border: 1px solid #d4a64a;
+  background: rgba(212, 166, 74, 0.12);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.corr-b-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.corr-b-detail { font-size: 13.5px; line-height: 1.45; }
+.corr-b-reason { font-size: 12px; opacity: 0.85; margin-top: 4px; }
+.corr-modal-body { font-size: 13.5px; line-height: 1.5; margin-bottom: 12px; }
+.corr-modal-body .corr-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  font-weight: 600;
+}
+.corr-proj-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}

@@ -4,11 +4,15 @@
 package __PKG__
 
 import android.app.Activity
+import android.content.ContentUris
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -17,6 +21,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
@@ -27,8 +32,6 @@ class MainActivity : TauriActivity() {
   private val saveRequest = 8411
   private val openRequest = 8412
   private val dictRequest = 8413
-  private val bibleRequest = 8414
-  private val linkRequest = 8415
   private var pendingDictKind = ""
   private val openDicts = HashMap<String, ParcelFileDescriptor>()
 
@@ -58,22 +61,17 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(Files(), "TbmFiles")
   }
 
+  override fun onResume() {
+    super.onResume()
+    js("window.__tbmCheckCorrections && window.__tbmCheckCorrections()")
+  }
+
   @Deprecated("Deprecated in Java")
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     super.onActivityResult(requestCode, resultCode, data)
     if (requestCode == openRequest) {
       val picked = data?.data
       if (resultCode == Activity.RESULT_OK && picked != null) importPicked(picked)
-      return
-    }
-    if (requestCode == bibleRequest) {
-      if (resultCode == Activity.RESULT_OK && data != null) biblePicked(data)
-      else js("window.__tbmBiblePicked && window.__tbmBiblePicked('[]')")
-      return
-    }
-    if (requestCode == linkRequest) {
-      val picked = data?.data
-      if (resultCode == Activity.RESULT_OK && picked != null) linkPicked(picked)
       return
     }
     if (requestCode == dictRequest) {
@@ -112,8 +110,7 @@ class MainActivity : TauriActivity() {
         }
         name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
         val low = name.lowercase()
-        val bible = listOf(".ont", ".ot", ".nt", ".usfm", ".sfm", ".zip").any { low.endsWith(it) }
-        if (!low.endsWith(".tbm") && !low.endsWith(".bib") && !bible) {
+        if (!low.endsWith(".tbm") && !low.endsWith(".bib")) {
           js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote("Choose a .tbm or .bib project file (picked: " + name + ")") + ")")
           return@Thread
         }
@@ -122,12 +119,6 @@ class MainActivity : TauriActivity() {
         val out = File(dir, name)
         contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
           ?: throw Exception("cannot read the file")
-        if (bible) {
-          // A Bible text (theWord module, USFM or a zip), not a project: the
-          // app explains and offers a new project with it as the Source text.
-          js("window.__tbmNotProject && window.__tbmNotProject(" + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ")")
-          return@Thread
-        }
         js("window.__tbmPicked && window.__tbmPicked(" + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ")")
       } catch (e: Exception) {
         js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
@@ -135,8 +126,8 @@ class MainActivity : TauriActivity() {
     }.start()
   }
 
-  private fun displayName(uri: android.net.Uri, fallback: String = "dictionary.dct.twm"): String {
-    var name = fallback
+  private fun displayName(uri: android.net.Uri): String {
+    var name = "dictionary.dct.twm"
     try {
       contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
@@ -178,61 +169,6 @@ class MainActivity : TauriActivity() {
         } catch (_: Exception) {}
         val path = openInPlace(kind, uri)
         js("window.__tbmDictPicked && window.__tbmDictPicked(" + JSONObject.quote(kind) + "," + JSONObject.quote(path) + "," + JSONObject.quote(name) + "," + JSONObject.quote(uri.toString()) + ")")
-      } catch (e: Exception) {
-        js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
-      }
-    }.start()
-  }
-
-  // A project linked as association memory is read in place (live and read-only),
-  // like a dictionary; the app keeps the permission to reopen it.
-  private fun linkPicked(uri: android.net.Uri) {
-    Thread {
-      try {
-        val name = displayName(uri, "project.tbm")
-        val low = name.lowercase()
-        if (!low.endsWith(".tbm") && !low.endsWith(".bib")) {
-          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote("Choose a .tbm or .bib project (picked: " + name + ")") + ")")
-          return@Thread
-        }
-        try {
-          contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: Exception) {}
-        val path = openInPlace("link:" + uri.toString(), uri)
-        js("window.__tbmLinkedPicked && window.__tbmLinkedPicked(" + JSONObject.quote(path) + "," + JSONObject.quote(name) + "," + JSONObject.quote(uri.toString()) + ")")
-      } catch (e: Exception) {
-        js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
-      }
-    }.start()
-  }
-
-  // Bible files for Project settings -> Texts (a theWord module, USFM files or
-  // a .zip): each is copied into the app's cache on a background thread and
-  // the list of copies goes to the app as JSON.
-  private fun biblePicked(data: Intent) {
-    Thread {
-      try {
-        val uris = ArrayList<android.net.Uri>()
-        val clip = data.clipData
-        if (clip != null) {
-          for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
-        } else {
-          data.data?.let { uris.add(it) }
-        }
-        val dir = File(cacheDir, "bible-import")
-        dir.mkdirs()
-        val list = org.json.JSONArray()
-        for ((i, uri) in uris.withIndex()) {
-          val name = displayName(uri, "bible.usfm")
-          val out = File(dir, System.currentTimeMillis().toString() + "_" + i + "_" + name)
-          contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
-            ?: throw Exception("cannot read " + name)
-          val item = JSONObject()
-          item.put("name", name)
-          item.put("path", out.absolutePath)
-          list.put(item)
-        }
-        js("window.__tbmBiblePicked && window.__tbmBiblePicked(" + JSONObject.quote(list.toString()) + ")")
       } catch (e: Exception) {
         js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
       }
@@ -307,38 +243,6 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
-    fun pickLinkedProject() {
-      runOnUiThread {
-        try {
-          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-          }
-          @Suppress("DEPRECATION") startActivityForResult(i, linkRequest)
-        } catch (e: Exception) {
-          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "no file picker") + ")")
-        }
-      }
-    }
-
-    @JavascriptInterface
-    fun pickBibleFiles() {
-      runOnUiThread {
-        try {
-          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-          }
-          @Suppress("DEPRECATION") startActivityForResult(i, bibleRequest)
-        } catch (e: Exception) {
-          js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "no file picker") + ")")
-        }
-      }
-    }
-
-    @JavascriptInterface
     fun pickProject() {
       runOnUiThread {
         try {
@@ -374,6 +278,87 @@ class MainActivity : TauriActivity() {
           web?.evaluateJavascript("window.__tbmSaved && window.__tbmSaved('failed')", null)
         }
       }
+    }
+
+    @JavascriptInterface
+    fun listTimotheosCorrections(): String {
+      val arr = JSONArray()
+      val seen = HashSet<String>()
+      try {
+        // 1. Direct filesystem check in Documents/TBM-Corrections/
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "TBM-Corrections")
+        if (dir.isDirectory) {
+          val list = dir.listFiles { f -> f.isFile && f.name.endsWith(".json", ignoreCase = true) }
+          list?.sortedBy { it.name }?.forEach { f ->
+            try {
+              val text = f.readText(Charsets.UTF_8)
+              if (text.isNotBlank()) {
+                seen.add(f.name)
+                arr.put(JSONObject().apply {
+                  put("fileName", f.name)
+                  put("uri", "")
+                  put("content", text)
+                })
+              }
+            } catch (_: Exception) {}
+          }
+        }
+      } catch (_: Exception) {}
+
+      // 2. Android 10+ MediaStore query for Documents/TBM-Corrections/*.json
+      if (Build.VERSION.SDK_INT >= 29) {
+        try {
+          val collection = MediaStore.Files.getContentUri("external")
+          val proj = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH
+          )
+          val sel = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
+          val args = arrayOf("%Documents/TBM-Corrections%", "%.json")
+          contentResolver.query(collection, proj, sel, args, "${MediaStore.MediaColumns.DATE_ADDED} ASC")?.use { c ->
+            val idIdx = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+            val nameIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            while (c.moveToNext()) {
+              val id = c.getLong(idIdx)
+              val name = c.getString(nameIdx) ?: continue
+              if (seen.contains(name)) continue
+              val uri = ContentUris.withAppendedId(collection, id)
+              try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: continue
+                if (text.isNotBlank()) {
+                  seen.add(name)
+                  arr.put(JSONObject().apply {
+                    put("fileName", name)
+                    put("uri", uri.toString())
+                    put("content", text)
+                  })
+                }
+              } catch (_: Exception) {}
+            }
+          }
+        } catch (_: Exception) {}
+      }
+      return arr.toString()
+    }
+
+    @JavascriptInterface
+    fun deleteTimotheosCorrection(fileName: String, uriStr: String): String {
+      var deleted = false
+      if (uriStr.isNotBlank()) {
+        try {
+          if (contentResolver.delete(Uri.parse(uriStr), null, null) > 0) deleted = true
+        } catch (_: Exception) {}
+      }
+      if (!deleted && fileName.isNotBlank()) {
+        try {
+          @Suppress("DEPRECATION")
+          val f = File(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "TBM-Corrections"), fileName)
+          if (f.isFile && f.delete()) deleted = true
+        } catch (_: Exception) {}
+      }
+      return if (deleted) "ok" else "kept"
     }
   }
 }

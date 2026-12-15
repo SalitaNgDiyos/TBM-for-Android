@@ -64,6 +64,12 @@
         </div>
         <div id="workWords" class="word-flow"></div>
         <div id="editBox" class="edit-box hidden">
+          <div id="corrBanner" class="corr-banner hidden">
+            <div class="corr-b-head"><strong id="corrBannerTitle">Timotheos Word Correction</strong><button id="btnCorrDismiss" class="small-btn">Dismiss</button></div>
+            <div id="corrBannerDetail" class="corr-b-detail"></div>
+            <div id="corrBannerReason" class="corr-b-reason"></div>
+            <div class="edit-actions"><button id="btnCorrApply" class="primary-btn small">Apply Suggested Replacement</button></div>
+          </div>
           <p class="edit-note">Tags such as &lt;PF&gt; or notes &lt;RF&gt;…&lt;Rf&gt; are kept as written. Word links stay on their words.</p>
           <textarea id="txtWorkEdit" rows="5" placeholder="Enter Work Text..."></textarea>
           <div class="edit-actions">
@@ -204,6 +210,24 @@
       <div id="updNotes" class="entry-body" style="white-space:pre-wrap"></div>
       <div id="updStatus" class="edit-note"></div>
       <div class="edit-actions"><button id="btnInstallUpdate" class="primary-btn">Download and install</button></div>
+    </div>
+  </div>
+
+  <div id="corrModal" class="modal hidden">
+    <div class="modal-card entry-card">
+      <div class="modal-head">
+        <strong id="corrModalTitle">Word Correction from Timotheos</strong>
+        <button id="btnCloseCorr" class="small-btn">Later</button>
+      </div>
+      <div id="corrModalBody" class="corr-modal-body"></div>
+      <div class="more-section">
+        <strong>Choose project to revise:</strong>
+        <div id="corrProjectList" class="corr-proj-list"></div>
+      </div>
+      <div class="edit-actions">
+        <button id="btnSkipCorr" class="small-btn">Mark Done / Skip</button>
+        <button id="btnPickCorrProj" class="primary-btn small">Choose .tbm / .bib File…</button>
+      </div>
     </div>
   </div>
 

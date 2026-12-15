@@ -4,11 +4,15 @@
 package __PKG__
 
 import android.app.Activity
+import android.content.ContentUris
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -17,6 +21,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
@@ -54,6 +59,11 @@ class MainActivity : TauriActivity() {
     webView.setBackgroundColor(Color.parseColor("#111318"))
     webView.addJavascriptInterface(Bars(), "TbmBars")
     webView.addJavascriptInterface(Files(), "TbmFiles")
+  }
+
+  override fun onResume() {
+    super.onResume()
+    js("window.__tbmCheckCorrections && window.__tbmCheckCorrections()")
   }
 
   @Deprecated("Deprecated in Java")
@@ -268,6 +278,87 @@ class MainActivity : TauriActivity() {
           web?.evaluateJavascript("window.__tbmSaved && window.__tbmSaved('failed')", null)
         }
       }
+    }
+
+    @JavascriptInterface
+    fun listTimotheosCorrections(): String {
+      val arr = JSONArray()
+      val seen = HashSet<String>()
+      try {
+        // 1. Direct filesystem check in Documents/TBM-Corrections/
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "TBM-Corrections")
+        if (dir.isDirectory) {
+          val list = dir.listFiles { f -> f.isFile && f.name.endsWith(".json", ignoreCase = true) }
+          list?.sortedBy { it.name }?.forEach { f ->
+            try {
+              val text = f.readText(Charsets.UTF_8)
+              if (text.isNotBlank()) {
+                seen.add(f.name)
+                arr.put(JSONObject().apply {
+                  put("fileName", f.name)
+                  put("uri", "")
+                  put("content", text)
+                })
+              }
+            } catch (_: Exception) {}
+          }
+        }
+      } catch (_: Exception) {}
+
+      // 2. Android 10+ MediaStore query for Documents/TBM-Corrections/*.json
+      if (Build.VERSION.SDK_INT >= 29) {
+        try {
+          val collection = MediaStore.Files.getContentUri("external")
+          val proj = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH
+          )
+          val sel = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
+          val args = arrayOf("%Documents/TBM-Corrections%", "%.json")
+          contentResolver.query(collection, proj, sel, args, "${MediaStore.MediaColumns.DATE_ADDED} ASC")?.use { c ->
+            val idIdx = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+            val nameIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            while (c.moveToNext()) {
+              val id = c.getLong(idIdx)
+              val name = c.getString(nameIdx) ?: continue
+              if (seen.contains(name)) continue
+              val uri = ContentUris.withAppendedId(collection, id)
+              try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: continue
+                if (text.isNotBlank()) {
+                  seen.add(name)
+                  arr.put(JSONObject().apply {
+                    put("fileName", name)
+                    put("uri", uri.toString())
+                    put("content", text)
+                  })
+                }
+              } catch (_: Exception) {}
+            }
+          }
+        } catch (_: Exception) {}
+      }
+      return arr.toString()
+    }
+
+    @JavascriptInterface
+    fun deleteTimotheosCorrection(fileName: String, uriStr: String): String {
+      var deleted = false
+      if (uriStr.isNotBlank()) {
+        try {
+          if (contentResolver.delete(Uri.parse(uriStr), null, null) > 0) deleted = true
+        } catch (_: Exception) {}
+      }
+      if (!deleted && fileName.isNotBlank()) {
+        try {
+          @Suppress("DEPRECATION")
+          val f = File(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "TBM-Corrections"), fileName)
+          if (f.isFile && f.delete()) deleted = true
+        } catch (_: Exception) {}
+      }
+      return if (deleted) "ok" else "kept"
     }
   }
 }

@@ -657,6 +657,13 @@ async function onProjectLoaded(summary) {
   $('emptyState').classList.add('hidden');
   renderStatusDots();
   switchTab('work');
+  if (pendingCorrectionForLoad) {
+    const corr = pendingCorrectionForLoad;
+    pendingCorrectionForLoad = null;
+    await openCorrectionInEditMode(corr);
+    toast(`Opened ${summary.name} · ${corr.ref || `${corr.b}:${corr.c}:${corr.v}`} in Edit Mode`, 5000);
+    return;
+  }
   await loadVerse(summary.initial_ref);
   toast(summary.backup_note ? summary.backup_note : `Opened ${summary.name}`, summary.backup_note ? 9000 : 0);
 }
@@ -847,7 +854,15 @@ $('btnSaveEdit').onclick = () => guarded(async () => {
   $('editBox').classList.add('hidden');
   $('workWords').classList.remove('hidden');
   await loadVerse(v.pare_id);
-  toast('Saved Work Text');
+  if (activeCorrection) {
+    completeCorrection(activeCorrection);
+    activeCorrection = null;
+    $('corrBanner').classList.add('hidden');
+    toast('Saved Work Text & marked Timotheos correction done');
+    setTimeout(() => checkTimotheosCorrections(true), 450);
+  } else {
+    toast('Saved Work Text');
+  }
 });
 
 // ---- navigation ----------------------------------------------------------------
@@ -1098,6 +1113,170 @@ $('btnInstallUpdate').onclick = async () => {
   }
 };
 
+// ---- Timotheos word-correction handoff (Documents/TBM-Corrections/) -----------
+const DONE_CORR_KEY = 'tbm.doneCorrections';
+let corrQueue = [];
+let activeCorrection = null;
+let pendingCorrectionForLoad = null;
+
+function getDoneCorrections() {
+  try { return new Set(JSON.parse(localStorage.getItem(DONE_CORR_KEY) || '[]')); }
+  catch (_) { return new Set(); }
+}
+function saveDoneCorrection(id) {
+  if (!id) return;
+  const s = getDoneCorrections();
+  s.add(id);
+  const arr = [...s].slice(-400);
+  try { localStorage.setItem(DONE_CORR_KEY, JSON.stringify(arr)); } catch (_) {}
+}
+function completeCorrection(corr) {
+  if (!corr) return;
+  saveDoneCorrection(corr.id || corr._fileName);
+  if (window.TbmFiles && typeof window.TbmFiles.deleteTimotheosCorrection === 'function') {
+    try { window.TbmFiles.deleteTimotheosCorrection(corr._fileName || '', corr._uri || ''); } catch (_) {}
+  }
+  corrQueue = corrQueue.filter(x => (x.id || x._fileName) !== (corr.id || corr._fileName));
+}
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function openCorrectionInEditMode(corr) {
+  if (!corr || !state.project) return;
+  const pareId = `${corr.b},${corr.c},${corr.v}`;
+  try {
+    await loadVerse(pareId);
+  } catch (e) {
+    toast(`Verse ${corr.ref || pareId} was not found in this project`, 5000);
+    return;
+  }
+  activeCorrection = corr;
+  switchTab('work');
+  state.editing = true;
+  $('editBox').classList.remove('hidden');
+  $('workWords').classList.add('hidden');
+  const ta = $('txtWorkEdit');
+  ta.value = state.verse.work_text || '';
+  $('corrBannerTitle').textContent = `Timotheos Correction · ${corr.ref || pareId}${corr.bibleAbbr ? ' (' + corr.bibleAbbr + ')' : ''}`;
+  $('corrBannerDetail').innerHTML = `Replace <b>“${escHtml(corr.target)}”</b> → <b>“${escHtml(corr.replacement)}”</b>`;
+  $('corrBannerReason').textContent = corr.reason ? `Reason: ${corr.reason}` : '';
+  $('corrBanner').classList.remove('hidden');
+  ta.focus();
+  // Select the target word inside the edit textarea if present
+  if (corr.target) {
+    const idx = ta.value.indexOf(corr.target);
+    if (idx >= 0) {
+      ta.setSelectionRange(idx, idx + corr.target.length);
+    }
+  }
+}
+
+async function showCorrectionPrompt() {
+  if (!corrQueue.length) {
+    $('corrModal').classList.add('hidden');
+    return;
+  }
+  const corr = corrQueue[0];
+  $('corrModalTitle').textContent = `Word Correction (${corrQueue.length} pending)`;
+  $('corrModalBody').innerHTML = `
+    <p><b>${escHtml(corr.ref || `${corr.b}:${corr.c}:${corr.v}`)}</b>${corr.bibleAbbr ? ` <span class="corr-pill">${escHtml(corr.bibleAbbr)}</span>` : ''}</p>
+    <p>Revise: <span class="corr-pill">${escHtml(corr.target)}</span> → <span class="corr-pill">${escHtml(corr.replacement)}</span></p>
+    ${corr.reason ? `<p><b>Reason:</b> ${escHtml(corr.reason)}</p>` : ''}
+    ${corr.lemma ? `<p class="edit-note"><b>Lemma:</b> ${escHtml(corr.lemma.slice(0, 180))}</p>` : ''}
+    ${corr.morph ? `<p class="edit-note"><b>Morph:</b> ${escHtml(corr.morph.slice(0, 180))}</p>` : ''}
+  `;
+  const listEl = $('corrProjectList');
+  listEl.innerHTML = '';
+  if (state.project) {
+    const curBtn = document.createElement('button');
+    curBtn.className = 'primary-btn full';
+    curBtn.textContent = `Open in current project: ${state.project.name}`;
+    curBtn.onclick = () => guarded(async () => {
+      $('corrModal').classList.add('hidden');
+      await openCorrectionInEditMode(corr);
+    });
+    listEl.appendChild(curBtn);
+  }
+  try {
+    const recent = await invoke('list_recent_projects');
+    for (const p of recent) {
+      const fname = p.split(/[\\/]/).pop();
+      if (state.project && state.project.name === fname) continue;
+      const btn = document.createElement('button');
+      btn.className = 'small-btn full';
+      btn.textContent = `Load project: ${fname}`;
+      btn.onclick = () => guarded(async () => {
+        $('corrModal').classList.add('hidden');
+        pendingCorrectionForLoad = corr;
+        const s = await invoke('open_project_file', { sourcePath: p });
+        await onProjectLoaded(s);
+      });
+      listEl.appendChild(btn);
+    }
+  } catch (_) {}
+  $('corrModal').classList.remove('hidden');
+}
+
+async function checkTimotheosCorrections(forceShow = false) {
+  if (!window.TbmFiles || typeof window.TbmFiles.listTimotheosCorrections !== 'function') return;
+  if (!forceShow && !$('corrModal').classList.contains('hidden')) return;
+  if (!forceShow && activeCorrection && state.editing) return;
+  try {
+    const raw = window.TbmFiles.listTimotheosCorrections();
+    const items = JSON.parse(raw || '[]');
+    const done = getDoneCorrections();
+    const fresh = [];
+    for (const it of items) {
+      try {
+        const data = JSON.parse(it.content);
+        if (!data || !data.b || !data.c || !data.v) continue;
+        const key = data.id || it.fileName;
+        if (done.has(key)) continue;
+        fresh.push(Object.assign({}, data, { _fileName: it.fileName, _uri: it.uri || '' }));
+      } catch (_) {}
+    }
+    corrQueue = fresh;
+    if (corrQueue.length) await showCorrectionPrompt();
+  } catch (_) {}
+}
+
+window.__tbmCheckCorrections = () => { checkTimotheosCorrections(false); };
+
+$('btnCloseCorr').onclick = () => $('corrModal').classList.add('hidden');
+$('btnSkipCorr').onclick = () => {
+  if (corrQueue.length) completeCorrection(corrQueue[0]);
+  showCorrectionPrompt();
+};
+$('btnPickCorrProj').onclick = () => {
+  if (!corrQueue.length) return;
+  pendingCorrectionForLoad = corrQueue[0];
+  $('corrModal').classList.add('hidden');
+  openFilePicker();
+};
+$('btnCorrDismiss').onclick = () => {
+  if (activeCorrection) completeCorrection(activeCorrection);
+  activeCorrection = null;
+  $('corrBanner').classList.add('hidden');
+  setTimeout(() => checkTimotheosCorrections(true), 250);
+};
+$('btnCorrApply').onclick = () => {
+  if (!activeCorrection) return;
+  const ta = $('txtWorkEdit');
+  const tgt = activeCorrection.target || '';
+  const rep = activeCorrection.replacement || '';
+  if (tgt && ta.value.includes(tgt)) {
+    const idx = ta.value.indexOf(tgt);
+    ta.value = ta.value.slice(0, idx) + rep + ta.value.slice(idx + tgt.length);
+    ta.focus();
+    ta.setSelectionRange(idx, idx + rep.length);
+    toast('Replacement applied — tap Save to commit');
+  } else {
+    toast(`Could not find “${tgt}” automatically — edit manually and tap Save`, 4500);
+    ta.focus();
+  }
+};
+
 (async function init() {
   guarded(initDictionaries);
   setTimeout(() => checkUpdate(false), 1500);
@@ -1115,4 +1294,5 @@ $('btnInstallUpdate').onclick = async () => {
       box.appendChild(btn);
     }
   } catch (_) {}
+  setTimeout(() => checkTimotheosCorrections(false), 600);
 })();

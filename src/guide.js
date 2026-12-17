@@ -21,8 +21,8 @@
     { id: 'link', title: 'Linking Source words to Work Text words', body: [
       '1. Turn on Link in the bottom bar. (It is always off when a project opens.)',
       '2. The next unlinked Source word is selected for you. Tap other Source words to add or remove them: one tap each.',
-      '3. Tap the Work Text words that translate it. Each tap adds or removes a word.',
-      '4. Tap Confirm (bottom right). The words become linked and the next Source word is selected.',
+      '3. The app automatically predicts and selects the matching unlinked word(s) in the active Work Text using Translation Memory (or falls back to the next unlinked word in the active Work Text if Translation Memory has no match). Tap Work Text words to adjust the selection if needed.',
+      '4. Tap Confirm (bottom right). The words become linked and the next Source word and Work Text prediction are selected.',
       'You can also go the other way round: tap the Work Text words first, then tap the Source word.',
       'Shortcut: tap and hold a Work Text word (in either Work Text) to add it to the words you have marked and Confirm in one step. It works with several Source or Work Text words selected.',
       'If you tap a word with Link off and then turn Link on, that word stays selected (no jump to the next word until you Confirm).',
@@ -40,7 +40,7 @@
     ], show: { sel: '#detailsBody', text: 'Word details appear here when you tap a word.' } },
     { id: 'memory', title: 'Translation memory', body: [
       'Under Word details, "Translation memory" lists how the selected Source word was translated before in this project, most used first, with the number of times (as the desktop\'s Translation Memory panel).',
-      'Select (the default): tap a translation and its words are marked in the Work Text (Link turns on with that Source word); tap Confirm to link them.',
+      'Select (the default): while Link is on, the top matching unlinked suggestion is auto-selected in the active Work Text for you (falling back to the next unlinked word if no suggestion matches). You can also tap any translation chip to mark its words in the Work Text, then tap Confirm to link them.',
       'Replace: highlight the Work Text word or words first (or let the app use the words already linked to the Source word), then tap a translation: those words are replaced by it and linked to the Source word. Other links stay on their words.',
       'A green "+N linked" count comes from linked projects (next topic).',
       'Tap the "Translation memory" heading (▾) to fold the panel away and tap it again to open it. The phone remembers it.',

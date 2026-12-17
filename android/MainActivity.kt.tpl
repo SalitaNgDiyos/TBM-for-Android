@@ -25,6 +25,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import java.io.FileOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,12 +34,16 @@ class MainActivity : TauriActivity() {
   private var content: View? = null
   private var lastInsets: WindowInsetsCompat? = null
   private var pendingSave: File? = null
+  private var pendingReplaceSrc: File? = null
+  private var pendingReplaceUri: Uri? = null
+  private var pendingReplaceLocalPath: String = ""
   private val saveRequest = 8411
   private val openRequest = 8412
   private val dictRequest = 8413
   private val bibleRequest = 8414
   private val linkRequest = 8415
   private val storagePermRequest = 8416
+  private val replaceSaveRequest = 8417
   private var pendingDictKind = ""
   private val openDicts = HashMap<String, ParcelFileDescriptor>()
 
@@ -96,20 +101,92 @@ class MainActivity : TauriActivity() {
       if (resultCode == Activity.RESULT_OK && picked != null) dictPicked(pendingDictKind, picked)
       return
     }
+    if (requestCode == replaceSaveRequest) {
+      val src = pendingReplaceSrc
+      val uri = data?.data
+      if (resultCode != Activity.RESULT_OK || uri == null || src == null) {
+        pendingReplaceSrc = null
+        pendingReplaceUri = null
+        pendingReplaceLocalPath = ""
+        js("window.__tbmSaved && window.__tbmSaved('cancelled')")
+        return
+      }
+      pendingReplaceUri = uri
+      val targetName = displayName(uri, src.name)
+      val localPath = resolveLocalProjectFile(uri)?.absolutePath ?: ""
+      pendingReplaceLocalPath = localPath
+      js("window.__tbmConfirmReplace && window.__tbmConfirmReplace(" + JSONObject.quote(targetName) + "," + JSONObject.quote(localPath) + ")")
+      return
+    }
     if (requestCode != saveRequest) return
     val src = pendingSave
     pendingSave = null
     val uri = data?.data
     if (resultCode != Activity.RESULT_OK || uri == null || src == null) {
-      web?.evaluateJavascript("window.__tbmSaved && window.__tbmSaved('cancelled')", null)
+      js("window.__tbmSaved && window.__tbmSaved('cancelled')")
       return
     }
-    try {
-      contentResolver.openOutputStream(uri)?.use { out -> src.inputStream().use { it.copyTo(out) } }
-        ?: throw Exception("no output stream")
-      web?.evaluateJavascript("window.__tbmSaved && window.__tbmSaved('saved')", null)
-    } catch (e: Exception) {
-      web?.evaluateJavascript("window.__tbmSaved && window.__tbmSaved('failed')", null)
+    Thread {
+      try {
+        copyFileToUri(src, uri, false)
+        js("window.__tbmSaved && window.__tbmSaved('saved')")
+      } catch (_: Exception) {
+        js("window.__tbmSaved && window.__tbmSaved('failed')")
+      }
+    }.start()
+  }
+
+  private fun copyFileToUri(src: File, uri: Uri, allowLocalFastPath: Boolean) {
+    if (allowLocalFastPath) {
+      val target = resolveLocalProjectFile(uri)
+      if (target != null) {
+        if (target.canonicalFile == src.canonicalFile) return
+        val parent = target.parentFile
+        val tmp = if (parent != null) File(parent, ".tbm_save_${System.currentTimeMillis()}.tmp") else null
+        var moved = false
+        if (tmp != null) {
+          try {
+            FileOutputStream(tmp).use { out ->
+              src.inputStream().use { it.copyTo(out) }
+              out.flush()
+              try { out.fd.sync() } catch (_: Exception) {}
+            }
+            if (tmp.renameTo(target)) {
+              moved = true
+            } else {
+              tmp.delete()
+            }
+          } catch (e: Exception) {
+            tmp.delete()
+            throw e
+          }
+        }
+        if (!moved) {
+          FileOutputStream(target, false).use { out ->
+            src.inputStream().use { it.copyTo(out) }
+            out.flush()
+            try { out.fd.sync() } catch (_: Exception) {}
+          }
+        }
+        val low = target.name.lowercase()
+        if (low.endsWith(".tbm") || low.endsWith(".bib")) {
+          File(target.absolutePath + "-wal").delete()
+          File(target.absolutePath + "-shm").delete()
+          File(target.absolutePath + "-journal").delete()
+        }
+        return
+      }
+    }
+    val stream = try {
+      contentResolver.openOutputStream(uri, "wt")
+    } catch (_: IllegalArgumentException) {
+      contentResolver.openOutputStream(uri, "w")
+    } catch (_: UnsupportedOperationException) {
+      contentResolver.openOutputStream(uri, "w")
+    } ?: throw Exception("no output stream")
+    stream.use { out ->
+      src.inputStream().use { it.copyTo(out) }
+      out.flush()
     }
   }
 
@@ -500,7 +577,7 @@ class MainActivity : TauriActivity() {
         try {
           val f = File(path).canonicalFile
           if (!f.isFile) {
-            web?.evaluateJavascript("window.__tbmSaved && window.__tbmSaved('failed')", null)
+            js("window.__tbmSaved && window.__tbmSaved('failed')")
             return@runOnUiThread
           }
           pendingSave = f
@@ -512,9 +589,58 @@ class MainActivity : TauriActivity() {
           @Suppress("DEPRECATION") startActivityForResult(i, saveRequest)
         } catch (_: Exception) {
           pendingSave = null
-          web?.evaluateJavascript("window.__tbmSaved && window.__tbmSaved('failed')", null)
+          js("window.__tbmSaved && window.__tbmSaved('failed')")
         }
       }
+    }
+
+    @JavascriptInterface
+    fun saveAsReplace(path: String, name: String) {
+      runOnUiThread {
+        try {
+          val f = File(path).canonicalFile
+          if (!f.isFile) {
+            js("window.__tbmSaved && window.__tbmSaved('failed')")
+            return@runOnUiThread
+          }
+          pendingReplaceSrc = f
+          pendingReplaceUri = null
+          pendingReplaceLocalPath = ""
+          val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+          }
+          @Suppress("DEPRECATION") startActivityForResult(i, replaceSaveRequest)
+        } catch (_: Exception) {
+          pendingReplaceSrc = null
+          pendingReplaceUri = null
+          pendingReplaceLocalPath = ""
+          js("window.__tbmSaved && window.__tbmSaved('failed')")
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun confirmReplaceSave(confirmed: Boolean) {
+      val src = pendingReplaceSrc
+      val uri = pendingReplaceUri
+      pendingReplaceSrc = null
+      pendingReplaceUri = null
+      pendingReplaceLocalPath = ""
+      if (!confirmed || src == null || uri == null) {
+        js("window.__tbmSaved && window.__tbmSaved('cancelled')")
+        return
+      }
+      Thread {
+        try {
+          copyFileToUri(src, uri, true)
+          js("window.__tbmSaved && window.__tbmSaved('replaced')")
+        } catch (e: Exception) {
+          val msg = "failed: " + (e.message ?: "could not write file")
+          js("window.__tbmSaved && window.__tbmSaved(" + JSONObject.quote(msg) + ")")
+        }
+      }.start()
     }
 
     @JavascriptInterface

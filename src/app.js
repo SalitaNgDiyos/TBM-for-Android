@@ -1889,7 +1889,37 @@ $('btnQuickCommit').onclick = () => {
   $('btnCommitGh').click();
 };
 
-function saveToDevice(path, name, label) {
+async function saveToDevice(path, name, label) {
+  if (window.TbmFiles && window.TbmFiles.saveAsReplace) {
+    const mode = await ask(
+      'Save ' + label,
+      `How would you like to save "${name}"?\n\n\u2022 Save as new file \u2014 pick a folder and name.\n\u2022 Replace existing file \u2014 pick an existing file to overwrite.`,
+      [['cancel', 'Cancel', false], ['replace', 'Replace existing\u2026', false], ['new', 'Save as new\u2026', true]],
+    );
+    if (!mode || mode === 'cancel') return;
+    window.__tbmSaved = res => toast(label + ': ' + res, 4500);
+    if (mode === 'new') {
+      window.TbmFiles.saveAs(path, name);
+      return;
+    }
+    window.__tbmConfirmReplace = (targetName, targetPath) => guarded(async () => {
+      if (targetPath && state.project && state.project.path === targetPath) {
+        window.TbmFiles.confirmReplaceSave(false);
+        toast('That is the currently open file \u2014 your edits are already saved there.', 5000);
+        return;
+      }
+      const where = targetPath ? `\n(${targetPath})` : '';
+      const yes = await ask(
+        'Replace existing file?',
+        `Overwrite "${targetName}"${where} with ${label} ("${name}")?\n\nThis cannot be undone.`,
+        [['no', 'Cancel', false], ['yes', 'Replace', true]],
+      );
+      if (yes === 'yes') toast('Replacing ' + targetName + '\u2026', 60000);
+      window.TbmFiles.confirmReplaceSave(yes === 'yes');
+    });
+    window.TbmFiles.saveAsReplace(path, name);
+    return;
+  }
   if (window.TbmFiles) {
     window.__tbmSaved = res => toast(label + ': ' + res);
     window.TbmFiles.saveAs(path, name);

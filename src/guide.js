@@ -168,7 +168,7 @@
       'Replace text…: the whole text, or chosen books, chapters or verses. For the whole text, if the text has word links you are asked whether to keep the links of the words that stay the same.',
       'Add Bible books…: adds books the text does not have yet. Books it already has are greyed out. Adding New Testament books to an Old Testament project (or the other way round) makes it a whole-Bible project, after you agree.',
       'Choose the file: a theWord module (.ont, .ot, .nt), USFM files (.usfm, .sfm: pick several at once, one per book) or a .zip of them. In an LXX (Brenton) project, \\v 35a in USFM is Brenton\'s verse 35a.',
-      'A list of books opens: tap ▸ to open a book or chapter, tick what to add or replace, and tap a verse number to see the project\'s text beside the file\'s text.',
+      'A list of books opens: tap ▸ to open a book or chapter, tick what to add or replace, and the word-level red/green diff preview updates right away (like the PC) — tap any book, chapter, verse number, or ‹ / › to inspect other verses.',
       'Clear text empties the whole text (and its word links).',
       'Before every change here, a copy of the project is kept on the phone (the three newest copies).',
       'Word documents, MySword, USFX and SWORD files are not read on the phone yet: use the PC for those.',

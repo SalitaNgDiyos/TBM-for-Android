@@ -2452,6 +2452,8 @@ function showImportPanel(head, info) {
   $('importRules').innerHTML = '';
   $('importTreeTools').classList.add('hidden');
   $('importTree').innerHTML = '';
+  texts.preview = null;
+  $('importPreview').innerHTML = '';
   $('importPreview').classList.add('hidden');
   $('keepRow').classList.add('hidden');
 }
@@ -2530,6 +2532,7 @@ async function startBooks(add) {
   $('chkKeep').checked = true;
   $('btnImportApply').textContent = add ? 'Add selected' : 'Replace selected';
   renderImportTree();
+  onImportSelectionChanged(null);
 }
 
 const bookRefs = b => b.chapters.flatMap(ch => ch.verses.map(v => v.ref));
@@ -2540,9 +2543,70 @@ function setBox(box, refs) {
   box.indeterminate = n > 0 && n < refs.length;
 }
 
+function allImportVerseItems() {
+  const out = [];
+  if (!texts.cands) return out;
+  for (const b of texts.cands.books) {
+    if (b.in_project) continue;
+    for (const ch of b.chapters) {
+      for (const v of ch.verses) out.push({ b, ch, v });
+    }
+  }
+  return out;
+}
+
+function findImportVerse(ref) {
+  if (!texts.cands || !ref) return null;
+  for (const b of texts.cands.books) {
+    for (const ch of b.chapters) {
+      for (const v of ch.verses) if (v.ref === ref) return { b, ch, v };
+    }
+  }
+  return null;
+}
+
+function clearImportPreview() {
+  texts.preview = null;
+  $('importPreview').innerHTML = '';
+  $('importPreview').classList.add('hidden');
+  document.querySelectorAll('#importTree .it-verse.active').forEach(el => el.classList.remove('active'));
+}
+
+// Mirrors PC TFrmBookImport.SelectionChanged: checking a book, chapter or verse
+// immediately shows its word/character diff preview; unchecking everything clears it.
+function onImportSelectionChanged(preferredRefs) {
+  if (!texts.cands) { clearImportPreview(); return; }
+  const checkedItems = allImportVerseItems().filter(x => texts.sel.has(x.v.ref));
+  if (!checkedItems.length) {
+    clearImportPreview();
+    return;
+  }
+  if (preferredRefs && preferredRefs.length) {
+    for (const ref of preferredRefs) {
+      if (texts.sel.has(ref)) {
+        const hit = findImportVerse(ref);
+        if (hit) { guarded(() => previewVerse(hit.b, hit.ch, hit.v)); return; }
+      }
+    }
+  }
+  if (texts.preview && texts.sel.has(texts.preview.v.ref)) {
+    guarded(() => previewVerse(texts.preview.b, texts.preview.ch, texts.preview.v));
+    return;
+  }
+  const first = checkedItems[0];
+  guarded(() => previewVerse(first.b, first.ch, first.v));
+}
+
+function countDiffHunks(oldSpans, newSpans) {
+  const oldC = oldSpans.filter(s => s.c && s.t).length;
+  const newC = newSpans.filter(s => s.c && s.t).length;
+  return Math.max(oldC, newC);
+}
+
 function renderImportTree() {
   const tree = $('importTree');
   tree.innerHTML = '';
+  const activeRef = texts.preview ? texts.preview.v.ref : '';
   for (const b of texts.cands.books) {
     const refs = bookRefs(b);
     const row = document.createElement('div');
@@ -2556,10 +2620,19 @@ function renderImportTree() {
     box.type = 'checkbox';
     box.disabled = b.in_project;
     setBox(box, refs);
-    box.onchange = () => { refs.forEach(r => (box.checked ? texts.sel.add(r) : texts.sel.delete(r))); renderImportTree(); };
+    box.onchange = () => {
+      refs.forEach(r => (box.checked ? texts.sel.add(r) : texts.sel.delete(r)));
+      renderImportTree();
+      onImportSelectionChanged(box.checked ? refs : null);
+    };
     const name = document.createElement('span');
     name.className = 'it-name';
     name.textContent = b.name + (b.in_project ? '  (already in the project)' : '');
+    name.onclick = () => {
+      const targetRef = refs.find(r => texts.sel.has(r)) || refs[0];
+      const hit = findImportVerse(targetRef);
+      if (hit) guarded(() => previewVerse(hit.b, hit.ch, hit.v));
+    };
     const cnt = document.createElement('span');
     cnt.className = 'it-count';
     cnt.textContent = refs.length + ' v.';
@@ -2581,10 +2654,19 @@ function renderImportTree() {
       cbox.type = 'checkbox';
       cbox.disabled = b.in_project;
       setBox(cbox, crefs);
-      cbox.onchange = () => { crefs.forEach(r => (cbox.checked ? texts.sel.add(r) : texts.sel.delete(r))); renderImportTree(); };
+      cbox.onchange = () => {
+        crefs.forEach(r => (cbox.checked ? texts.sel.add(r) : texts.sel.delete(r)));
+        renderImportTree();
+        onImportSelectionChanged(cbox.checked ? crefs : null);
+      };
       const cname = document.createElement('span');
       cname.className = 'it-name';
       cname.textContent = ch.label === 'Prologue' ? 'Prologue' : 'Chapter ' + ch.label;
+      cname.onclick = () => {
+        const targetRef = crefs.find(r => texts.sel.has(r)) || crefs[0];
+        const hit = findImportVerse(targetRef);
+        if (hit) guarded(() => previewVerse(hit.b, hit.ch, hit.v));
+      };
       const ccnt = document.createElement('span');
       ccnt.className = 'it-count';
       ccnt.textContent = crefs.length + ' v.';
@@ -2595,12 +2677,18 @@ function renderImportTree() {
         grid.className = 'it-verses';
         for (const v of ch.verses) {
           const cell = document.createElement('label');
-          cell.className = 'it-verse';
+          cell.className = 'it-verse' + (v.ref === activeRef ? ' active' : '');
+          cell.dataset.ref = v.ref;
           const vb = document.createElement('input');
           vb.type = 'checkbox';
           vb.disabled = b.in_project;
           vb.checked = texts.sel.has(v.ref);
-          vb.onchange = () => { vb.checked ? texts.sel.add(v.ref) : texts.sel.delete(v.ref); setBox(cbox, crefs); setBox(box, refs); };
+          vb.onchange = () => {
+            vb.checked ? texts.sel.add(v.ref) : texts.sel.delete(v.ref);
+            setBox(cbox, crefs);
+            setBox(box, refs);
+            onImportSelectionChanged(vb.checked ? [v.ref] : null);
+          };
           const lab = document.createElement('span');
           lab.textContent = v.label;
           lab.onclick = e => { e.preventDefault(); guarded(() => previewVerse(b, ch, v)); };
@@ -2615,29 +2703,103 @@ function renderImportTree() {
 }
 
 async function previewVerse(b, ch, v) {
+  texts.preview = { b, ch, v };
+  document.querySelectorAll('#importTree .it-verse').forEach(el => {
+    el.classList.toggle('active', el.dataset.ref === v.ref);
+  });
   const c = await invoke('import_compare', { slot: curText().slot, pareId: v.ref });
+  if (!texts.preview || texts.preview.v.ref !== v.ref) return;
   const box = $('importPreview');
   box.innerHTML = '';
-  const h = document.createElement('div');
-  h.style.fontWeight = '700';
-  h.textContent = `${b.name} ${ch.label}:${v.label}` + (texts.sel.has(v.ref) ? '' : ' (not ticked)');
+
+  const projText = c.project || '';
+  const fileText = c.file || '';
+  const hasProj = projText.trim().length > 0;
+  let oldSpans = null, newSpans = null, diffCount = 0;
+  if (hasProj && typeof computeLogDiff === 'function') {
+    [oldSpans, newSpans] = computeLogDiff(projText, fileText);
+    diffCount = countDiffHunks(oldSpans, newSpans);
+  }
+
+  const headRow = document.createElement('div');
+  headRow.className = 'import-preview-head';
+  const title = document.createElement('span');
+  let titleText = `${b.name} ${ch.label}:${v.label}`;
+  if (!texts.sel.has(v.ref)) titleText += ' (not ticked)';
+  if (diffCount === 1) titleText += ' \u2014 1 difference';
+  else if (diffCount > 1) titleText += ` \u2014 ${diffCount} differences`;
+  title.textContent = titleText;
+  headRow.appendChild(title);
+
+  const checkedItems = allImportVerseItems().filter(x => texts.sel.has(x.v.ref));
+  const curIdx = checkedItems.findIndex(x => x.v.ref === v.ref);
+  if (checkedItems.length > 1) {
+    const nav = document.createElement('span');
+    nav.className = 'import-preview-nav';
+    if (curIdx >= 0) {
+      const pos = document.createElement('span');
+      pos.className = 'edit-note';
+      pos.textContent = `${curIdx + 1}/${checkedItems.length}`;
+      nav.appendChild(pos);
+    }
+    const prevBtn = document.createElement('button');
+    prevBtn.className = 'small-btn';
+    prevBtn.textContent = '\u2039';
+    prevBtn.title = 'Previous checked verse';
+    prevBtn.onclick = () => {
+      const i = curIdx > 0 ? curIdx - 1 : checkedItems.length - 1;
+      const it = checkedItems[i];
+      guarded(() => previewVerse(it.b, it.ch, it.v));
+    };
+    const nextBtn = document.createElement('button');
+    nextBtn.className = 'small-btn';
+    nextBtn.textContent = '\u203a';
+    nextBtn.title = 'Next checked verse';
+    nextBtn.onclick = () => {
+      const i = curIdx >= 0 && curIdx + 1 < checkedItems.length ? curIdx + 1 : 0;
+      const it = checkedItems[i];
+      guarded(() => previewVerse(it.b, it.ch, it.v));
+    };
+    nav.append(prevBtn, nextBtn);
+    headRow.appendChild(nav);
+  }
+  box.appendChild(headRow);
+
   const p1 = document.createElement('b');
   p1.textContent = 'In the project';
-  const t1 = document.createElement('div');
-  t1.textContent = stripTags(c.project).trim() || '(not in the project yet)';
+  box.appendChild(p1);
+  if (!hasProj) {
+    const t1 = document.createElement('div');
+    t1.className = 'muted';
+    t1.textContent = '(not in the project yet)';
+    box.appendChild(t1);
+  } else if (oldSpans && typeof diffSideEl === 'function') {
+    box.appendChild(diffSideEl(oldSpans, false));
+  } else {
+    const t1 = document.createElement('div');
+    t1.textContent = projText;
+    box.appendChild(t1);
+  }
+
   const p2 = document.createElement('b');
   p2.textContent = 'In the file';
-  const t2 = document.createElement('div');
-  t2.textContent = stripTags(c.file).trim();
-  box.append(h, p1, t1, p2, t2);
+  box.appendChild(p2);
+  if (hasProj && newSpans && typeof diffSideEl === 'function') {
+    box.appendChild(diffSideEl(newSpans, true));
+  } else {
+    const t2 = document.createElement('div');
+    t2.textContent = fileText || '(empty)';
+    box.appendChild(t2);
+  }
   box.classList.remove('hidden');
 }
 
 $('btnSelAll').onclick = () => {
   for (const b of texts.cands.books) if (!b.in_project) bookRefs(b).forEach(r => texts.sel.add(r));
   renderImportTree();
+  onImportSelectionChanged(null);
 };
-$('btnSelNone').onclick = () => { texts.sel = new Set(); renderImportTree(); };
+$('btnSelNone').onclick = () => { texts.sel = new Set(); renderImportTree(); onImportSelectionChanged(null); };
 $('btnImportCancel').onclick = () => showTextsMain();
 
 $('btnImportApply').onclick = () => guarded(async () => {

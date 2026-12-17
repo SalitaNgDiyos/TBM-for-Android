@@ -46,7 +46,10 @@
       <div id="srcCard" class="card">
         <div class="card-head">
           <span id="srcLabel" class="label">Source</span>
-          <span id="strongCount" class="hint-pill"></span>
+          <div class="card-actions">
+            <span id="strongCount" class="hint-pill"></span>
+            <button id="btnSrcProps" class="small-btn">Props</button>
+          </div>
         </div>
         <div id="sourceWords" class="word-flow"></div>
       </div>
@@ -56,6 +59,7 @@
           <span id="workLabel" class="label">Work Text</span>
           <div class="card-actions">
             <div id="workDots" class="status-dots card-dots hidden" title="Verse status of this Work Text"></div>
+            <button id="btnWorkProps" class="small-btn">Props</button>
             <button id="btnEditToggle" class="small-btn">Edit</button>
           </div>
         </div>
@@ -83,6 +87,7 @@
           <span id="work2Label" class="label">Work Text 2</span>
           <div class="card-actions">
             <div id="work2Dots" class="status-dots card-dots" title="Verse status of this Work Text"></div>
+            <button id="btnWork2Props" class="small-btn">Props</button>
             <button id="btnEdit2Toggle" class="small-btn">Edit</button>
           </div>
         </div>
@@ -300,6 +305,7 @@
       <button id="btnRecent" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span><span class="dtt">Recent projects</span></button>
       <button id="btnCloseProject" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></span><span class="dtt">Close project</span></button>
       <button id="btnExportProject" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg></span><span class="dtt">Save a copy (.tbm / .bib)</span></button>
+      <button id="btnProjectLocation" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="2"/></svg></span><span class="dtt">Project file location</span></button>
       <button id="btnTexts" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M9 11h6M9 15h6"/></svg></span><span class="dtt">Texts &amp; books</span></button>
       <button id="btnChangeLog" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span><span class="dtt">Change log</span></button>
       <button id="btnExportUsfm" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 14v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg></span><span class="dtt">Export (USFM / theWord)</span></button>
@@ -650,6 +656,7 @@
           <button id="btnReplaceText" class="small-btn">Replace text…</button>
           <button id="btnAddBooks" class="small-btn">Add Bible books…</button>
         </div>
+        <button id="btnEditProps" class="small-btn full">Edit properties…</button>
         <button id="btnClearText" class="small-btn full danger">Clear text</button>
         <p class="edit-note">Bible files: a theWord module (.ont, .ot, .nt), USFM files (.usfm, .sfm; several at once) or a .zip of them. A copy of the project is kept on the phone before every change here.</p>
       </div>
@@ -724,6 +731,67 @@
       <div class="edit-actions">
         <button id="btnSkipCorr" class="small-btn">Mark Done / Skip</button>
         <button id="btnPickCorrProj" class="primary-btn small">Choose .tbm / .bib File…</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="propsModal" class="modal hidden">
+    <div class="modal-card entry-card props-card">
+      <div class="modal-head">
+        <strong id="propsTitle">Properties</strong>
+        <button id="btnCloseProps" class="small-btn">Close</button>
+      </div>
+      <div class="seg find-tabs">
+        <button id="tabPropsFields" class="small-btn on">Fields</button>
+        <button id="tabPropsRaw" class="small-btn">Raw</button>
+      </div>
+      <div id="propsFieldsPane" class="more-section">
+        <label class="props-field"><span class="edit-note">Short title (short.title)</span><input id="pfShortTitle" autocapitalize="off" spellcheck="false" /></label>
+        <label class="props-field"><span class="edit-note">Title (title)</span><input id="pfTitle" /></label>
+        <label class="props-field"><span class="edit-note">Description (description)</span><input id="pfDesc" /></label>
+        <label class="props-field"><span class="edit-note">Source / Repository URL (source)</span><input id="pfSource" type="url" autocapitalize="off" autocorrect="off" spellcheck="false" /></label>
+        <label class="props-field"><span class="edit-note">Author (author)</span><input id="pfAuthor" /></label>
+        <label class="props-field"><span class="edit-note">Publisher (publisher)</span><input id="pfPublisher" /></label>
+        <label class="props-field"><span class="edit-note">Publish date (publish.date)</span><input id="pfPubDate" autocapitalize="off" spellcheck="false" /></label>
+        <div class="props-grid">
+          <label class="props-field"><span class="edit-note">Language (lang)</span><input id="pfLang" autocapitalize="off" autocorrect="off" spellcheck="false" /></label>
+          <label class="props-field"><span class="edit-note">Module ID (id)</span><input id="pfId" autocapitalize="off" autocorrect="off" spellcheck="false" /></label>
+          <label class="props-field"><span class="edit-note">Version major</span><input id="pfVerMaj" autocapitalize="off" autocorrect="off" spellcheck="false" /></label>
+          <label class="props-field"><span class="edit-note">Version minor</span><input id="pfVerMin" autocapitalize="off" autocorrect="off" spellcheck="false" /></label>
+        </div>
+        <label class="props-field"><span class="edit-note">About page (about — HTML or RTF; left untouched unless edited)</span><textarea id="pfAbout" rows="5"></textarea></label>
+      </div>
+      <div id="propsRawPane" class="more-section hidden">
+        <p class="edit-note">Full module properties (same key=value format as the PC app, including verse.rule and custom keys).</p>
+        <textarea id="txtPropsRaw" class="props-raw" rows="14" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      </div>
+      <div class="edit-actions">
+        <button id="btnCancelProps" class="small-btn">Cancel</button>
+        <button id="btnSaveProps" class="primary-btn small">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="locationModal" class="modal hidden">
+    <div class="modal-card entry-card">
+      <div class="modal-head">
+        <strong>Project file location</strong>
+        <button id="btnCloseLocation" class="small-btn">Close</button>
+      </div>
+      <div class="more-section">
+        <div>
+          <strong id="locName"></strong>
+          <div id="locSize" class="edit-note"></div>
+        </div>
+        <span class="edit-note">File path</span>
+        <div id="locPath" class="loc-path"></div>
+        <span class="edit-note">Folder</span>
+        <div id="locFolder" class="loc-path"></div>
+        <p class="edit-note">On Android, open projects are stored inside the app's private folder so edits stay fast and safe. Use Save a copy to export the .tbm file to Downloads, SD card, or cloud storage.</p>
+      </div>
+      <div class="edit-actions">
+        <button id="btnLocCopy" class="small-btn">Copy path</button>
+        <button id="btnLocSaveCopy" class="primary-btn small">Save a copy…</button>
       </div>
     </div>
   </div>

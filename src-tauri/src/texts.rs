@@ -96,6 +96,14 @@ impl Slot {
             Slot::Ref2 => "referencia2",
         }
     }
+    fn legacy_prop_key(self) -> &'static str {
+        match self {
+            Slot::Source => "Propriedades.TextoOrigem",
+            Slot::Work => "Propriedades.TextoDestino",
+            Slot::Ref1 => "Propriedades.TextoConsulta1",
+            Slot::Ref2 => "Propriedades.TextoConsulta2",
+        }
+    }
 }
 
 /// What the Texts tab calls each text (desktop UpdateTextTabNames).
@@ -227,6 +235,53 @@ pub fn set_title(conn: &Connection, slot: Slot, title: &str) -> Result<(), Strin
     if !props.trim().is_empty() {
         write_info(conn, &pk, &upsert_header(&props, "short.title", t))?;
     }
+    Ok(())
+}
+
+/// Reads the module properties text for one slot (desktop TProject.GetTextPropertiesText).
+pub fn get_properties(conn: &Connection, slot: Slot) -> String {
+    let mut props = read_info(conn, &format!("propriedades.{}", slot.key()));
+    if props.trim().is_empty() {
+        props = read_info(conn, slot.legacy_prop_key());
+    }
+    if props.trim().is_empty() {
+        let descr = read_info(conn, &format!("description.text{}", slot.index()));
+        let trimmed = descr.trim();
+        if !trimmed.is_empty() {
+            return format!("description={}", trimmed);
+        }
+    }
+    props
+}
+
+/// Saves the module properties text for one slot and synchronizes derived metadata
+/// (`description.textN` and `short.title.<slot>`), matching desktop TProject.SetTextPropertiesText.
+pub fn set_properties(conn: &Connection, slot: Slot, props_text: &str) -> Result<(), String> {
+    let normalized = props_text
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .split('\n')
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    write_info(conn, &format!("propriedades.{}", slot.key()), &normalized)?;
+    let mut descr = header_value(&normalized, "description");
+    if descr.is_empty() {
+        descr = header_value(&normalized, "title");
+    }
+    if !descr.is_empty() {
+        write_info(conn, &format!("description.text{}", slot.index()), &descr)?;
+    }
+    let short_t = header_value(&normalized, "short.title");
+    if !short_t.is_empty() {
+        write_info(conn, &format!("short.title.{}", slot.key()), &short_t)?;
+    }
+    let ctx = read_context(conn);
+    log_project_change(
+        conn,
+        "properties",
+        &format!("Updated {} properties", slot_label(slot, &ctx)),
+        "",
+    )?;
     Ok(())
 }
 
@@ -1384,6 +1439,29 @@ mod tests {
             upsert_header("title=A", "short.title", "Y"),
             "title=A\r\nshort.title=Y"
         );
+    }
+
+    #[test]
+    fn properties_round_trip_syncs_short_title_and_description() {
+        let c = project(&[("40,1,1", "a", "b", "")]);
+        write_info(&c, "description.text1", "Fallback Desc").unwrap();
+        assert_eq!(get_properties(&c, Slot::Work), "description=Fallback Desc");
+
+        write_info(&c, "Propriedades.TextoOrigem", "description=Legacy Src").unwrap();
+        assert_eq!(get_properties(&c, Slot::Source), "description=Legacy Src");
+
+        set_properties(
+            &c,
+            Slot::Work,
+            "short.title=AMB\ntitle=Ang Malayang Biblia\ndescription=New Tagalog NT\nsource=https://example.com\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_info(&c, "propriedades.destino"),
+            "short.title=AMB\r\ntitle=Ang Malayang Biblia\r\ndescription=New Tagalog NT\r\nsource=https://example.com\r\n"
+        );
+        assert_eq!(read_info(&c, "short.title.destino"), "AMB");
+        assert_eq!(read_info(&c, "description.text1"), "New Tagalog NT");
     }
 }
 

@@ -1838,6 +1838,7 @@ $('btnMenu').onclick = () => guarded(async () => {
   $('shownRow').classList.toggle('hidden', !w2);
   $('btnTexts').classList.toggle('hidden', !state.project);
   $('btnCloseProject').classList.toggle('hidden', !state.project);
+  $('btnProjectLocation').classList.toggle('hidden', !state.project);
   $('btnBackup').classList.toggle('hidden', !state.project);
   $('btnCompact').classList.toggle('hidden', !state.project);
   $('btnRebuildMem').classList.toggle('hidden', !state.project);
@@ -1874,6 +1875,50 @@ function saveToDevice(path, name, label) {
 }
 
 $('btnExportProject').onclick = () => guarded(async () => {
+  const [path, name] = await invoke('prepare_export_project');
+  saveToDevice(path, name, 'Project copy');
+});
+
+function fmtBytes(n) {
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+}
+
+async function copyTextCompat(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_) {}
+  ta.remove();
+  return ok;
+}
+
+$('btnProjectLocation').onclick = () => guarded(async () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  $('moreModal').classList.add('hidden');
+  const info = await invoke('project_file_info');
+  $('locName').textContent = info.name;
+  $('locSize').textContent = 'Size: ' + fmtBytes(info.size_bytes || 0);
+  $('locPath').textContent = info.path;
+  $('locFolder').textContent = info.folder;
+  $('locationModal').classList.remove('hidden');
+});
+$('btnCloseLocation').onclick = () => $('locationModal').classList.add('hidden');
+$('btnLocCopy').onclick = () => guarded(async () => {
+  const p = $('locPath').textContent;
+  if (!p) return;
+  const ok = await copyTextCompat(p);
+  toast(ok ? 'Path copied' : 'Long-press the path box to copy it');
+});
+$('btnLocSaveCopy').onclick = () => guarded(async () => {
+  $('locationModal').classList.add('hidden');
   const [path, name] = await invoke('prepare_export_project');
   saveToDevice(path, name, 'Project copy');
 });
@@ -2035,6 +2080,7 @@ function showTextsMain() {
   const raw = v ? ({ source: v.source, work: v.work_text, ref1: v.ref1, ref2: v.ref2 }[t.slot] || '') : '';
   $('textPreview').textContent = stripTags(raw).trim() || '(empty)';
   $('btnReplaceText').textContent = `Replace ${t.label} text…`;
+  $('btnEditProps').textContent = `Edit ${t.label} properties…`;
   $('btnClearText').textContent = `Clear ${t.label} text`;
 }
 
@@ -2054,6 +2100,196 @@ $('btnApplyTitle').onclick = () => guarded(async () => {
   const t = curText();
   const summary = await invoke('set_text_title', { slot: t.slot, title: $('txtTextTitle').value });
   await afterTextsChange(summary, 'Short title saved');
+});
+
+// ---- Project -> Edit Properties (desktop StripProperties / GetTextPropertiesText) ----
+const PROP_FIELDS = [
+  ['pfShortTitle', 'short.title'],
+  ['pfTitle', 'title'],
+  ['pfDesc', 'description'],
+  ['pfSource', 'source'],
+  ['pfAuthor', 'author'],
+  ['pfPublisher', 'publisher'],
+  ['pfPubDate', 'publish.date'],
+  ['pfLang', 'lang'],
+  ['pfId', 'id'],
+  ['pfVerMaj', 'version.major'],
+  ['pfVerMin', 'version.minor'],
+  ['pfAbout', 'about'],
+];
+
+const propsState = { slot: 'work', raw: '', mode: 'fields', snap: {} };
+
+function propKeyOfLine(line) {
+  const trimmed = line.trimStart();
+  const eq = trimmed.indexOf('=');
+  if (eq <= 0) return null;
+  const k = trimmed.slice(0, eq).trim().toLowerCase();
+  if (!/^[a-z0-9._-]+$/.test(k)) return null;
+  return { key: k, eq: line.indexOf('=') };
+}
+
+function skipMultilineProp(lines, startIdx) {
+  let i = startIdx;
+  let val = lines[i].slice(lines[i].indexOf('=') + 1).trimEnd();
+  while (val.endsWith('\\') && i + 1 < lines.length) {
+    i += 1;
+    val = lines[i].trimEnd();
+  }
+  return i;
+}
+
+function readPropValue(raw, key) {
+  const target = key.toLowerCase();
+  const lines = (raw || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const info = propKeyOfLine(lines[i]);
+    if (!info || info.key !== target) continue;
+    let first = lines[i].slice(info.eq + 1);
+    if (target !== 'about') return first.trim();
+    const out = [];
+    let cur = first.replace(/\r$/, '');
+    while (cur.endsWith('\\') && i + 1 < lines.length) {
+      out.push(cur.slice(0, -1));
+      i += 1;
+      cur = lines[i].replace(/\r$/, '');
+    }
+    out.push(cur);
+    return out.join('\n');
+  }
+  return '';
+}
+
+function upsertPropInRaw(raw, key, value) {
+  const target = key.toLowerCase();
+  const lines = (raw || '') === '' ? [] : (raw || '').split(/\r?\n/);
+  const cleanVal = target === 'about'
+    ? String(value || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    : String(value || '').replace(/\r?\n/g, ' ').trim();
+  const encodedLines = target === 'about'
+    ? cleanVal.split('\n').map((ln, idx, arr) => (idx === 0 ? `about=${ln}` : ln) + (idx + 1 < arr.length ? '\\' : ''))
+    : [`${key}=${cleanVal}`];
+
+  const out = [];
+  let replaced = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const info = propKeyOfLine(lines[i]);
+    if (info && info.key === target) {
+      if (!replaced) {
+        out.push(...encodedLines);
+        replaced = true;
+      }
+      if (target === 'about') i = skipMultilineProp(lines, i);
+      continue;
+    }
+    out.push(lines[i]);
+  }
+  if (!replaced && cleanVal !== '') {
+    let insertAt = out.length;
+    if (target !== 'about') {
+      const idx = out.findIndex(ln => {
+        const info = propKeyOfLine(ln);
+        return info && (info.key === 'about' || info.key === 'verse.rule');
+      });
+      if (idx >= 0) insertAt = idx;
+    } else {
+      const idx = out.findIndex(ln => {
+        const info = propKeyOfLine(ln);
+        return info && info.key === 'verse.rule';
+      });
+      if (idx >= 0) insertAt = idx;
+    }
+    out.splice(insertAt, 0, ...encodedLines);
+  }
+  return out.join('\n');
+}
+
+function fillPropFieldsFromRaw(raw) {
+  const snap = {};
+  for (const [id, key] of PROP_FIELDS) {
+    const v = readPropValue(raw, key);
+    $(id).value = v;
+    snap[key] = v;
+  }
+  propsState.snap = snap;
+}
+
+function applyChangedFieldsToRaw(raw) {
+  let out = raw;
+  for (const [id, key] of PROP_FIELDS) {
+    const next = key === 'about'
+      ? $(id).value.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+      : $(id).value.trim();
+    const prev = key === 'about'
+      ? (propsState.snap[key] || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+      : (propsState.snap[key] || '').trim();
+    if (next !== prev) out = upsertPropInRaw(out, key, next);
+  }
+  return out;
+}
+
+function setPropsMode(mode) {
+  if (mode === propsState.mode) return;
+  if (mode === 'raw') {
+    const merged = applyChangedFieldsToRaw(propsState.raw);
+    propsState.raw = merged;
+    $('txtPropsRaw').value = merged;
+    fillPropFieldsFromRaw(merged);
+  } else {
+    const edited = $('txtPropsRaw').value;
+    propsState.raw = edited;
+    fillPropFieldsFromRaw(edited);
+  }
+  propsState.mode = mode;
+  $('tabPropsFields').classList.toggle('on', mode === 'fields');
+  $('tabPropsRaw').classList.toggle('on', mode === 'raw');
+  $('propsFieldsPane').classList.toggle('hidden', mode !== 'fields');
+  $('propsRawPane').classList.toggle('hidden', mode !== 'raw');
+}
+
+async function openPropsModal(slot, label) {
+  if (!state.project) { toast('Open a project first'); return; }
+  if (state.editing || state.editing2) { toast('Save or cancel the Work Text edit first'); return; }
+  const raw = await invoke('get_text_properties', { slot });
+  propsState.slot = slot;
+  propsState.raw = (raw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  propsState.mode = 'fields';
+  $('propsTitle').textContent = (label || 'Text') + ' — Properties';
+  $('tabPropsFields').classList.add('on');
+  $('tabPropsRaw').classList.remove('on');
+  $('propsFieldsPane').classList.remove('hidden');
+  $('propsRawPane').classList.add('hidden');
+  fillPropFieldsFromRaw(propsState.raw);
+  $('txtPropsRaw').value = propsState.raw;
+  $('propsModal').classList.remove('hidden');
+}
+
+$('btnSrcProps').onclick = () => guarded(() => openPropsModal('source', $('srcLabel').textContent));
+$('btnWorkProps').onclick = () => guarded(() => openPropsModal('work', $('workLabel').textContent));
+$('btnWork2Props').onclick = () => guarded(() => openPropsModal('ref1', $('work2Label').textContent));
+$('btnEditProps').onclick = () => guarded(() => {
+  const t = curText();
+  return openPropsModal(t.slot, t.label);
+});
+$('tabPropsFields').onclick = () => setPropsMode('fields');
+$('tabPropsRaw').onclick = () => setPropsMode('raw');
+$('btnCloseProps').onclick = $('btnCancelProps').onclick = () => $('propsModal').classList.add('hidden');
+$('btnSaveProps').onclick = () => guarded(async () => {
+  const finalRaw = propsState.mode === 'fields'
+    ? applyChangedFieldsToRaw(propsState.raw)
+    : $('txtPropsRaw').value;
+  const summary = await invoke('set_text_properties', { slot: propsState.slot, properties: finalRaw });
+  $('propsModal').classList.add('hidden');
+  state.project = summary;
+  applyLayout();
+  renderStatusDots();
+  const here = state.verse ? state.verse.pare_id : summary.initial_ref;
+  await loadVerse(here).catch(() => loadVerse(summary.initial_ref));
+  if (!$('textsModal').classList.contains('hidden')) {
+    texts.list = await invoke('texts_overview');
+    showTextsMain();
+  }
+  toast('Properties saved');
 });
 
 $('btnClearText').onclick = () => guarded(async () => {

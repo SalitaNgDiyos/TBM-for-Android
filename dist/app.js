@@ -1466,13 +1466,19 @@ loadZooms();
 
 // ---- opening projects ----------------------------------------------------------
 
-// Android: the native picker copies the chosen file straight into app storage
-// (a large project never passes through the web view's memory).
-window.__tbmPicked = (path, name) => guarded(async () => {
+// Android: opens directly in place when All files access resolves a local path,
+// otherwise imports the cache copy into app storage.
+window.__tbmPicked = (path, name, inPlace) => guarded(async () => {
   if (!path) return;
   toast('Opening ' + name + '...');
-  const summary = await invoke('open_project_file', { sourcePath: path, displayName: name, removeSource: true });
+  const summary = await invoke('open_project_file', {
+    sourcePath: path,
+    displayName: name,
+    removeSource: !inPlace,
+    inPlace: !!inPlace,
+  });
   await onProjectLoaded(summary);
+  toast(inPlace ? 'Opened in place: ' + name : 'Opened copy in app storage: ' + name, 4000);
 });
 window.__tbmPickFailed = msg => toast('Open failed: ' + msg, 6000);
 
@@ -1502,8 +1508,26 @@ window.__tbmNotProject = (path, name) => guarded(async () => {
   if (typeof npStartWith === 'function') npStartWith({ name, files: [[name, path]] });
 });
 
-function openFilePicker() {
+async function openFilePicker() {
   if (window.TbmFiles && window.TbmFiles.pickProject) {
+    if (
+      window.TbmFiles.hasAllFilesAccess
+      && !window.TbmFiles.hasAllFilesAccess()
+      && !localStorage.getItem('tbm_all_files_skip')
+    ) {
+      const choice = await ask(
+        'Open projects directly in place?',
+        'Allow "All files access" so The Bible Maker edits your chosen .tbm / .bib file directly where it lives (e.g. Documents or Downloads), with no hidden copy.',
+        [['skip', 'Copy to app storage', false], ['grant', 'Allow in Settings', true]],
+      );
+      if (choice === 'grant') {
+        window.TbmFiles.requestAllFilesAccess();
+        toast('Enable "All files access", then tap Open project again', 6000);
+        return;
+      }
+      if (choice !== 'skip') return;
+      localStorage.setItem('tbm_all_files_skip', '1');
+    }
     window.TbmFiles.pickProject();
     return;
   }
@@ -1908,8 +1932,25 @@ $('btnProjectLocation').onclick = () => guarded(async () => {
   $('locSize').textContent = 'Size: ' + fmtBytes(info.size_bytes || 0);
   $('locPath').textContent = info.path;
   $('locFolder').textContent = info.folder;
+  const needPerm = !!(window.TbmFiles && window.TbmFiles.hasAllFilesAccess && !window.TbmFiles.hasAllFilesAccess());
+  if (!info.in_app_storage) {
+    $('locNote').textContent = 'Editing this file directly in place. All changes are saved straight to this location.';
+  } else if (needPerm) {
+    $('locNote').textContent = 'Stored in the app\'s private folder because "All files access" is not allowed yet. Allow it below, then reopen your original file via Open project to edit it in place.';
+  } else {
+    $('locNote').textContent = 'Stored in the app\'s private folder (use Save a copy to export, or reopen a local file via Open project to edit it in place).';
+  }
+  $('btnLocGrantAccess').classList.toggle('hidden', !(info.in_app_storage && needPerm));
   $('locationModal').classList.remove('hidden');
 });
+$('btnLocGrantAccess').onclick = () => {
+  localStorage.removeItem('tbm_all_files_skip');
+  if (window.TbmFiles && window.TbmFiles.requestAllFilesAccess) {
+    $('locationModal').classList.add('hidden');
+    window.TbmFiles.requestAllFilesAccess();
+    toast('Enable "All files access", then reopen your file via Open project', 6000);
+  }
+};
 $('btnCloseLocation').onclick = () => $('locationModal').classList.add('hidden');
 $('btnLocCopy').onclick = () => guarded(async () => {
   const p = $('locPath').textContent;
@@ -2774,7 +2815,7 @@ async function loadRecent() {
       btn.className = 'small-btn';
       btn.textContent = 'Resume: ' + p.split(/[\\/]/).pop();
       btn.onclick = () => guarded(async () => {
-        const s = await invoke('open_project_file', { sourcePath: p });
+        const s = await invoke('open_project_file', { sourcePath: p, inPlace: true });
         await onProjectLoaded(s);
       });
       box.appendChild(btn);
@@ -2876,7 +2917,7 @@ async function showCorrectionPrompt() {
       btn.onclick = () => guarded(async () => {
         $('corrModal').classList.add('hidden');
         pendingCorrectionForLoad = corr;
-        const s = await invoke('open_project_file', { sourcePath: p });
+        const s = await invoke('open_project_file', { sourcePath: p, inPlace: true });
         await onProjectLoaded(s);
       });
       listEl.appendChild(btn);

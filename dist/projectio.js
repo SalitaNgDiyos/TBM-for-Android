@@ -56,17 +56,23 @@ $('btnRecent').onclick = () => guarded(async () => {
   if (!list.length) box.textContent = 'No projects kept on this phone yet.';
   for (const p of list) {
     const file = p.split(/[\\/]/).pop();
-    const current = state.project && state.project.name === file;
+    const dir = p.replace(/[\\/][^\\/]*$/, '');
+    const current = state.project && state.project.path === p;
     const b = document.createElement('button');
     b.className = 'patch-chap' + (current ? ' on' : '');
     b.style.textAlign = 'left';
     b.style.width = '100%';
-    b.textContent = file + (current ? '  (open now)' : '');
+    const l1 = document.createElement('div');
+    l1.textContent = file + (current ? '  (open now)' : '');
+    const l2 = document.createElement('div');
+    l2.className = 'edit-note';
+    l2.textContent = dir;
+    b.append(l1, l2);
     b.onclick = () => guarded(async () => {
       $('recentModal').classList.add('hidden');
       if (current) return;
       await leaveProject();
-      const s = await invoke('open_project_file', { sourcePath: p });
+      const s = await invoke('open_project_file', { sourcePath: p, inPlace: true });
       await onProjectLoaded(s);
     });
     box.appendChild(b);

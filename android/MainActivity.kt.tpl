@@ -3,17 +3,21 @@
 
 package __PKG__
 
+import android.Manifest
 import android.app.Activity
 import android.content.ContentUris
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -34,6 +38,7 @@ class MainActivity : TauriActivity() {
   private val dictRequest = 8413
   private val bibleRequest = 8414
   private val linkRequest = 8415
+  private val storagePermRequest = 8416
   private var pendingDictKind = ""
   private val openDicts = HashMap<String, ParcelFileDescriptor>()
 
@@ -110,9 +115,92 @@ class MainActivity : TauriActivity() {
 
   private fun js(code: String) = runOnUiThread { web?.evaluateJavascript(code, null) }
 
-  // Copies the picked project into the app's cache on a background thread
-  // (a large project never passes through the web view), then hands the path
-  // to the app, which moves it into its projects folder.
+  private fun isAllFilesGranted(): Boolean {
+    return if (Build.VERSION.SDK_INT >= 30) {
+      Environment.isExternalStorageManager()
+    } else if (Build.VERSION.SDK_INT >= 23) {
+      checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    } else {
+      true
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun queryMediaDataPath(contentUri: Uri, selection: String?, selectionArgs: Array<String>?): String? {
+    return try {
+      contentResolver.query(contentUri, arrayOf(MediaStore.MediaColumns.DATA), selection, selectionArgs, null)?.use { c ->
+        if (c.moveToFirst()) {
+          val idx = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+          if (idx >= 0 && !c.isNull(idx)) c.getString(idx) else null
+        } else null
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun resolveLocalProjectFile(uri: Uri): File? {
+    if (!isAllFilesGranted()) return null
+    var candidate: File? = null
+    try {
+      if (uri.scheme.equals("file", ignoreCase = true)) {
+        candidate = uri.path?.let { File(it) }
+      } else if (DocumentsContract.isDocumentUri(this, uri)) {
+        val docId = DocumentsContract.getDocumentId(uri)
+        when (uri.authority) {
+          "com.android.externalstorage.documents" -> {
+            val parts = docId.split(":", limit = 2)
+            val vol = parts[0]
+            val rel = if (parts.size > 1) parts[1] else ""
+            candidate = when {
+              vol.equals("primary", ignoreCase = true) -> {
+                val root = Environment.getExternalStorageDirectory()
+                if (rel.isEmpty()) root else File(root, rel)
+              }
+              vol.equals("home", ignoreCase = true) -> {
+                val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+                if (rel.isEmpty()) docs else File(docs, rel)
+              }
+              else -> if (rel.isEmpty()) File("/storage/$vol") else File("/storage/$vol/$rel")
+            }
+          }
+          "com.android.providers.downloads.documents" -> {
+            if (docId.startsWith("raw:")) {
+              candidate = File(docId.removePrefix("raw:"))
+            } else {
+              val idPart = docId.removePrefix("msf:")
+              if (idPart.toLongOrNull() != null) {
+                val path = queryMediaDataPath(MediaStore.Files.getContentUri("external"), "_id=?", arrayOf(idPart))
+                  ?: if (Build.VERSION.SDK_INT >= 29) {
+                    queryMediaDataPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "_id=?", arrayOf(idPart))
+                  } else null
+                if (!path.isNullOrEmpty()) candidate = File(path)
+              }
+            }
+          }
+          "com.android.providers.media.documents" -> {
+            val parts = docId.split(":", limit = 2)
+            if (parts.size == 2) {
+              val path = queryMediaDataPath(MediaStore.Files.getContentUri("external"), "_id=?", arrayOf(parts[1]))
+              if (!path.isNullOrEmpty()) candidate = File(path)
+            }
+          }
+        }
+      }
+      if (candidate == null) {
+        val dataPath = queryMediaDataPath(uri, null, null)
+        if (!dataPath.isNullOrEmpty()) candidate = File(dataPath)
+      }
+    } catch (_: Exception) {
+      candidate = null
+    }
+    return if (candidate != null && candidate.isFile && candidate.canRead() && candidate.canWrite()) candidate else null
+  }
+
+  // Opens a picked project directly in place when possible (All files access),
+  // otherwise copies it into the app's cache on a background thread and hands
+  // the path to the app, which moves it into its projects folder.
   private fun importPicked(uri: android.net.Uri) {
     Thread {
       try {
@@ -127,6 +215,13 @@ class MainActivity : TauriActivity() {
           js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote("Choose a .tbm or .bib project file (picked: " + name + ")") + ")")
           return@Thread
         }
+        if (!bible) {
+          val localFile = resolveLocalProjectFile(uri)
+          if (localFile != null) {
+            js("window.__tbmPicked && window.__tbmPicked(" + JSONObject.quote(localFile.absolutePath) + "," + JSONObject.quote(localFile.name) + ",true)")
+            return@Thread
+          }
+        }
         val dir = File(cacheDir, "import")
         dir.mkdirs()
         val out = File(dir, name)
@@ -138,7 +233,7 @@ class MainActivity : TauriActivity() {
           js("window.__tbmNotProject && window.__tbmNotProject(" + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ")")
           return@Thread
         }
-        js("window.__tbmPicked && window.__tbmPicked(" + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ")")
+        js("window.__tbmPicked && window.__tbmPicked(" + JSONObject.quote(out.absolutePath) + "," + JSONObject.quote(name) + ",false)")
       } catch (e: Exception) {
         js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "unknown error") + ")")
       }
@@ -345,6 +440,42 @@ class MainActivity : TauriActivity() {
         } catch (e: Exception) {
           js("window.__tbmPickFailed && window.__tbmPickFailed(" + JSONObject.quote(e.message ?: "no file picker") + ")")
         }
+      }
+    }
+
+    @JavascriptInterface
+    fun hasAllFilesAccess(): Boolean = isAllFilesGranted()
+
+    @JavascriptInterface
+    fun requestAllFilesAccess() {
+      runOnUiThread {
+        try {
+          if (Build.VERSION.SDK_INT >= 30) {
+            try {
+              startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+              startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+          } else if (Build.VERSION.SDK_INT >= 23) {
+            requestPermissions(
+              arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
+              storagePermRequest
+            )
+          }
+        } catch (_: Exception) {}
+      }
+    }
+
+    @JavascriptInterface
+    @Suppress("DEPRECATION")
+    fun defaultProjectsDir(): String {
+      if (!isAllFilesGranted()) return ""
+      return try {
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "The Bible Maker")
+        dir.mkdirs()
+        if (dir.isDirectory && dir.canWrite()) dir.absolutePath else ""
+      } catch (_: Exception) {
+        ""
       }
     }
 

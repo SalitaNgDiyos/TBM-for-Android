@@ -2410,6 +2410,8 @@ function pubNames() {
   const ext = state.pubScope === 'OT' ? '.ot' : state.pubScope === 'NT' ? '.nt' : '.ont';
   $('pubTheWordName').textContent = base + ext;
   $('pubUsfmName').textContent = base + '.usfm.zip';
+  $('pubMySwordName').textContent = base + '.bbl.mybible';
+  $('pubESwordName').textContent = base + '.bbli';
 }
 $('pubBase').oninput = pubNames;
 $('btnPublish').onclick = () => guarded(async () => {
@@ -2421,6 +2423,8 @@ $('btnPublish').onclick = () => guarded(async () => {
   $('pubRepo').textContent = (cfg.repo_url ? cfg.repo_url.replace('https://github.com/', '') + (cfg.has_token ? '' : '  (token missing)') : 'not set: fill in Menu \u2192 GitHub and Save Settings');
   $('pubTheWord').checked = cfg.theword;
   $('pubUsfm').checked = cfg.usfm_zip;
+  $('pubMySword').checked = !!cfg.mysword;
+  $('pubESword').checked = !!cfg.esword_bbli;
   $('pubBase').value = cfg.base_filename;
   $('pubTag').value = cfg.release_tag;
   $('pubUpdate').checked = cfg.update_release;
@@ -2447,6 +2451,8 @@ $('btnDoPublish').onclick = async () => {
     const cfg = await invoke('get_publish_settings', { other: !!state.pubOther });
     cfg.theword = $('pubTheWord').checked;
     cfg.usfm_zip = $('pubUsfm').checked;
+    cfg.mysword = $('pubMySword').checked;
+    cfg.esword_bbli = $('pubESword').checked;
     cfg.base_filename = $('pubBase').value;
     cfg.release_tag = $('pubTag').value;
     cfg.update_release = $('pubUpdate').checked;

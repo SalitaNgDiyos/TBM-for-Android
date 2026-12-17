@@ -2079,6 +2079,44 @@ fn set_text_title(state: State<AppState>, slot: String, title: String) -> Result
 }
 
 #[tauri::command(async)]
+fn get_text_properties(state: State<AppState>, slot: String) -> Result<String, String> {
+    let conn = open_conn(&state)?;
+    Ok(texts::get_properties(&conn, texts::Slot::parse(&slot)?))
+}
+
+#[tauri::command(async)]
+fn set_text_properties(state: State<AppState>, slot: String, properties: String) -> Result<ProjectSummary, String> {
+    let conn = open_conn(&state)?;
+    texts::set_properties(&conn, texts::Slot::parse(&slot)?, &properties)?;
+    summary_again(&state, &conn)
+}
+
+#[derive(Serialize)]
+struct ProjectFileInfo {
+    name: String,
+    path: String,
+    folder: String,
+    size_bytes: u64,
+}
+
+#[tauri::command(async)]
+fn project_file_info(state: State<AppState>) -> Result<ProjectFileInfo, String> {
+    let path = current_path(&state)?;
+    let name = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+    let folder = path
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    Ok(ProjectFileInfo {
+        name,
+        path: path.to_string_lossy().to_string(),
+        folder,
+        size_bytes,
+    })
+}
+
+#[tauri::command(async)]
 fn clear_text(app: AppHandle, state: State<AppState>, slot: String) -> Result<ProjectSummary, String> {
     keep_copy(&app, &current_path(&state)?, "before-texts")?;
     let mut conn = open_conn(&state)?;
@@ -2512,6 +2550,9 @@ pub fn run() {
             switch_work_text,
             texts_overview,
             set_text_title,
+            get_text_properties,
+            set_text_properties,
+            project_file_info,
             clear_text,
             import_read,
             stage_import_bytes,

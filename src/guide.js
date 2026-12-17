@@ -66,6 +66,7 @@
     ] },
     { id: 'backup', title: 'Backup and restore', body: [
       'Menu → Backup and restore: type a note if you like and tap Back up now. The phone makes a zip like the PC\'s (the project file and a backup.ini) named like "Project_backup_2026-12-10_1742.tbm.zip" in the app, and offers to save a copy to your phone. Times are UTC.',
+      'Menu → Project file location shows the open project\'s file name, size, full path and folder inside the phone\'s app storage, with Copy path and Save a copy.',
       'The list shows the backups of this project, newest first, with the date, type (Manual, Automatic or Phone copy), note and how many verses are associated. Phone copies are the ones the phone keeps before it replaces text, applies a patch or restores.',
       'Tap a backup to restore it. The open project is replaced by the backup, after a "before-restore" copy of the project as it is now, so nothing is lost. "Other backup file…" restores from a zip that you pick, such as one made on the PC.',
     ], show: { sel: '#btnMenu', text: 'Backup and restore is in the Menu.' } },
@@ -163,6 +164,7 @@
     { id: 'texts', title: 'Texts & books (replace text, add Bible books)', body: [
       'Menu → Texts & books is the PC\'s Texts tab. Choose a text at the top: Source, Work Text (1 / 2), Reference 1 or Reference 2.',
       'Short title: the name shown beside the panel name (for example "Work Text - AMB"). Type it and tap Apply.',
+      'Edit properties… (also the Props button on Source and Work Text cards): view and edit module metadata (short.title, title, description, source, author, publisher, about) in Fields view or full key=value Raw view, synced with the project.',
       'Replace text…: the whole text, or chosen books, chapters or verses. For the whole text, if the text has word links you are asked whether to keep the links of the words that stay the same.',
       'Add Bible books…: adds books the text does not have yet. Books it already has are greyed out. Adding New Testament books to an Old Testament project (or the other way round) makes it a whole-Bible project, after you agree.',
       'Choose the file: a theWord module (.ont, .ot, .nt), USFM files (.usfm, .sfm: pick several at once, one per book) or a .zip of them. In an LXX (Brenton) project, \\v 35a in USFM is Brenton\'s verse 35a.',

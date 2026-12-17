@@ -97,8 +97,7 @@ $('btnAlignSave').onclick = () => guarded(async () => {
   const base = (alignv.file || 'text').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} ._-]/gu, '_');
   const name = `${base}_alignment_${stamp}.txt`;
   const path = await invoke('stage_text_file', { fileName: name, text: alignv.report });
-  if (window.TbmFiles && window.TbmFiles.saveAs) window.TbmFiles.saveAs(path, name);
-  else toast('Saved as ' + name);
+  saveToDevice(path, name, 'Alignment list');
 });
 
 // prev: the result of import_preview. onApply runs when the user accepts.

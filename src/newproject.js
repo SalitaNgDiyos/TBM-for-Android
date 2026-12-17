@@ -103,9 +103,11 @@ $('btnNpCreate').onclick = () => guarded(async () => {
   try {
     await leaveProject();
     toast('Creating the project…', 60000);
+    const folder = window.TbmFiles && window.TbmFiles.defaultProjectsDir ? window.TbmFiles.defaultProjectsDir() : '';
     const s = await invoke('create_project', {
       name: $('npName').value.trim(), scenario: np.scenario, scope: np.scope, tokenizer: Number($('npTok').value),
       versification: np.scope === 'NT' ? 'kjv' : $('npVers').value,
+      folder: folder || null,
     });
     $('newProjModal').classList.add('hidden');
     await onProjectLoaded(s);

@@ -66,7 +66,7 @@
     ] },
     { id: 'backup', title: 'Backup and restore', body: [
       'Menu → Backup and restore: type a note if you like and tap Back up now. The phone makes a zip like the PC\'s (the project file and a backup.ini) named like "Project_backup_2026-12-10_1742.tbm.zip" in the app, and offers to save a copy to your phone. Times are UTC.',
-      'Menu → Project file location shows the open project\'s file name, size, full path and folder inside the phone\'s app storage, with Copy path and Save a copy.',
+      'Menu → Project file location shows the open project\'s file name, size, full path and folder, with Copy path and Save a copy. When "All files access" is allowed on Android, projects picked from device storage open and save directly in place instead of copying to app storage.',
       'The list shows the backups of this project, newest first, with the date, type (Manual, Automatic or Phone copy), note and how many verses are associated. Phone copies are the ones the phone keeps before it replaces text, applies a patch or restores.',
       'Tap a backup to restore it. The open project is replaced by the backup, after a "before-restore" copy of the project as it is now, so nothing is lost. "Other backup file…" restores from a zip that you pick, such as one made on the PC.',
     ], show: { sel: '#btnMenu', text: 'Backup and restore is in the Menu.' } },

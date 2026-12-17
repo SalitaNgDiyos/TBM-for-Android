@@ -149,6 +149,40 @@ fn token_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("github_token"))
 }
 
+fn recent_projects_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("recent_projects.json"))
+}
+
+fn read_recent_paths(app: &AppHandle) -> Vec<String> {
+    let p = match recent_projects_file(app) {
+        Ok(p) => p,
+        Err(_) => return Vec::new(),
+    };
+    fs::read_to_string(p)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn record_recent_path(app: &AppHandle, path: &Path) {
+    let path_str = path.to_string_lossy().to_string();
+    if path_str.is_empty() {
+        return;
+    }
+    let Ok(f) = recent_projects_file(app) else {
+        return;
+    };
+    let mut list = read_recent_paths(app);
+    list.retain(|x| x != &path_str);
+    list.insert(0, path_str);
+    list.truncate(30);
+    if let Ok(json) = serde_json::to_string(&list) {
+        let _ = fs::write(f, json);
+    }
+}
+
 fn read_token(app: &AppHandle) -> String {
     token_file(app)
         .ok()
@@ -258,7 +292,7 @@ fn keep_copy(app: &AppHandle, dest: &Path, tag: &str) -> Result<String, String> 
     Ok(name)
 }
 
-fn activate(state: &State<AppState>, dest: &Path, name: &str, backup: String) -> Result<ProjectSummary, String> {
+fn activate(app: &AppHandle, state: &State<AppState>, dest: &Path, name: &str, backup: String) -> Result<ProjectSummary, String> {
     let conn = Connection::open(dest).map_err(|e| e.to_string())?;
     let mut summary = build_project_summary(&conn, dest, name)
         .map_err(|e| format!("This file is not a The Bible Maker / iBiblia project: {}", e))?;
@@ -270,6 +304,7 @@ fn activate(state: &State<AppState>, dest: &Path, name: &str, backup: String) ->
     }
     *state.db_path.lock().map_err(|_| "lock poisoned".to_string())? = Some(dest.to_path_buf());
     *state.project_name.lock().map_err(|_| "lock poisoned".to_string())? = name.to_string();
+    record_recent_path(app, dest);
     Ok(summary)
 }
 
@@ -685,9 +720,9 @@ fn clean_panel_order(raw: &str) -> Option<String> {
     Some(parts.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(","))
 }
 
-/// Opens a project file. Files picked from the phone are copied into the app's
-/// own projects folder first (a 70 MB project is copied file to file, never
-/// through memory).
+/// Opens a project file. When `in_place` is true (or opening a known path directly),
+/// works directly on `source_path`; otherwise copies the picked cache file into the
+/// app's own projects folder first.
 #[tauri::command(async)]
 fn open_project_file(
     app: AppHandle,
@@ -695,6 +730,7 @@ fn open_project_file(
     source_path: String,
     display_name: Option<String>,
     remove_source: Option<bool>,
+    in_place: Option<bool>,
 ) -> Result<ProjectSummary, String> {
     let src = PathBuf::from(&source_path);
     if !src.is_file() {
@@ -707,6 +743,9 @@ fn open_project_file(
         .and_then(|s| s.to_str())
         .unwrap_or("project.tbm")
         .to_string();
+    if in_place.unwrap_or(false) || !remove_source.unwrap_or(false) {
+        return activate(&app, &state, &src, &file_name, String::new());
+    }
     let dest = app_dir(&app, "projects")?.join(&file_name);
     let mut backup = String::new();
     if src != dest {
@@ -718,7 +757,7 @@ fn open_project_file(
             let _ = fs::remove_file(&src);
         }
     }
-    activate(&state, &dest, &file_name, backup)
+    activate(&app, &state, &dest, &file_name, backup)
 }
 
 /// Fallback for small files when the Android picker is not available.
@@ -743,25 +782,36 @@ fn import_project_bytes(
         backup = keep_phone_copy(&app, &dest)?;
     }
     fs::write(&dest, &raw).map_err(|e| format!("Failed to save project: {}", e))?;
-    activate(&state, &dest, &clean_name, backup)
+    activate(&app, &state, &dest, &clean_name, backup)
 }
 
 #[tauri::command(async)]
 fn list_recent_projects(app: AppHandle) -> Result<Vec<String>, String> {
-    let dir = app_dir(&app, "projects")?;
     let mut out = Vec::new();
+    for p in read_recent_paths(&app) {
+        if Path::new(&p).is_file() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    let dir = app_dir(&app, "projects")?;
+    let mut app_files = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         let p = entry.path();
         if p.is_file() {
             if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
                 let low = name.to_lowercase();
                 if low.ends_with(".tbm") || low.ends_with(".bib") {
-                    out.push(p.to_string_lossy().to_string());
+                    app_files.push(p.to_string_lossy().to_string());
                 }
             }
         }
     }
-    out.sort_by_key(|p| std::cmp::Reverse(fs::metadata(p).and_then(|m| m.modified()).ok()));
+    app_files.sort_by_key(|p| std::cmp::Reverse(fs::metadata(p).and_then(|m| m.modified()).ok()));
+    for p in app_files {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
     Ok(out)
 }
 
@@ -2097,10 +2147,11 @@ struct ProjectFileInfo {
     path: String,
     folder: String,
     size_bytes: u64,
+    in_app_storage: bool,
 }
 
 #[tauri::command(async)]
-fn project_file_info(state: State<AppState>) -> Result<ProjectFileInfo, String> {
+fn project_file_info(app: AppHandle, state: State<AppState>) -> Result<ProjectFileInfo, String> {
     let path = current_path(&state)?;
     let name = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
     let folder = path
@@ -2108,11 +2159,15 @@ fn project_file_info(state: State<AppState>) -> Result<ProjectFileInfo, String> 
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
     let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let in_app_storage = app_dir(&app, "projects")
+        .map(|d| path.starts_with(&d))
+        .unwrap_or(false);
     Ok(ProjectFileInfo {
         name,
         path: path.to_string_lossy().to_string(),
         folder,
         size_bytes,
+        in_app_storage,
     })
 }
 
@@ -2294,7 +2349,7 @@ fn backup_restore(app: AppHandle, state: State<AppState>, path: String) -> Resul
     if let Err(e) = fs::rename(&staging, &current).or_else(|_| fs::copy(&staging, &current).map(|_| ()).and_then(|_| fs::remove_file(&staging))) {
         return Err(format!("Could not put the backup in place: {} (your project was not changed).", e));
     }
-    activate(&state, &current, &name, kept)
+    activate(&app, &state, &current, &name, kept)
 }
 
 // ---- Create a new project (desktop New project wizard) ----
@@ -2310,6 +2365,7 @@ fn create_project(
     scope: String,
     tokenizer: i32,
     versification: Option<String>,
+    folder: Option<String>,
 ) -> Result<ProjectSummary, String> {
     if name.trim().is_empty() {
         return Err("Please choose a name for your project".into());
@@ -2318,9 +2374,17 @@ fn create_project(
     if file.is_empty() {
         return Err("The project name needs some letters or digits for the file name.".into());
     }
-    let dest = app_dir(&app, "projects")?.join(&file);
+    let target_dir = match folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(dir) => {
+            let p = PathBuf::from(dir);
+            fs::create_dir_all(&p).map_err(|e| e.to_string())?;
+            p
+        }
+        None => app_dir(&app, "projects")?,
+    };
+    let dest = target_dir.join(&file);
     newproj::create_database(&dest, &name, &scenario, &scope, tokenizer, versification.as_deref().unwrap_or("kjv"))?;
-    activate(&state, &dest, &file, String::new())
+    activate(&app, &state, &dest, &file, String::new())
 }
 
 // ---- Maintenance (desktop File -> Maintenance) ----

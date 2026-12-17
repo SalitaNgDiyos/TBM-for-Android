@@ -44,6 +44,9 @@ jobs:
           MF=src-tauri/gen/android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.INTERNET' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET" />\n    <application#' "$MF"
           grep -q 'REQUEST_INSTALL_PACKAGES' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application#' "$MF"
+          grep -q 'MANAGE_EXTERNAL_STORAGE' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n    <application#' "$MF"
+          grep -q 'READ_EXTERNAL_STORAGE' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n    <application#' "$MF"
+          grep -q 'WRITE_EXTERNAL_STORAGE' "$MF" || sed -i 's#<application#<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n    <application#' "$MF"
           grep -q 'TbmUpdateProvider' "$MF" || sed -i 's#</application>#    <provider android:name=".TbmUpdateProvider" android:authorities="org.salitangdiyos.tbm.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/tbm_update_paths" /></provider>\n    </application>#' "$MF"
           mkdir -p "$RES/xml"
           cp android/tbm_update_paths.xml "$RES/xml/tbm_update_paths.xml"

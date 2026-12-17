@@ -8,6 +8,7 @@
 use crate::tbm::*;
 use rusqlite::Connection;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::OnceLock;
 
 // ---------------------------------------------------------------- tokenizer
@@ -1562,6 +1563,373 @@ pub fn usfm_zip_bytes(b: &Built, base: &str, books: &[i32]) -> Result<Vec<u8>, S
     usfm_zip(&files, prop_value(&b.props, "about").trim())
 }
 
+// ------------------------------------------------ MySword & e-Sword 11+ (.bbli)
+
+fn parse_props(props: &str) -> HashMap<String, String> {
+    let normalized = props.replace("\r\n", "\n").replace('\r', "\n");
+    let raw_lines: Vec<&str> = normalized.split('\n').collect();
+    let mut joined: Vec<String> = Vec::with_capacity(raw_lines.len());
+    let mut i = 0;
+    while i < raw_lines.len() {
+        let mut cur = raw_lines[i].to_string();
+        while cur.ends_with('\\') && i + 1 < raw_lines.len() {
+            cur.pop();
+            cur.push_str("\r\n");
+            i += 1;
+            cur.push_str(raw_lines[i]);
+        }
+        joined.push(cur);
+        i += 1;
+    }
+    let mut map = HashMap::new();
+    for line in joined {
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim().to_ascii_lowercase();
+            if !key.is_empty() {
+                map.insert(key, v.trim().to_string());
+            }
+        }
+    }
+    map
+}
+
+fn prop_or(map: &HashMap<String, String>, key: &str, fallback: &str) -> String {
+    map.get(key)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
+fn collect_kjv_and_apoc(b: &Built) -> (Vec<(i32, i32, i32, String)>, bool, bool, bool) {
+    let slots = kjv_slots(&b.scope);
+    let count = b.lines.len().min(slots.len());
+    let mut verses = Vec::with_capacity(count + b.apoc_lines.len());
+    for i in 0..count {
+        let (bk, ch, vs) = slots[i];
+        verses.push((bk, ch, vs, b.lines[i].clone()));
+    }
+    let mut has_apoc = false;
+    for (line, ref_id) in b.apoc_lines.iter().zip(b.apoc_refs.iter()) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some((bk, ch, vs)) = parse_ref(ref_id) {
+            verses.push((bk, ch, vs, line.clone()));
+            has_apoc = true;
+        }
+    }
+    let has_ot = matches!(b.scope.as_str(), "OT" | "ONT") || has_apoc;
+    let has_nt = matches!(b.scope.as_str(), "NT" | "ONT");
+    (verses, has_ot, has_nt, has_apoc)
+}
+
+fn escape_esword_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\r' | '\n' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn replace_par_with_br(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 4 <= bytes.len() && bytes[i..i + 4].eq_ignore_ascii_case(b"\\par") {
+            out.push_str("<br/>");
+            i += 4;
+        } else {
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+/// Converts a tagged theWord ONT verse line to e-Sword 11+ HTML (.bbli),
+/// matching desktop TESwordModule.ConvertONTToESwordHTML in esword_usfm.pas.
+pub fn convert_ont_to_esword_html(ont: &str) -> String {
+    let trimmed = ont.strip_prefix('\u{feff}').unwrap_or(ont);
+    if trimmed.trim().is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    let mut plain_run = String::new();
+    let mut rest = trimmed;
+    while !rest.is_empty() {
+        let Some(lt) = rest.find('<') else {
+            plain_run.push_str(rest);
+            break;
+        };
+        if lt > 0 {
+            plain_run.push_str(&rest[..lt]);
+        }
+        if !plain_run.is_empty() {
+            out.push_str(&escape_esword_html(&plain_run));
+            plain_run.clear();
+        }
+        let after_lt = &rest[lt + 1..];
+        let Some(gt) = after_lt.find('>') else {
+            out.push_str(&escape_esword_html(&rest[lt..]));
+            break;
+        };
+        let raw = &after_lt[..gt];
+        let tag_upper = raw.trim().to_ascii_uppercase();
+        let rb = raw.as_bytes();
+        if rb.len() >= 3
+            && rb[0].eq_ignore_ascii_case(&b'W')
+            && (rb[1].eq_ignore_ascii_case(&b'G') || rb[1].eq_ignore_ascii_case(&b'H'))
+            && rb[2].is_ascii_digit()
+        {
+            out.push_str("<num>");
+            out.push((rb[1] as char).to_ascii_uppercase());
+            out.push_str(&raw[2..]);
+            out.push_str("</num>");
+        } else if rb.len() > 2 && rb[..2].eq_ignore_ascii_case(b"WT") {
+            let morph = clean_morph(&raw[2..]);
+            if !morph.is_empty() {
+                out.push_str("<tvm>");
+                out.push_str(&escape_esword_html(&morph));
+                out.push_str("</tvm>");
+            }
+        } else if raw == "FI" || tag_upper == "I" {
+            out.push_str("<i>");
+        } else if raw == "Fi" || tag_upper == "/I" {
+            out.push_str("</i>");
+        } else if raw == "FR" {
+            out.push_str("<red>");
+        } else if raw == "Fr" {
+            out.push_str("</red>");
+        } else if raw == "FO" || tag_upper == "B" {
+            out.push_str("<b>");
+        } else if raw == "Fo" || tag_upper == "/B" {
+            out.push_str("</b>");
+        } else if raw == "FU" || tag_upper == "U" {
+            out.push_str("<u>");
+        } else if raw == "Fu" || tag_upper == "/U" {
+            out.push_str("</u>");
+        } else if raw.starts_with("TS") {
+            out.push_str("<h3>");
+        } else if raw == "Ts" {
+            out.push_str("</h3>");
+        } else if raw == "RF" || raw.starts_with("RF ") || is_rf_open(&format!("<{}>", raw)) {
+            out.push_str(" <span class=\"note\">[Note: ");
+        } else if raw == "Rf" || is_rf_close(&format!("<{}>", raw)) {
+            out.push_str("]</span>");
+        } else if matches!(tag_upper.as_str(), "CM" | "CI" | "CL" | "BR" | "BR/") {
+            out.push_str("<br/>");
+        }
+        rest = &after_lt[gt + 1..];
+    }
+    if !plain_run.is_empty() {
+        out.push_str(&escape_esword_html(&plain_run));
+    }
+    out.trim().to_string()
+}
+
+fn with_temp_sqlite<F>(tmp_dir: &Path, filename: &str, build: F) -> Result<Vec<u8>, String>
+where
+    F: FnOnce(&mut Connection) -> Result<(), String>,
+{
+    std::fs::create_dir_all(tmp_dir).map_err(|e| e.to_string())?;
+    let path = tmp_dir.join(filename);
+    let _ = std::fs::remove_file(&path);
+    let res = (|| -> Result<(), String> {
+        let mut conn = Connection::open(&path).map_err(|e| e.to_string())?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY;",
+        )
+        .map_err(|e| e.to_string())?;
+        build(&mut conn)
+    })();
+    let bytes = match res {
+        Ok(()) => std::fs::read(&path).map_err(|e| e.to_string()),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_file(&path);
+    bytes
+}
+
+/// Builds a MySword module (.bbl.mybible) matching desktop TMySwordModule.
+pub fn mysword_bytes(b: &Built, base: &str, tmp_dir: &Path) -> Result<Vec<u8>, String> {
+    let fname = format!("publish-mysword-{}.bbl.mybible", std::process::id());
+    with_temp_sqlite(tmp_dir, &fname, |conn| {
+        conn.execute_batch(
+            "CREATE TABLE \"Bible\" (\"Book\" INT,\"Chapter\" INT,\"Verse\" INT,\"Scripture\" TEXT);
+             CREATE UNIQUE INDEX \"bible_key\" ON \"Bible\" (\"Book\" ASC, \"Chapter\" ASC, \"Verse\" ASC);
+             CREATE TABLE \"Details\" (\"Title\" NVARCHAR(255), \"Description\" TEXT, \"Abbreviation\" NVARCHAR(50), \"Comments\" TEXT, \"Version\" TEXT, \"VersionDate\" DATETIME, \"PublishDate\" DATETIME, \"Publisher\" TEXT, \"Author\" TEXT, \"Creator\" TEXT, \"Source\" TEXT, \"EditorialComments\" TEXT, \"Language\" NVARCHAR(3), \"RightToLeft\" BOOL, \"OT\" BOOL, \"NT\" BOOL, \"Strong\" BOOL, \"VerseRules\" TEXT);",
+        )
+        .map_err(|e| e.to_string())?;
+
+        let (mut verses, has_ot, has_nt, _) = collect_kjv_and_apoc(b);
+        let mut has_strongs = false;
+        for (_, _, _, line) in &mut verses {
+            let cleaned = prune_empty_pairs(line).replace("<RX ", "<RX");
+            if cleaned.contains("<WG") || cleaned.contains("<WH") {
+                has_strongs = true;
+            }
+            *line = cleaned;
+        }
+
+        let props = parse_props(&b.props);
+        let title = prop_or(&props, "title", "");
+        let mut desc = prop_or(&props, "description", &title);
+        if desc.trim().is_empty() {
+            desc = base.to_string();
+        }
+        let id_fallback = prop_or(&props, "id", "").replace(' ', "_");
+        let mut abbr = prop_or(&props, "short.title", &id_fallback);
+        if abbr.trim().is_empty() {
+            abbr = base.to_string();
+        }
+        let comments = prop_or(&props, "about", "");
+        let version = format!(
+            "{}.{}",
+            prop_or(&props, "version.major", "0"),
+            prop_or(&props, "version.minor", "0")
+        );
+        let version_date = prop_or(&props, "version.date", "");
+        let publish_date = prop_or(&props, "publish.date", "");
+        let publisher = prop_or(&props, "publisher", "");
+        let author = prop_or(&props, "author", "The Bible Maker");
+        let creator = prop_or(&props, "creator", "The Bible Maker");
+        let source = prop_or(&props, "source", "The Bible Maker");
+        let language = prop_or(&props, "lang", "");
+        let rtl = (b.rtl
+            || matches!(
+                prop_or(&props, "r2l", "").to_ascii_lowercase().as_str(),
+                "1" | "true"
+            )) as i32;
+
+        conn.execute(
+            "INSERT INTO Details (title, description, abbreviation, comments, ot, nt, strong, version, versiondate, publishdate, publisher, author, creator, source, language, righttoleft) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            rusqlite::params![
+                title,
+                desc,
+                abbr,
+                comments,
+                has_ot as i32,
+                has_nt as i32,
+                has_strongs as i32,
+                version,
+                version_date,
+                publish_date,
+                publisher,
+                author,
+                creator,
+                source,
+                language,
+                rtl,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare("INSERT OR REPLACE INTO Bible (Book, Chapter, Verse, Scripture) VALUES (?1, ?2, ?3, ?4)")
+                .map_err(|e| e.to_string())?;
+            for (bk, ch, vs, line) in &verses {
+                stmt.execute(rusqlite::params![bk, ch, vs, line])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())
+    })
+}
+
+/// Builds an e-Sword 11+ HTML Bible module (.bbli) matching desktop TESwordModule.
+pub fn esword_bbli_bytes(b: &Built, base: &str, tmp_dir: &Path) -> Result<Vec<u8>, String> {
+    let fname = format!("publish-esword-{}.bbli", std::process::id());
+    with_temp_sqlite(tmp_dir, &fname, |conn| {
+        conn.execute_batch(
+            "CREATE TABLE Details (Description NVARCHAR(250), Abbreviation NVARCHAR(50), Information TEXT, Version INT, Font NVARCHAR(50), RightToLeft BOOL, OT BOOL, NT BOOL, Apocrypha BOOL, Strong BOOL);
+             CREATE TABLE Bible (Book INT, Chapter INT, Verse INT, Scripture TEXT);
+             CREATE INDEX BookChapterVerseIndex ON Bible (Book, Chapter, Verse);",
+        )
+        .map_err(|e| e.to_string())?;
+
+        let (verses, has_ot, has_nt, has_apoc) = collect_kjv_and_apoc(b);
+        let mut has_strongs = false;
+        let mut converted = Vec::with_capacity(verses.len());
+        for (bk, ch, vs, line) in &verses {
+            if line.contains("<WG") || line.contains("<WH") {
+                has_strongs = true;
+            }
+            converted.push((*bk, *ch, *vs, convert_ont_to_esword_html(line)));
+        }
+
+        let props = parse_props(&b.props);
+        let raw_title = prop_or(&props, "title", "");
+        let raw_desc = prop_or(&props, "description", &raw_title);
+        let desc = if raw_desc.is_empty() {
+            base.to_string()
+        } else {
+            raw_desc
+        };
+        let id_fallback = prop_or(&props, "id", "");
+        let mut abbr = prop_or(&props, "short.title", &id_fallback);
+        if abbr.is_empty() {
+            abbr = base.chars().take(15).collect();
+        }
+        let about = prop_or(&props, "about", "");
+        let raw_info = if !raw_title.is_empty() && !about.is_empty() {
+            format!("{} - {}", raw_title, about)
+        } else if !about.is_empty() {
+            about
+        } else if !raw_title.is_empty() {
+            raw_title
+        } else {
+            desc.clone()
+        };
+        let info = replace_par_with_br(&raw_info);
+        let font = prop_or(&props, "font", "DEFAULT");
+        let rtl = (b.rtl
+            || matches!(
+                prop_or(&props, "r2l", "").to_ascii_lowercase().as_str(),
+                "1" | "true"
+            )) as i32;
+
+        conn.execute(
+            "INSERT INTO Details (Description, Abbreviation, Information, Version, Font, RightToLeft, OT, NT, Apocrypha, Strong) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![
+                desc,
+                abbr,
+                info,
+                4i32,
+                font,
+                rtl,
+                has_ot as i32,
+                has_nt as i32,
+                has_apoc as i32,
+                has_strongs as i32,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare("INSERT INTO Bible (Book, Chapter, Verse, Scripture) VALUES (?1, ?2, ?3, ?4)")
+                .map_err(|e| e.to_string())?;
+            for (bk, ch, vs, html) in &converted {
+                stmt.execute(rusqlite::params![bk, ch, vs, html])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())
+    })
+}
+
 // ----------------------------------------------------------- GitHub release
 
 fn gh_err(e: ureq::Error) -> String {
@@ -1737,6 +2105,80 @@ mod tests {
     fn r2l_property() {
         assert_eq!(normalize_r2l("description=S\nR2L=1\nfont=E\n", false), "description=S\r\nfont=E");
         assert_eq!(normalize_r2l("", true), "r2l=1");
+    }
+
+    #[test]
+    fn esword_html_tags() {
+        let html = convert_ont_to_esword_html(
+            "\u{feff}<CM><wt>Ang<WG976><WTN-NSF l=\"βίβλος\"> <FI>ay<Fi> & <FR>buhay<Fr><RF q=*>note<Rf>",
+        );
+        assert_eq!(
+            html,
+            "<br/>Ang<num>G976</num><tvm>N-NSF</tvm> <i>ay</i> &amp; <red>buhay</red> <span class=\"note\">[Note: note]</span>"
+        );
+    }
+
+    fn sample_built_nt() -> Built {
+        let count = kjv_slots("NT").len();
+        let mut lines = vec![String::new(); count];
+        lines[0] = "<wt>Ang<WG976><WTN-NSF l=\"βίβλος\"> <FI><Fi>salita<RX 1.2.3>".to_string();
+        Built {
+            lines,
+            apoc_lines: vec!["<wt>Karunungan<WG4678>".to_string()],
+            apoc_refs: vec!["70,1,1".to_string()],
+            scope: "NT".to_string(),
+            warnings: vec![],
+            props: "title=Test Bible\ndescription=Test Description\nshort.title=TB\nversion.major=1\nversion.minor=2\nabout=Line 1\\par Line 2\nlang=tgl".to_string(),
+            rtl: false,
+            versification: "KJV".to_string(),
+            rows: vec![],
+        }
+    }
+
+    #[test]
+    fn mysword_sqlite_builds_details_and_verses() {
+        let built = sample_built_nt();
+        let bytes = mysword_bytes(&built, "TestBase", &std::env::temp_dir()).unwrap();
+        let check = std::env::temp_dir().join(format!("chk-ms-{}.bbl.mybible", std::process::id()));
+        std::fs::write(&check, &bytes).unwrap();
+        let conn = Connection::open(&check).unwrap();
+        let (desc, abbr, ver, ot, nt, strong): (String, String, String, i32, i32, i32) = conn
+            .query_row("SELECT Description, Abbreviation, Version, OT, NT, Strong FROM Details LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            })
+            .unwrap();
+        assert_eq!((desc.as_str(), abbr.as_str(), ver.as_str(), ot, nt, strong), ("Test Description", "TB", "1.2", 1, 1, 1));
+        let sc: String = conn
+            .query_row("SELECT Scripture FROM Bible WHERE Book=40 AND Chapter=1 AND Verse=1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sc, "<wt>Ang<WG976><WTN-NSF l=\"βίβλος\"> salita<RX1.2.3>");
+        let ap: String = conn
+            .query_row("SELECT Scripture FROM Bible WHERE Book=70 AND Chapter=1 AND Verse=1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ap, "<wt>Karunungan<WG4678>");
+        drop(conn);
+        let _ = std::fs::remove_file(&check);
+    }
+
+    #[test]
+    fn esword_bbli_sqlite_builds_details_and_verses() {
+        let built = sample_built_nt();
+        let bytes = esword_bbli_bytes(&built, "TestBase", &std::env::temp_dir()).unwrap();
+        let check = std::env::temp_dir().join(format!("chk-es-{}.bbli", std::process::id()));
+        std::fs::write(&check, &bytes).unwrap();
+        let conn = Connection::open(&check).unwrap();
+        let (desc, abbr, info, ver, ot, nt, apoc, strong): (String, String, String, i32, i32, i32, i32, i32) = conn
+            .query_row("SELECT Description, Abbreviation, Information, Version, OT, NT, Apocrypha, Strong FROM Details LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+            })
+            .unwrap();
+        assert_eq!((desc.as_str(), abbr.as_str(), info.as_str(), ver, ot, nt, apoc, strong), ("Test Description", "TB", "Test Bible - Line 1<br/> Line 2", 4, 1, 1, 1, 1));
+        let sc: String = conn
+            .query_row("SELECT Scripture FROM Bible WHERE Book=40 AND Chapter=1 AND Verse=1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sc, "Ang<num>G976</num><tvm>N-NSF</tvm> salita");
+        drop(conn);
+        let _ = std::fs::remove_file(&check);
     }
 }
 

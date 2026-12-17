@@ -797,7 +797,7 @@ pub fn destination_slot_key_pairs() -> Vec<(String, String)> {
     .iter()
     .map(|(a, b)| (a.to_string(), b.to_string()))
     .collect();
-    const PER_SLOT: [&str; 30] = [
+    const PER_SLOT: [&str; 31] = [
         "opcoes.exportar.comentarios",
         "opcoes.exportar.morfologia",
         "opcoes.exportar.na.como.italicos",
@@ -809,6 +809,7 @@ pub fn destination_slot_key_pairs() -> Vec<(String, String)> {
         "github.base_filename",
         "github.fmt.theword",
         "github.fmt.usfm_zip",
+        "github.fmt.mysword",
         "github.fmt.esword_bbli",
         "github.sync_readme_about",
         "github.update_release",

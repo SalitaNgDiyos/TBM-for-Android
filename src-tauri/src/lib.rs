@@ -1644,12 +1644,20 @@ struct PublishSettings {
     has_token: bool,
     theword: bool,
     usfm_zip: bool,
+    #[serde(default)]
+    mysword: bool,
+    #[serde(default)]
+    esword_bbli: bool,
     release_tag: String,
     update_release: bool,
     base_filename: String,
     scope: String,
     theword_name: String,
     usfm_name: String,
+    #[serde(default)]
+    mysword_name: String,
+    #[serde(default)]
+    esword_bbli_name: String,
 }
 
 fn clean_base_name(raw: &str) -> String {
@@ -1680,10 +1688,14 @@ fn read_publish_settings(app: &AppHandle, state: &State<AppState>, conn: &Connec
         has_token: !read_token(app).is_empty(),
         theword: publish_flag(conn, &k("github.fmt.theword"), true),
         usfm_zip: publish_flag(conn, &k("github.fmt.usfm_zip"), true),
+        mysword: publish_flag(conn, &k("github.fmt.mysword"), true),
+        esword_bbli: publish_flag(conn, &k("github.fmt.esword_bbli"), true),
         release_tag: read_info(conn, &k("github.release_tag")).trim().to_string(),
         update_release: publish_flag(conn, &k("github.update_release"), true),
         theword_name: format!("{}{}", base, ext),
         usfm_name: format!("{}.usfm.zip", base),
+        mysword_name: format!("{}.bbl.mybible", base),
+        esword_bbli_name: format!("{}.bbli", base),
         base_filename: base,
         scope,
     }
@@ -1728,7 +1740,7 @@ fn publish_on(app: &AppHandle, conn: &Connection, settings: PublishSettings, not
     if token.is_empty() {
         return Err("Set the GitHub repository and token in Menu \u{2192} GitHub first.".to_string());
     }
-    if !settings.theword && !settings.usfm_zip {
+    if !settings.theword && !settings.usfm_zip && !settings.mysword && !settings.esword_bbli {
         return Err("Choose at least one file to publish.".to_string());
     }
     if !settings.update_release {
@@ -1737,6 +1749,8 @@ fn publish_on(app: &AppHandle, conn: &Connection, settings: PublishSettings, not
     // remember the choices in the project, in the desktop's own keys
     write_info(&conn, "github.fmt.theword", if settings.theword { "1" } else { "0" })?;
     write_info(&conn, "github.fmt.usfm_zip", if settings.usfm_zip { "1" } else { "0" })?;
+    write_info(&conn, "github.fmt.mysword", if settings.mysword { "1" } else { "0" })?;
+    write_info(&conn, "github.fmt.esword_bbli", if settings.esword_bbli { "1" } else { "0" })?;
     write_info(&conn, "github.update_release", "1")?;
     write_info(&conn, "github.release_tag", settings.release_tag.trim())?;
     let base = clean_base_name(settings.base_filename.trim());
@@ -1752,6 +1766,23 @@ fn publish_on(app: &AppHandle, conn: &Connection, settings: PublishSettings, not
     if settings.usfm_zip {
         progress("Building the USFM zip\u{2026}");
         files.push((format!("{}.usfm.zip", base), publish::usfm_zip_bytes(&built, &base, &[])?));
+    }
+    if settings.mysword || settings.esword_bbli {
+        let pub_dir = app_dir(app, "publish")?;
+        if settings.mysword {
+            progress("Building the MySword module\u{2026}");
+            files.push((
+                format!("{}.bbl.mybible", base),
+                publish::mysword_bytes(&built, &base, &pub_dir)?,
+            ));
+        }
+        if settings.esword_bbli {
+            progress("Building the e-Sword module\u{2026}");
+            files.push((
+                format!("{}.bbli", base),
+                publish::esword_bbli_bytes(&built, &base, &pub_dir)?,
+            ));
+        }
     }
     let auth = format!("Bearer {}", token);
     let rel = publish::create_or_load_release(

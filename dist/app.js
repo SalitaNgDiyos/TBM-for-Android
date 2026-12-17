@@ -2425,6 +2425,7 @@ $('btnPublish').onclick = () => guarded(async () => {
   $('pubUsfm').checked = cfg.usfm_zip;
   $('pubMySword').checked = !!cfg.mysword;
   $('pubESword').checked = !!cfg.esword_bbli;
+  $('pubSyncReadme').checked = cfg.sync_readme_about !== false;
   $('pubBase').value = cfg.base_filename;
   $('pubTag').value = cfg.release_tag;
   $('pubUpdate').checked = cfg.update_release;
@@ -2453,6 +2454,7 @@ $('btnDoPublish').onclick = async () => {
     cfg.usfm_zip = $('pubUsfm').checked;
     cfg.mysword = $('pubMySword').checked;
     cfg.esword_bbli = $('pubESword').checked;
+    cfg.sync_readme_about = $('pubSyncReadme').checked;
     cfg.base_filename = $('pubBase').value;
     cfg.release_tag = $('pubTag').value;
     cfg.update_release = $('pubUpdate').checked;

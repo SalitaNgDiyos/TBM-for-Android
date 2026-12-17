@@ -174,7 +174,7 @@
     { id: 'publish', title: 'Publish to GitHub (theWord, USFM, MySword, e-Sword)', body: [
       'Menu → Publish to GitHub… does what Project → Publish to GitHub does on the PC: it builds the whole project as tagged text in KJV verse order and puts the files on a GitHub release.',
       'It uses the repository and token you saved under Menu → GitHub settings.',
-      'Tick the files you want: the theWord module (.ot / .nt / .ont), USFM zip (.usfm.zip), MySword module (.bbl.mybible) and e-Sword 11+ module (.bbli). The names follow the "File name" box, as on the PC.',
+      'Tick the files you want: the theWord module (.ot / .nt / .ont), USFM zip (.usfm.zip), MySword module (.bbl.mybible) and e-Sword 11+ module (.bbli). With Sync About page ticked, your GitHub README.md is copied into each module\'s About page first (theWord gets RTF, e-Sword/MySword/USFM get UTF-8 HTML). The names follow the "File name" box, as on the PC.',
       'Release tag: leave it empty to use the latest release, or type a tag. With Update release on, files of the same name on the release are replaced, so the PC and the phone fill the same release.',
       'Publishing builds about 30,000 verses and uploads the files, so give it a minute and keep the app open. The log under the button shows each step.',
     ], show: { sel: '#btnMenu', text: 'Open the Menu, then tap Publish to GitHub (under Project). The repository is set in GitHub settings.' } },

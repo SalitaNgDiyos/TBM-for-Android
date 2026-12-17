@@ -1648,6 +1648,8 @@ struct PublishSettings {
     mysword: bool,
     #[serde(default)]
     esword_bbli: bool,
+    #[serde(default)]
+    sync_readme_about: bool,
     release_tag: String,
     update_release: bool,
     base_filename: String,
@@ -1690,6 +1692,7 @@ fn read_publish_settings(app: &AppHandle, state: &State<AppState>, conn: &Connec
         usfm_zip: publish_flag(conn, &k("github.fmt.usfm_zip"), true),
         mysword: publish_flag(conn, &k("github.fmt.mysword"), true),
         esword_bbli: publish_flag(conn, &k("github.fmt.esword_bbli"), true),
+        sync_readme_about: publish_flag(conn, &k("github.sync_readme_about"), true),
         release_tag: read_info(conn, &k("github.release_tag")).trim().to_string(),
         update_release: publish_flag(conn, &k("github.update_release"), true),
         theword_name: format!("{}{}", base, ext),
@@ -1751,10 +1754,23 @@ fn publish_on(app: &AppHandle, conn: &Connection, settings: PublishSettings, not
     write_info(&conn, "github.fmt.usfm_zip", if settings.usfm_zip { "1" } else { "0" })?;
     write_info(&conn, "github.fmt.mysword", if settings.mysword { "1" } else { "0" })?;
     write_info(&conn, "github.fmt.esword_bbli", if settings.esword_bbli { "1" } else { "0" })?;
+    write_info(&conn, "github.sync_readme_about", if settings.sync_readme_about { "1" } else { "0" })?;
     write_info(&conn, "github.update_release", "1")?;
     write_info(&conn, "github.release_tag", settings.release_tag.trim())?;
     let base = clean_base_name(settings.base_filename.trim());
     write_info(&conn, "github.base_filename", &base)?;
+
+    let auth = format!("Bearer {}", token);
+    if settings.sync_readme_about {
+        progress("Syncing About page from GitHub README.md\u{2026}");
+        if let Ok(raw_readme) = publish::fetch_repo_readme(&auth, &owner, &repo) {
+            let about_html = publish::normalize_readme_to_about_html(&raw_readme);
+            if !about_html.is_empty() {
+                let updated_props = publish::upsert_about_in_props(&read_info(&conn, "propriedades.destino"), &about_html);
+                write_info(&conn, "propriedades.destino", &updated_props)?;
+            }
+        }
+    }
 
     progress("Building the tagged text of the whole project\u{2026}");
     let built = publish::build_project(&conn, &progress)?;
@@ -1784,7 +1800,6 @@ fn publish_on(app: &AppHandle, conn: &Connection, settings: PublishSettings, not
             ));
         }
     }
-    let auth = format!("Bearer {}", token);
     let rel = publish::create_or_load_release(
         &auth,
         &owner,

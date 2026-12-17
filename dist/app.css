@@ -327,8 +327,14 @@ body.dual .main-area { padding-bottom: calc(92px + var(--dock-h, 0px)); }
 .it-verse { display: flex; align-items: center; gap: 4px; font-size: 13px; padding: 3px 0; }
 .it-verse input { width: 18px; height: 18px; }
 .it-verse span { cursor: pointer; text-decoration: underline dotted; }
-.import-preview { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; line-height: 1.35; max-height: 24vh; overflow-y: auto; }
-.import-preview b { color: var(--muted); font-size: 12px; display: block; margin-top: 4px; }
+.it-verse.active span { color: var(--accent); font-weight: 700; }
+.it-row .it-name { cursor: pointer; }
+.import-preview { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; line-height: 1.4; max-height: 30vh; overflow-y: auto; margin-top: 6px; }
+.import-preview b { color: var(--muted); font-size: 12px; display: block; margin-top: 6px; }
+.import-preview .dl { white-space: pre-wrap; word-break: break-word; }
+.import-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 700; }
+.import-preview-nav { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.import-preview-nav .small-btn { padding: 2px 8px; min-height: 26px; }
 .rule-row { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; margin: 4px 0; word-break: break-all; }
 .rule-row input { width: 18px; height: 18px; flex: none; }
 .ask-modal { z-index: 70; }

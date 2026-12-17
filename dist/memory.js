@@ -6,7 +6,36 @@
 // (desktop: Project -> Linked Association Memory). Loaded after app.js.
 'use strict';
 
-const mem = { linked: [], mode: 'select', seq: 0, alts: [], srcIdx: -1 };
+const mem = { linked: [], mode: 'select', seq: 0, alts: [], srcIdx: -1, autoKey: '' };
+
+function memAutoKeyFor(srcIdx) {
+  return state.verse ? `${state.verse.pare_id}|${srcIdx}|${state.pairs.length}` : '';
+}
+
+window.memResetAuto = function () {
+  mem.autoKey = '';
+};
+
+window.memSkipAuto = function () {
+  const i = memSourceIdx();
+  mem.autoKey = i >= 0 ? memAutoKeyFor(i) : '';
+};
+
+function memAutoPredict(srcIdx, alts) {
+  if (!window.TbmPredict || !state.linkMode || state.editing || !state.verse) return;
+  if (state.sel.size !== 1 || !state.sel.has(srcIdx)) return;
+  if (state.workFirst || state.mark.size > 0) return;
+  if (dstLinkedTo(state.sel).size > 0) return;
+  const key = memAutoKeyFor(srcIdx);
+  if (!key || mem.autoKey === key) return;
+  mem.autoKey = key;
+  const pred = window.TbmPredict.predictWorkLink(alts, state.dstSyn, state.pairs, state.lastDstIdx);
+  if (!pred.idxs.length) return;
+  state.mark = new Set(pred.idxs);
+  state.autoMark = true;
+  state.autoMarkSource = pred.source;
+  render();
+}
 
 // Desktop TSyntagm.GetSuggestionKey(plStrong): the word's Strong's tags, else its text.
 function memKeyOf(syn) {
@@ -41,10 +70,17 @@ window.memShow = async function () {
   if (!state.verse || !syn || !isWord(syn)) { box.classList.add('hidden'); return; }
   let res;
   try { res = await invoke('memory_suggestions', { key: memKeyOf(syn), linked: memLinkedPaths() }); }
-  catch (e) { if (seq === mem.seq) box.classList.add('hidden'); return; }
+  catch (e) {
+    if (seq === mem.seq) {
+      box.classList.add('hidden');
+      memAutoPredict(i, []);
+    }
+    return;
+  }
   if (seq !== mem.seq) return;
   mem.alts = res.alternatives || [];
   mem.srcIdx = i;
+  memAutoPredict(i, mem.alts);
   memRender();
 };
 
@@ -131,6 +167,9 @@ async function memUse(a) {
     if (!found.length) { toast(`"${a.translation}" is not in this verse's Work Text. Use Replace to put it in.`, 5000); return; }
     memEnsureLinkMode(srcIdx);
     state.mark = new Set(found);
+    state.autoMark = false;
+    state.autoMarkSource = '';
+    mem.autoKey = memAutoKeyFor(srcIdx);
     refresh();
     return;
   }

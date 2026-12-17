@@ -24,6 +24,9 @@ const state = {
   linkMode: false,
   sel: new Set(),   // Source words chosen to link
   mark: new Set(),  // Work Text words marked for them
+  autoMark: false,  // true while state.mark was auto-predicted (not tapped manually)
+  autoMarkSource: '', // 'memory' | 'next' | ''
+  lastDstIdx: -1,   // last linked word index in active Work Text (reading-order hint)
   phrase: false,    // a phrase was started with tap-and-hold
   done: false,      // every Source word of the verse is linked
   // Reading mode: the tapped word and the words linked to it
@@ -351,7 +354,11 @@ function render() {
       : state.sel.size > 1
         ? `Tap more Source words or the ${target}, then Confirm`
         : state.sel.size
-          ? (state.dual ? `Tap the ${target}, then Confirm` : 'Tap the Work Text words, then Confirm (or hold one)')
+          ? (state.autoMark && state.mark.size
+            ? (state.autoMarkSource === 'memory'
+              ? 'Suggested from memory — tap Confirm or adjust'
+              : 'Next unlinked word selected — tap Confirm or adjust')
+            : (state.dual ? `Tap the ${target}, then Confirm` : 'Tap the Work Text words, then Confirm (or hold one)'))
           : (state.mark.size || state.mark2.size)
             ? 'Now tap the Source word'
             : 'Tap a Source word, or a Work Text word first';
@@ -484,6 +491,9 @@ function autoSelect(after) {
   state.done = next < 0;
   state.autoSel = next >= 0;   // chosen by the app, not by a tap
   state.workFirst = false;
+  state.autoMark = false;
+  state.autoMarkSource = '';
+  if (window.memResetAuto) window.memResetAuto();
 }
 
 async function onTapSource(idx) {
@@ -496,6 +506,12 @@ async function onTapSource(idx) {
   // Work Text words were tapped while the app's own choice was selected: the Source word you
   // tap now replaces that choice (Work Text first). Otherwise taps add to the selection.
   if (state.autoSel && state.workFirst) state.sel = new Set();
+  if (state.autoMark) {
+    state.mark = new Set();
+    state.autoMark = false;
+    state.autoMarkSource = '';
+    if (window.memResetAuto) window.memResetAuto();
+  }
   state.autoSel = false;
   state.workFirst = false;
   // One tap per word: tapping adds a Source word to the selection, tapping it again removes it.
@@ -529,6 +545,8 @@ async function onTapWork(idx) {
     return;
   }
   startWorkFirst();
+  state.autoMark = false;
+  state.autoMarkSource = '';
   if (state.mark.has(idx)) state.mark.delete(idx);
   else state.mark.add(idx);
   refresh();
@@ -557,6 +575,7 @@ async function onHoldWork(idx, other) {
     return;
   }
   startWorkFirst();
+  if (!other) { state.autoMark = false; state.autoMarkSource = ''; }
   (other ? state.mark2 : state.mark).add(idx);
   if (!state.sel.size) {
     toast('Now tap the Source word');
@@ -612,6 +631,7 @@ async function confirmLink() {
   const relink = (pairs, bb) => pairs.filter(p => !p.a.some(i => a.includes(i)) && !p.b.some(j => bb.includes(j))).concat([{ a, b: bb }]);
   if (b.length) {
     state.pairs = relink(state.pairs, b);
+    state.lastDstIdx = b[b.length - 1];
     await commitPairs(false);
   }
   if (b2.length) {
@@ -676,7 +696,10 @@ async function unlinkSelection() {
   if (any) toast('Unlinked');
   state.mark = new Set();
   state.mark2 = new Set();
+  state.autoMark = false;
+  state.autoMarkSource = '';
   state.done = false;
+  if (window.memSkipAuto) window.memSkipAuto();
   refresh();
 }
 
@@ -686,8 +709,11 @@ $('btnClearSel').onclick = () => {
   state.sel = new Set();
   state.mark = new Set();
   state.mark2 = new Set();
+  state.autoMark = false;
+  state.autoMarkSource = '';
   state.phrase = false;
   state.focus = null;
+  if (window.memResetAuto) window.memResetAuto();
   refresh();
 };
 
@@ -695,6 +721,8 @@ $('chkLinkMode').onchange = () => {
   const f = state.focus;
   state.linkMode = $('chkLinkMode').checked;
   state.focus = null;
+  state.autoMark = false; state.autoMarkSource = '';
+  if (window.memResetAuto) window.memResetAuto();
   if (state.linkMode && state.verse && f) {
     // The word tapped before turning Associate on stays selected; no jump to the next word until Confirm.
     state.sel = new Set(); state.mark = new Set(); state.mark2 = new Set();
@@ -841,6 +869,10 @@ async function loadVerse(pareId) {
   state.pairs2 = Tok.parsePairs(v.pairs2);
   fillThirdPanel(v);
   state.focus = null;
+  state.lastDstIdx = -1;
+  state.autoMark = false;
+  state.autoMarkSource = '';
+  if (window.memResetAuto) window.memResetAuto();
   if (state.linkMode) autoSelect(-1);
   else { state.sel = new Set(); state.mark = new Set(); state.mark2 = new Set(); state.phrase = false; state.done = false; }
   refresh();

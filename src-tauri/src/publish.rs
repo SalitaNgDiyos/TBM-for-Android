@@ -632,7 +632,8 @@ pub fn the_word_file(lines: &[String], props: &str, rtl: bool) -> Vec<u8> {
         text.push_str("\r\n");
     }
     text.push_str("\r\n");
-    text.push_str(&normalize_r2l(props, rtl));
+    let props_rtf = normalize_theword_about_to_rtf(props);
+    text.push_str(&normalize_r2l(&props_rtf, rtl));
     text.push_str("\r\n");
     let mut out = vec![0xEF, 0xBB, 0xBF];
     out.extend_from_slice(text.as_bytes());
@@ -1527,13 +1528,15 @@ pub fn the_word_bytes_books(b: &Built, books: &[i32]) -> Vec<u8> {
 /// The USFM zip; `books` limits it to the chosen books (empty = the whole project).
 pub fn usfm_zip_bytes(b: &Built, base: &str, books: &[i32]) -> Result<Vec<u8>, String> {
     let want = |n: i32| books.is_empty() || books.contains(&n);
+    let props_map = parse_props(&b.props);
+    let about_html = wrap_copr_html(&prop_or(&props_map, "about", ""), &usfm_title(&b.props, base));
     if is_profile_versification(&b.versification) {
         let rows: Vec<(i32, i32, i32, String)> = b.rows.iter().filter(|r| want(r.0)).cloned().collect();
         let files = usfm_books_published(&b.versification, &rows, &b.props, base);
         if files.is_empty() {
             return Err("There is no Bible text to export as USFM.".to_string());
         }
-        return usfm_zip(&files, prop_value(&b.props, "about").trim());
+        return usfm_zip(&files, &about_html);
     }
     let slots = kjv_slots(&b.scope);
     let mut verses: Vec<String> = b.lines.iter().take(slots.len()).cloned().collect();
@@ -1560,7 +1563,7 @@ pub fn usfm_zip_bytes(b: &Built, base: &str, books: &[i32]) -> Result<Vec<u8>, S
     if files.is_empty() {
         return Err("There is no Bible text to export as USFM.".to_string());
     }
-    usfm_zip(&files, prop_value(&b.props, "about").trim())
+    usfm_zip(&files, &about_html)
 }
 
 // ------------------------------------------------ MySword & e-Sword 11+ (.bbli)
@@ -1781,10 +1784,13 @@ pub fn mysword_bytes(b: &Built, base: &str, tmp_dir: &Path) -> Result<Vec<u8>, S
         }
 
         let props = parse_props(&b.props);
-        let title = prop_or(&props, "title", "");
+        let mut title = prop_or(&props, "title", "");
         let mut desc = prop_or(&props, "description", &title);
         if desc.trim().is_empty() {
             desc = base.to_string();
+        }
+        if title.trim().is_empty() {
+            title = desc.clone();
         }
         let id_fallback = prop_or(&props, "id", "").replace(' ', "_");
         let mut abbr = prop_or(&props, "short.title", &id_fallback);
@@ -1847,12 +1853,282 @@ pub fn mysword_bytes(b: &Built, base: &str, tmp_dir: &Path) -> Result<Vec<u8>, S
     })
 }
 
-/// Builds an e-Sword 11+ HTML Bible module (.bbli) matching desktop TESwordModule.
+/// Wraps an HTML fragment in a UTF-8 HTML document for USFM copr.htm so browsers render UTF-8 cleanly.
+pub fn wrap_copr_html(about: &str, title: &str) -> String {
+    let trimmed = about.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.to_ascii_lowercase().contains("<html") {
+        return trimmed.to_string();
+    }
+    format!(
+        "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>{}</title></head>\n<body>\n{}\n</body>\n</html>\n",
+        escape_esword_html(title),
+        trimmed
+    )
+}
+
+fn decode_html_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while !rest.is_empty() {
+        let Some(amp) = rest.find('&') else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        let mut decoded = None;
+        if let Some(semi) = after.find(';').filter(|&p| p <= 10) {
+            let ent = &after[..semi];
+            decoded = match ent {
+                "amp" => Some("&".to_string()),
+                "lt" => Some("<".to_string()),
+                "gt" => Some(">".to_string()),
+                "quot" => Some("\"".to_string()),
+                "apos" | "#39" => Some("'".to_string()),
+                "nbsp" => Some(" ".to_string()),
+                _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                    u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32).map(|c| c.to_string())
+                }
+                _ if ent.starts_with('#') => {
+                    ent[1..].parse::<u32>().ok().and_then(char::from_u32).map(|c| c.to_string())
+                }
+                _ => None,
+            };
+            if let Some(val) = decoded {
+                out.push_str(&val);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        let _ = decoded;
+        out.push('&');
+        rest = after;
+    }
+    out
+}
+
+fn push_rtf_text(out: &mut String, text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '\r' | '\n' | '\t' => out.push(' '),
+            c if (c as u32) < 128 => out.push(c),
+            c => {
+                let code = c as u32;
+                if code < 0x10000 {
+                    out.push_str(&format!("\\u{}?", code as u16 as i16));
+                } else {
+                    let v = code - 0x10000;
+                    let hi = ((v >> 10) + 0xD800) as u16 as i16;
+                    let lo = ((v & 0x3FF) + 0xDC00) as u16 as i16;
+                    out.push_str(&format!("\\u{}?\\u{}?", hi, lo));
+                }
+            }
+        }
+    }
+}
+
+fn extract_href(attrs: &str) -> String {
+    let low = attrs.to_ascii_lowercase();
+    let Some(pos) = low.find("href") else {
+        return String::new();
+    };
+    let mut rest = attrs[pos + 4..].trim_start();
+    if !rest.starts_with('=') {
+        return String::new();
+    }
+    rest = rest[1..].trim_start();
+    if let Some(q) = rest.chars().next().filter(|&c| c == '"' || c == '\'') {
+        if let Some(end) = rest[1..].find(q) {
+            return decode_html_entities(&rest[1..1 + end]);
+        }
+    }
+    String::new()
+}
+
+fn looks_like_html_about(s: &str) -> bool {
+    let low = s.to_ascii_lowercase();
+    [
+        "<p", "<h1", "<h2", "<h3", "<h4", "<br", "<div", "<ol", "<ul", "<li", "<a ", "<b", "<i",
+        "<em", "<strong", "<span", "<center",
+    ]
+    .iter()
+    .any(|pat| low.contains(pat))
+}
+
+/// Converts an HTML About page into a single-line RTF value compatible with
+/// both desktop theWord and Timotheos; leaves existing RTF and plain text unchanged.
+pub fn html_about_to_rtf(about: &str) -> String {
+    let trimmed = about.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("{\\rtf") {
+        return trimmed.to_string();
+    }
+    if !looks_like_html_about(trimmed) {
+        return trimmed.to_string();
+    }
+
+    let mut body = String::with_capacity(trimmed.len() + 256);
+    let mut rest = trimmed;
+    let mut in_ol = false;
+    let mut ol_idx = 0usize;
+    let mut in_link = false;
+    let mut red_depth = 0usize;
+
+    while !rest.is_empty() {
+        let Some(lt) = rest.find('<') else {
+            let decoded = decode_html_entities(rest);
+            push_rtf_text(&mut body, &decoded);
+            break;
+        };
+        if lt > 0 {
+            let decoded = decode_html_entities(&rest[..lt]);
+            push_rtf_text(&mut body, &decoded);
+        }
+        let after_lt = &rest[lt + 1..];
+        let Some(gt) = after_lt.find('>') else {
+            let decoded = decode_html_entities(&rest[lt..]);
+            push_rtf_text(&mut body, &decoded);
+            break;
+        };
+        let raw_tag = after_lt[..gt].trim();
+        rest = &after_lt[gt + 1..];
+        if raw_tag.is_empty() || raw_tag.starts_with('!') {
+            continue;
+        }
+        let is_close = raw_tag.starts_with('/');
+        let tag_body = raw_tag.trim_start_matches('/').trim_end_matches('/').trim();
+        let (name_raw, attrs) = match tag_body.find(|c: char| c.is_ascii_whitespace()) {
+            Some(sp) => (&tag_body[..sp], tag_body[sp..].trim()),
+            None => (tag_body, ""),
+        };
+        let tag = name_raw.to_ascii_lowercase();
+        let attrs_low = attrs.to_ascii_lowercase();
+
+        match (is_close, tag.as_str()) {
+            (false, "h1" | "h2") => {
+                if attrs_low.contains("center") {
+                    body.push_str("\\pard\\qc\\sa120\\b\\fs28 ");
+                } else {
+                    body.push_str("\\pard\\sa120\\b\\fs28 ");
+                }
+            }
+            (true, "h1" | "h2") => body.push_str("\\b0\\fs20\\par "),
+            (false, "h3" | "h4") => body.push_str("\\pard\\sb120\\sa80\\b\\fs24 "),
+            (true, "h3" | "h4") => body.push_str("\\b0\\fs20\\par "),
+            (false, "center") => body.push_str("\\qc "),
+            (true, "center") => {}
+            (false, "p") => {
+                if attrs_low.contains("text-indent") {
+                    body.push_str("\\pard\\fi360\\sa120 ");
+                } else {
+                    body.push_str("\\pard\\sa120 ");
+                }
+            }
+            (true, "p") => body.push_str("\\par "),
+            (false, "ol") => {
+                in_ol = true;
+                ol_idx = 0;
+            }
+            (true, "ol") => in_ol = false,
+            (false, "ul") => in_ol = false,
+            (true, "ul") => {}
+            (false, "li") => {
+                if in_ol {
+                    ol_idx += 1;
+                    body.push_str(&format!("\\pard\\li360\\fi-240\\sa80 {}. ", ol_idx));
+                } else {
+                    body.push_str("\\pard\\li360\\fi-240\\sa80 \\bullet  ");
+                }
+            }
+            (true, "li") => body.push_str("\\par "),
+            (false, "br") => body.push_str("\\line "),
+            (false, "b" | "strong" | "code") => body.push_str("\\b "),
+            (true, "b" | "strong" | "code") => body.push_str("\\b0 "),
+            (false, "i" | "em") => body.push_str("\\i "),
+            (true, "i" | "em") => body.push_str("\\i0 "),
+            (false, "u") => body.push_str("\\ul "),
+            (true, "u") => body.push_str("\\ulnone "),
+            (false, "span") => {
+                if attrs_low.contains("color") && attrs_low.contains("red") {
+                    red_depth += 1;
+                    body.push_str("\\cf2 ");
+                }
+            }
+            (true, "span") => {
+                if red_depth > 0 {
+                    red_depth -= 1;
+                    body.push_str("\\cf0 ");
+                }
+            }
+            (false, "a") => {
+                let href = extract_href(attrs);
+                if !href.is_empty() && !in_link {
+                    body.push_str("{\\field{\\*\\fldinst{HYPERLINK \"");
+                    push_rtf_text(&mut body, &href);
+                    body.push_str("\"}}{\\fldrslt\\cf1\\ul ");
+                    in_link = true;
+                }
+            }
+            (true, "a") => {
+                if in_link {
+                    body.push_str("}}");
+                    in_link = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    if in_link {
+        body.push_str("}}");
+    }
+    let clean_body = body.trim_end_matches("\\par ").trim_end();
+    format!(
+        "{{\\rtf1\\ansi\\deff0{{\\fonttbl{{\\f0\\fnil\\fcharset0 Segoe UI;}}}}{{\\colortbl ;\\red0\\green0\\blue238;\\red204\\green0\\blue0;}}\\uc1\\pard\\f0\\fs20 {}}}",
+        clean_body
+    )
+}
+
+/// Converts any HTML `about=` property (including multiline backslash continuations)
+/// to a single-line RTF property in theWord `.ont/.ot/.nt` exports.
+pub fn normalize_theword_about_to_rtf(props: &str) -> String {
+    let norm = props.replace("\r\n", "\n").replace('\r', "\n");
+    let raw_lines: Vec<&str> = norm.split('\n').collect();
+    let mut out = Vec::with_capacity(raw_lines.len());
+    let mut i = 0;
+    while i < raw_lines.len() {
+        let ln = raw_lines[i];
+        if ln.trim_start().get(..6).map(|h| h.eq_ignore_ascii_case("about=")).unwrap_or(false) {
+            let eq = ln.find('=').unwrap();
+            let mut val = ln[eq + 1..].to_string();
+            while val.ends_with('\\') && i + 1 < raw_lines.len() {
+                val.pop();
+                val.push(' ');
+                i += 1;
+                val.push_str(raw_lines[i].trim_start());
+            }
+            out.push(format!("about={}", html_about_to_rtf(&val)));
+        } else {
+            out.push(ln.to_string());
+        }
+        i += 1;
+    }
+    out.join("\r\n")
+}
+
+/// Builds an e-Sword 11+ HTML Bible module (.bbli) using native Details columns.
 pub fn esword_bbli_bytes(b: &Built, base: &str, tmp_dir: &Path) -> Result<Vec<u8>, String> {
     let fname = format!("publish-esword-{}.bbli", std::process::id());
     with_temp_sqlite(tmp_dir, &fname, |conn| {
         conn.execute_batch(
-            "CREATE TABLE Details (Description NVARCHAR(250), Abbreviation NVARCHAR(50), Information TEXT, Version INT, Font NVARCHAR(50), RightToLeft BOOL, OT BOOL, NT BOOL, Apocrypha BOOL, Strong BOOL);
+            "CREATE TABLE Details (Title NVARCHAR(100), Abbreviation NVARCHAR(50), Information TEXT, Version INT, OldTestament BOOL, NewTestament BOOL, Apocrypha BOOL, Strongs BOOL, RightToLeft BOOL);
              CREATE TABLE Bible (Book INT, Chapter INT, Verse INT, Scripture TEXT);
              CREATE INDEX BookChapterVerseIndex ON Bible (Book, Chapter, Verse);",
         )
@@ -1892,7 +2168,6 @@ pub fn esword_bbli_bytes(b: &Built, base: &str, tmp_dir: &Path) -> Result<Vec<u8
             desc.clone()
         };
         let info = replace_par_with_br(&raw_info);
-        let font = prop_or(&props, "font", "DEFAULT");
         let rtl = (b.rtl
             || matches!(
                 prop_or(&props, "r2l", "").to_ascii_lowercase().as_str(),
@@ -1900,18 +2175,17 @@ pub fn esword_bbli_bytes(b: &Built, base: &str, tmp_dir: &Path) -> Result<Vec<u8
             )) as i32;
 
         conn.execute(
-            "INSERT INTO Details (Description, Abbreviation, Information, Version, Font, RightToLeft, OT, NT, Apocrypha, Strong) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO Details (Title, Abbreviation, Information, Version, OldTestament, NewTestament, Apocrypha, Strongs, RightToLeft) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             rusqlite::params![
                 desc,
                 abbr,
                 info,
                 4i32,
-                font,
-                rtl,
                 has_ot as i32,
                 has_nt as i32,
                 has_apoc as i32,
                 has_strongs as i32,
+                rtl,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -2037,6 +2311,70 @@ pub fn upload_asset(auth: &str, owner: &str, repo: &str, rel: &Release, name: &s
     Ok(())
 }
 
+/// Fetches README.md from a GitHub repository via `/readme`.
+pub fn fetch_repo_readme(auth: &str, owner: &str, repo: &str) -> Result<String, String> {
+    use base64::Engine;
+    let url = format!("https://api.github.com/repos/{}/{}/readme", owner, repo);
+    let resp = gh_request("GET", &url, auth).call().map_err(gh_err)?;
+    let v: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+    let enc = v["encoding"].as_str().unwrap_or("");
+    let content = v["content"].as_str().unwrap_or("");
+    if enc.eq_ignore_ascii_case("base64") && !content.is_empty() {
+        let clean: String = content.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(clean.as_bytes())
+            .map_err(|e| e.to_string())?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    } else {
+        Ok(content.to_string())
+    }
+}
+
+/// Normalizes multi-line README HTML into a single-line `about=` value (matching desktop).
+pub fn normalize_readme_to_about_html(raw: &str) -> String {
+    let mut s = raw.trim().strip_prefix('\u{feff}').unwrap_or(raw.trim()).to_string();
+    if s.is_empty() {
+        return String::new();
+    }
+    s = s.replace("\r\n", " ").replace(['\r', '\n'], " ");
+    while s.contains("  ") {
+        s = s.replace("  ", " ");
+    }
+    s.replace("> <", "><").trim().to_string()
+}
+
+/// Replaces `about=` (and any trailing `\` continuation lines) or appends it to properties.
+pub fn upsert_about_in_props(props: &str, about_html: &str) -> String {
+    let norm = props.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = norm.split('\n').collect();
+    let mut out = Vec::with_capacity(lines.len() + 1);
+    let mut found = false;
+    let mut i = 0;
+    while i < lines.len() {
+        let ln = lines[i];
+        if !found
+            && ln
+                .trim_start()
+                .get(..6)
+                .map(|h| h.eq_ignore_ascii_case("about="))
+                .unwrap_or(false)
+        {
+            while lines[i].ends_with('\\') && i + 1 < lines.len() {
+                i += 1;
+            }
+            out.push(format!("about={}", about_html));
+            found = true;
+        } else {
+            out.push(ln.to_string());
+        }
+        i += 1;
+    }
+    if !found {
+        out.push(format!("about={}", about_html));
+    }
+    out.join("\r\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2142,12 +2480,12 @@ mod tests {
         let check = std::env::temp_dir().join(format!("chk-ms-{}.bbl.mybible", std::process::id()));
         std::fs::write(&check, &bytes).unwrap();
         let conn = Connection::open(&check).unwrap();
-        let (desc, abbr, ver, ot, nt, strong): (String, String, String, i32, i32, i32) = conn
-            .query_row("SELECT Description, Abbreviation, Version, OT, NT, Strong FROM Details LIMIT 1", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        let (title, desc, abbr, ver, ot, nt, strong): (String, String, String, String, i32, i32, i32) = conn
+            .query_row("SELECT Title, Description, Abbreviation, Version, OT, NT, Strong FROM Details LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
             })
             .unwrap();
-        assert_eq!((desc.as_str(), abbr.as_str(), ver.as_str(), ot, nt, strong), ("Test Description", "TB", "1.2", 1, 1, 1));
+        assert_eq!((title.as_str(), desc.as_str(), abbr.as_str(), ver.as_str(), ot, nt, strong), ("Test Bible", "Test Description", "TB", "1.2", 1, 1, 1));
         let sc: String = conn
             .query_row("SELECT Scripture FROM Bible WHERE Book=40 AND Chapter=1 AND Verse=1", [], |r| r.get(0))
             .unwrap();
@@ -2158,6 +2496,18 @@ mod tests {
         assert_eq!(ap, "<wt>Karunungan<WG4678>");
         drop(conn);
         let _ = std::fs::remove_file(&check);
+
+        // When title= is absent, Details.Title falls back to Description so it is never blank.
+        let mut no_title = sample_built_nt();
+        no_title.props = "description=Only Desc\nshort.title=OD\nabout=<p>Tagalog</p>".to_string();
+        let bytes2 = mysword_bytes(&no_title, "Fallback", &std::env::temp_dir()).unwrap();
+        let check2 = std::env::temp_dir().join(format!("chk-ms2-{}.bbl.mybible", std::process::id()));
+        std::fs::write(&check2, &bytes2).unwrap();
+        let conn2 = Connection::open(&check2).unwrap();
+        let t2: String = conn2.query_row("SELECT Title FROM Details LIMIT 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(t2, "Only Desc");
+        drop(conn2);
+        let _ = std::fs::remove_file(&check2);
     }
 
     #[test]
@@ -2167,18 +2517,43 @@ mod tests {
         let check = std::env::temp_dir().join(format!("chk-es-{}.bbli", std::process::id()));
         std::fs::write(&check, &bytes).unwrap();
         let conn = Connection::open(&check).unwrap();
-        let (desc, abbr, info, ver, ot, nt, apoc, strong): (String, String, String, i32, i32, i32, i32, i32) = conn
-            .query_row("SELECT Description, Abbreviation, Information, Version, OT, NT, Apocrypha, Strong FROM Details LIMIT 1", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+        let (title, abbr, info, ver, ot, nt, apoc, strong, rtl): (String, String, String, i32, i32, i32, i32, i32, i32) = conn
+            .query_row("SELECT Title, Abbreviation, Information, Version, OldTestament, NewTestament, Apocrypha, Strongs, RightToLeft FROM Details LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
             })
             .unwrap();
-        assert_eq!((desc.as_str(), abbr.as_str(), info.as_str(), ver, ot, nt, apoc, strong), ("Test Description", "TB", "Test Bible - Line 1<br/> Line 2", 4, 1, 1, 1, 1));
+        assert_eq!((title.as_str(), abbr.as_str(), info.as_str(), ver, ot, nt, apoc, strong, rtl), ("Test Description", "TB", "Test Bible - Line 1<br/> Line 2", 4, 1, 1, 1, 1, 0));
         let sc: String = conn
             .query_row("SELECT Scripture FROM Bible WHERE Book=40 AND Chapter=1 AND Verse=1", [], |r| r.get(0))
             .unwrap();
         assert_eq!(sc, "Ang<num>G976</num><tvm>N-NSF</tvm> salita");
         drop(conn);
         let _ = std::fs::remove_file(&check);
+    }
+
+    #[test]
+    fn html_about_converts_to_single_line_rtf_and_preserves_rtf() {
+        let html = "<h2>Heading</h2><p>Hello <span style=\"color: red;\">Jesus</span> &amp; <a href=\"https://example.org\">link</a> — π</p><ol><li>Una</li></ol>";
+        let rtf = html_about_to_rtf(html);
+        assert!(rtf.starts_with("{\\rtf1"));
+        assert!(!rtf.contains('\n') && !rtf.contains('\r'));
+        assert!(rtf.contains("HYPERLINK \"https://example.org\""));
+        assert!(rtf.contains("\\cf2 Jesus\\cf0"));
+        assert!(rtf.contains("\\u8212?"));
+        assert!(rtf.contains("1. Una"));
+        assert_eq!(html_about_to_rtf("{\\rtf1\\ansi Already}"), "{\\rtf1\\ansi Already}");
+        assert_eq!(html_about_to_rtf("Plain\\parText"), "Plain\\parText");
+    }
+
+    #[test]
+    fn wrap_copr_and_upsert_multiline_about() {
+        let wrapped = wrap_copr_html("<p>Salin</p>", "AMB & Test");
+        assert!(wrapped.contains("<meta charset=\"utf-8\">"));
+        assert!(wrapped.contains("<title>AMB &amp; Test</title>"));
+        assert!(wrapped.contains("<p>Salin</p>"));
+
+        let props = "short.title=AMB\r\nabout=line1\\\r\nline2\r\nid=b321";
+        assert_eq!(upsert_about_in_props(props, "<p>Fresh</p>"), "short.title=AMB\r\nabout=<p>Fresh</p>\r\nid=b321");
     }
 }
 

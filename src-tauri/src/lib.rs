@@ -2485,7 +2485,8 @@ fn import_preview(
     let total = items.len();
     let mut items = items;
     items.truncate(2000);
-    Ok(ImportPreview { applied: res.applied, changed: res.changed, total, shown: items.len(), books, items, alignment, report, file: src.file_name.clone() })
+    let applied = if kind == "replace" { alignment.matched.max(res.applied) } else { res.applied };
+    Ok(ImportPreview { applied, changed: res.changed, total, shown: items.len(), books, items, alignment, report, file: src.file_name.clone() })
 }
 
 #[derive(Serialize)]

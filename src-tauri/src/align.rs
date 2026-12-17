@@ -169,15 +169,22 @@ pub fn check(conn: &Connection, src: &ImportSource, kind: &str, refs: &[String])
         }
     } else {
         // Every verse of the file goes to the row with the same id.
+        let all_project: Vec<(i32, i32, i32)> = rows.iter().filter_map(|(id, _)| parse_ref(id)).collect();
+        let project: HashSet<(i32, i32, i32)> = all_project.iter().copied().collect();
         let scope_rows: Vec<(i32, i32, i32)> = if kind == "whole" {
-            let all: Vec<(i32, i32, i32)> = rows.iter().filter_map(|(id, _)| parse_ref(id)).collect();
             if src.kind == "theWord" {
                 // KJV project: only the module's testaments are written.
                 let slots: HashSet<(i32, i32, i32)> = kjv_slots(&src.module_scope).into_iter().collect();
-                all.into_iter().filter(|r| slots.contains(r)).collect()
+                all_project.iter().copied().filter(|r| slots.contains(r)).collect()
             } else {
-                all
+                all_project.clone()
             }
+        } else if kind == "replace" {
+            // texts::candidates filters out unchanged verses before the user ticks refs,
+            // so expand the alignment check to every project verse in the chosen chapters.
+            let chosen_chaps: HashSet<(i32, i32)> =
+                refs.iter().filter_map(|r| parse_ref(r)).map(|(b, c, _)| (b, c)).collect();
+            all_project.iter().copied().filter(|r| chosen_chaps.contains(&(r.0, r.1))).collect()
         } else {
             refs.iter().filter_map(|r| parse_ref(r)).collect()
         };
@@ -200,7 +207,6 @@ pub fn check(conn: &Connection, src: &ImportSource, kind: &str, refs: &[String])
             bk.note = format!("not in the file: its {} verses will be emptied", n);
         }
         let chosen: HashSet<(i32, i32)> = scope_rows.iter().map(|r| (r.0, r.1)).collect();
-        let project: HashSet<(i32, i32, i32)> = rows.iter().filter_map(|(id, _)| parse_ref(id)).collect();
         let project_books: HashSet<i32> = project.iter().map(|p| p.0).collect();
         // A book whose every verse is ticked (or a new book) counts whole.
         let mut in_project: HashMap<i32, usize> = HashMap::new();
@@ -224,6 +230,9 @@ pub fn check(conn: &Connection, src: &ImportSource, kind: &str, refs: &[String])
         for r in sorted {
             if set.contains(r) {
                 continue;
+            }
+            if kind != "whole" && project.contains(r) {
+                continue; // exists in the project layout (unticked/unchanged)
             }
             if kind != "whole" && !chosen.contains(&(r.0, r.1)) && !full.contains(&r.0) {
                 continue; // a chapter that was not ticked
@@ -381,6 +390,49 @@ mod tests {
         let a = check(&c, &src, "replace", &refs).unwrap();
         assert_eq!(a.missing, 3);
         assert_eq!(a.extra, 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn partial_diff_replace_has_no_false_extra_warnings() {
+        let (d, c) = project("partial_replace", "lxx_brenton", "OT");
+        let rows = rows_of(&c).unwrap();
+        let gen_rows: Vec<(String, String)> = rows
+            .iter()
+            .filter(|(id, _)| id.starts_with("1,"))
+            .cloned()
+            .collect();
+        let mut src = usfm_from(&gen_rows);
+        let ch18_50_total = gen_rows
+            .iter()
+            .filter(|(id, _)| parse_ref(id).map(|(_, ch, _)| (18..=50).contains(&ch)).unwrap_or(false))
+            .count();
+        let changed_refs: Vec<String> = gen_rows
+            .iter()
+            .filter(|(id, _)| {
+                parse_ref(id)
+                    .map(|(_, ch, v)| (18..=50).contains(&ch) && (v == 1 || v == 3))
+                    .unwrap_or(false)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        assert!(changed_refs.len() < ch18_50_total);
+
+        let a = check(&c, &src, "replace", &changed_refs).unwrap();
+        assert!(a.perfect, "unexpected alignment issues: {:?}", a.items.first());
+        assert_eq!(a.checked, ch18_50_total);
+        assert_eq!(a.matched, ch18_50_total);
+        assert_eq!(a.missing, 0);
+        assert_eq!(a.extra, 0);
+
+        src.verses.push(ImportVerse { book: 1, chapter: 18, verse: 99, text: "w".into() });
+        let a2 = check(&c, &src, "replace", &changed_refs).unwrap();
+        assert!(!a2.perfect);
+        assert_eq!(a2.checked, ch18_50_total);
+        assert_eq!(a2.matched, ch18_50_total);
+        assert_eq!(a2.missing, 0);
+        assert_eq!(a2.extra, 1);
+        assert!(a2.items.iter().any(|i| i.kind == "extra" && i.text.starts_with("Genesis 18:99")));
         let _ = std::fs::remove_dir_all(&d);
     }
 

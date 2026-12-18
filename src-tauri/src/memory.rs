@@ -121,17 +121,35 @@ impl Index {
 
     /// Reads the verses again, re-parsing only those that changed.
     pub fn update(&mut self, conn: &Connection) -> Result<(), String> {
-        let version = read_context(conn).tokenizer_version;
+        let ctx = read_context(conn);
+        let version = ctx.tokenizer_version;
+        let has_work2 = ctx.work2_enabled
+            && conn.prepare("SELECT pare_pares2 FROM pares LIMIT 0").is_ok()
+            && conn.prepare("SELECT pare_texto_consulta1 FROM pares LIMIT 0").is_ok();
+        let sql = if has_work2 {
+            "SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,''), coalesce(pare_texto_consulta1,''), coalesce(pare_pares2,'') FROM pares"
+        } else {
+            "SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,''), '', '' FROM pares"
+        };
         let mut st = conn
-            .prepare("SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,'') FROM pares")
+            .prepare(sql)
             .map_err(|e| format!("Not a project with verses: {}", e))?;
         let rows = st
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            })
             .map_err(|e| e.to_string())?;
         let mut seen: HashMap<String, ()> = HashMap::new();
-        for (id, s, d, p) in rows.flatten() {
+        for (id, s, d, p, d2, p2) in rows.flatten() {
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (&s, &d, &p).hash(&mut h);
+            (&s, &d, &p, &d2, &p2).hash(&mut h);
             let hash = h.finish();
             seen.insert(id.clone(), ());
             if self.rows.get(&id).map(|r| r.0) == Some(hash) {
@@ -140,7 +158,10 @@ impl Index {
             if let Some((_, old)) = self.rows.remove(&id) {
                 self.add(&old, -1);
             }
-            let full = verse_pairs_forms(&s, &d, &p, version);
+            let mut full = verse_pairs_forms(&s, &d, &p, version);
+            if has_work2 && !p2.is_empty() {
+                full.extend(verse_pairs_forms(&s, &d2, &p2, version));
+            }
             for (_, _, ws) in &full {
                 for w in ws {
                     *self.forms.entry(w.to_lowercase()).or_default().entry(w.clone()).or_insert(0) += 1;
@@ -378,6 +399,29 @@ mod tests {
         c.execute("DELETE FROM pares", []).unwrap();
         idx.update(&c).unwrap();
         assert_eq!(idx.pairs, 0);
+    }
+
+    #[test]
+    fn work2_contributes_to_translation_memory() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE info (id TEXT, valor TEXT);
+             CREATE TABLE pares (pare_id TEXT, pare_texto_origem TEXT, pare_texto_destino TEXT, pare_pares TEXT, pare_texto_consulta1 TEXT, pare_pares2 TEXT);",
+        )
+        .unwrap();
+        c.execute("INSERT INTO info VALUES (?1, '1')", [crate::tbm::KEY_DEST2_ENABLED]).unwrap();
+        let dst2 = "And God said";
+        c.execute(
+            "INSERT INTO pares VALUES ('1,1,1', ?1, ?2, '<par a="6" b="6"/>', ?3, '<par a="6" b="2"/>')",
+            [SRC, DST, dst2],
+        )
+        .unwrap();
+        let mut idx = Index::default();
+        idx.update(&c).unwrap();
+        assert_eq!(idx.pairs, 2);
+        let hits = idx.lookup("<wg2316>");
+        assert_eq!(hits.get("diyos"), Some(&1));
+        assert_eq!(hits.get("god"), Some(&1));
     }
 
     #[test]

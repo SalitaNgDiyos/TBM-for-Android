@@ -21,7 +21,7 @@
     { id: 'link', title: 'Linking Source words to Work Text words', body: [
       '1. Turn on Link in the bottom bar. (It is always off when a project opens.)',
       '2. The next unlinked Source word is selected for you. Tap other Source words to add or remove them: one tap each.',
-      '3. The app automatically predicts and selects the matching unlinked word(s) in the active Work Text using Translation Memory (or falls back to the next unlinked word in the active Work Text if Translation Memory has no match). Tap Work Text words to adjust the selection if needed.',
+      '3. The app automatically predicts and selects the matching unlinked word(s) in the active Work Text using Translation Memory—including any matching unlinked words from multi-word Translation Memory hits—or falls back to the next unlinked word in the active Work Text if Translation Memory has no match. Tap Work Text words to adjust the selection if needed.',
       '4. Tap Confirm (bottom right). The words become linked and the next Source word and Work Text prediction are selected.',
       'You can also go the other way round: tap the Work Text words first, then tap the Source word.',
       'Shortcut: tap and hold a Work Text word (in either Work Text) to add it to the words you have marked and Confirm in one step. It works with several Source or Work Text words selected.',
@@ -72,7 +72,7 @@
     ], show: { sel: '#btnMenu', text: 'Backup and restore is in the Menu.' } },
     { id: 'maintenance', title: 'Maintenance', body: [
       'Menu → Compact project: closes the project, keeps a "before-compact" copy, packs the file with VACUUM to free unused space, and tells you the size before and after.',
-      'Menu → Rebuild association memory: asks the PC to rebuild its suggestion tables the next time it opens the project, and refreshes the phone\'s own memory now. It tells you how many links the memory holds.',
+      'Menu → Update Assoc./Translation Memory: refreshes the phone\'s translation memory (including both Work Text 1 and Work Text 2 when enabled) and marks the project so the PC updates its own suggestion tables the next time it opens it. This also runs automatically every time you load a project.',
     ], show: { sel: '#btnMenu', text: 'Both are in the Menu.' } },
     { id: 'newproject', title: 'New project', body: [
       'Menu → New project: choose the scenario (Translation association, where you link a source text and a translated text, or Translation, where the work text is written in the app), a name, the part of the Bible (Old Testament, New Testament or Whole Bible), the Old Testament layout and the tokenizer version.',

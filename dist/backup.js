@@ -94,7 +94,8 @@ $('btnCompact').onclick = () => guarded(async () => {
 $('btnRebuildMem').onclick = () => guarded(async () => {
   if (!state.project) { toast('Open a project first'); return; }
   $('moreModal').classList.add('hidden');
-  toast('Rebuilding the association memory\u2026', 120000);
+  toast('Updating Assoc./Translation Memory\u2026', 120000);
   const n = await invoke('maint_rebuild_memory');
-  toast(`Association memory rebuilt: ${n} link${n === 1 ? '' : 's'} read. The PC rebuilds its own when it opens this project.`, 7000);
+  if (window.memShow) guarded(window.memShow);
+  toast(`Assoc./Translation Memory updated: ${n} link${n === 1 ? '' : 's'} read. The PC updates its own when it opens this project.`, 7000);
 });

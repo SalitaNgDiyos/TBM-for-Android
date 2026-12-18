@@ -364,4 +364,32 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res2.idxs, [idx(dst, 'magpapatuli')]);
 }
 
-console.log('predict tests passed (21 cases)');
+// 22. Genesis 17:14 AWT-position-first matching: after linking "magpapatuli",
+//     TM chips [ang, ng, sa, ...] must pick the next unlinked word "sa" rather than jumping to remote "ang"
+{
+  const dst = T.parseVerse(
+    'At ang lalakeng hindi tuli, na hindi magpapatuli sa laman ng dulong balat ng kanyang ari sa ika-8 araw, ang kaluluwang iyon ay lubos na pupuksain mula sa henerasyong ito, dahil sinira niya ang aking tipan.',
+    1
+  );
+  const pairs = [
+    { a: [0], b: [idx(dst, 'At')] },
+    { a: [1], b: [idx(dst, 'ang', 0)] },
+    { a: [2], b: [idx(dst, 'lalakeng')] },
+    { a: [3], b: [idx(dst, 'hindi', 0)] },
+    { a: [4], b: [idx(dst, 'tuli')] },
+    { a: [5], b: [idx(dst, 'magpapatuli')] },
+  ];
+  const alts = [
+    { translation: 'ang', words: ['ang'], occurrences: 6270, linked: 5919 },
+    { translation: 'ng', words: ['ng'], occurrences: 5806, linked: 5359 },
+    { translation: 'sa', words: ['sa'], occurrences: 4039, linked: 3850 },
+    { translation: 'the', words: ['the'], occurrences: 2695, linked: 0 },
+    { translation: 'na', words: ['na'], occurrences: 1198, linked: 1125 },
+  ];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'magpapatuli'));
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, false);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'sa', 0)]);
+}
+
+console.log('predict tests passed (22 cases)');

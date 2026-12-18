@@ -240,8 +240,42 @@
     return ws;
   }
 
-  function pickNearestRun(runs, after) {
-    return runs.find(r => r[0] > after) || runs[0];
+  // Word-slot position of token index `idx` within linkable word list `ws`.
+  function wordSlotPos(ws, idx) {
+    if (idx < 0 || !ws.length) return -1;
+    const exact = ws.indexOf(idx);
+    if (exact >= 0) return exact;
+    for (let k = 0; k < ws.length; k++) {
+      if (ws[k] >= idx) return k;
+    }
+    return ws.length - 1;
+  }
+
+  // Returns true if `candStart` is strictly closer in word-slot proximity to
+  // `after` (the previously linked AWT word) than `bestStart`.
+  // Equal-distance ties prefer the forward word (> lastPos).
+  // When `after < 0` (nothing linked yet), prefers earlier words left-to-right.
+  function isCloserByProximity(candStart, bestStart, ws, after) {
+    if (after < 0) return candStart < bestStart;
+    const lastPos = wordSlotPos(ws, after);
+    const cPos = wordSlotPos(ws, candStart);
+    const bPos = wordSlotPos(ws, bestStart);
+    const cDist = Math.abs(cPos - lastPos);
+    const bDist = Math.abs(bPos - lastPos);
+    if (cDist !== bDist) return cDist < bDist;
+    const cAfter = cPos > lastPos;
+    const bAfter = bPos > lastPos;
+    if (cAfter !== bAfter) return cAfter;
+    return cPos < bPos;
+  }
+
+  function pickNearestRun(runs, after, ws) {
+    if (!runs.length) return [];
+    let best = runs[0];
+    for (let i = 1; i < runs.length; i++) {
+      if (isCloserByProximity(runs[i][0], best[0], ws, after)) best = runs[i];
+    }
+    return best;
   }
 
   // Find `words` (lowercase strings) as an EXACT contiguous unlinked sequence
@@ -262,7 +296,7 @@
       }
       if (ok) runs.push(ws.slice(k, k + words.length));
     }
-    return runs.length ? pickNearestRun(runs, after) : [];
+    return runs.length ? pickNearestRun(runs, after, ws) : [];
   }
 
   // For a multi-word TM entry whose full phrase is not unlinked in the verse,
@@ -301,18 +335,15 @@
           if (ok) runs.push(ws.slice(k, k + len));
         }
         if (!runs.length) continue;
-        const picked = pickNearestRun(runs, after);
-        const isAfter = picked[0] > after;
+        const picked = pickNearestRun(runs, after, ws);
         const better =
           len > bestWordCount ||
           (len === bestWordCount && charLen > bestCharLen) ||
-          (len === bestWordCount && charLen === bestCharLen && isAfter && !bestAfter) ||
-          (len === bestWordCount && charLen === bestCharLen && isAfter === bestAfter && best.length && picked[0] < best[0]);
+          (len === bestWordCount && charLen === bestCharLen && (!best.length || isCloserByProximity(picked[0], best[0], ws, after)));
         if (better) {
           best = picked;
           bestWordCount = len;
           bestCharLen = charLen;
-          bestAfter = isAfter;
         }
       }
     }
@@ -349,7 +380,7 @@
       }
       if (ok && hasRootHit) runs.push(ws.slice(k, k + words.length));
     }
-    return runs.length ? pickNearestRun(runs, after) : [];
+    return runs.length ? pickNearestRun(runs, after, ws) : [];
   }
 
   // Root-word matching between TM `words` and unlinked active Work Text words.
@@ -383,15 +414,12 @@
         if (s > score) score = s;
       }
       if (score <= 0) continue;
-      const isAfter = j > after;
       const better =
         score > bestScore ||
-        (score === bestScore && isAfter && !bestAfter) ||
-        (score === bestScore && isAfter === bestAfter && bestIdx >= 0 && j < bestIdx);
+        (score === bestScore && (bestIdx < 0 || isCloserByProximity(j, bestIdx, ws, after)));
       if (better) {
         bestIdx = j;
         bestScore = score;
-        bestAfter = isAfter;
       }
     }
     return bestIdx >= 0 ? [bestIdx] : [];
@@ -408,28 +436,18 @@
     return wrapped !== undefined ? wrapped : -1;
   }
 
-  // Returns true if `cand` starts strictly closer to the AWT next unlinked word
-  // after `after` (wrapping around to the start of the verse) than `best`.
-  function isCloserToNextUnlinked(cand, best, after) {
-    const cStart = cand[0];
-    const bStart = best[0];
-    const cAfter = cStart > after;
-    const bAfter = bStart > after;
-    if (cAfter !== bAfter) return cAfter;
-    return cStart < bStart;
-  }
-
-  // Evaluate all TM entries for a tier and choose the match closest to the AWT
-  // next unlinked word after `after` (wrapping around), using TM frequency
-  // order only to break ties at the exact same AWT starting position.
-  function pickClosestAcrossAlts(list, after, minWords, finder) {
+  // Evaluate all TM entries for a tier and choose the match closest in
+  // bidirectional word-slot proximity to `after` (the previously linked AWT
+  // word), using TM frequency order only to break ties at the exact same
+  // AWT starting position.
+  function pickClosestAcrossAlts(list, ws, after, minWords, finder) {
     let best = null;
     for (const a of list) {
       const words = (a && a.words) || [];
       if (words.length < minWords) continue;
       const found = finder(words);
       if (!found.length) continue;
-      if (!best || isCloserToNextUnlinked(found, best.idxs, after)) {
+      if (!best || isCloserByProximity(found[0], best.idxs[0], ws, after)) {
         best = { idxs: found, alt: a, wordsLen: words.length };
       }
     }
@@ -439,10 +457,11 @@
   function predictWorkLink(alts, dstSyn, pairs, lastDstIdx) {
     const linked = linkedWorkSet(pairs);
     const list = alts || [];
+    const ws = linkableWorkIdxs(dstSyn);
     const after = typeof lastDstIdx === 'number' ? lastDstIdx : -1;
 
-    // 1. Full exact unlinked match from TM, starting from the AWT next unlinked word
-    const t1 = pickClosestAcrossAlts(list, after, 1, words =>
+    // 1. Full exact unlinked match from TM, closest in proximity to last linked AWT word
+    const t1 = pickClosestAcrossAlts(list, ws, after, 1, words =>
       findUnlinkedWords(words, dstSyn, linked, after)
     );
     if (t1) return { idxs: t1.idxs, source: 'memory', alt: t1.alt, partial: false, rootMatch: false };
@@ -450,33 +469,132 @@
     const dstRootsMap = new Map();
 
     // 2. Full multi-word contiguous root-word match (e.g., "ng hari" -> "ng haring")
-    const t2 = pickClosestAcrossAlts(list, after, 2, words =>
+    const t2 = pickClosestAcrossAlts(list, ws, after, 2, words =>
       findRootPhraseRun(words, dstSyn, linked, after, dstRootsMap)
     );
     if (t2) return { idxs: t2.idxs, source: 'memory', alt: t2.alt, partial: false, rootMatch: true };
 
     // 3. Multi-word (>= 2) partial exact unlinked sub-run containing a content word
-    const t3 = pickClosestAcrossAlts(list, after, 3, words =>
+    const t3 = pickClosestAcrossAlts(list, ws, after, 3, words =>
       findPartialUnlinkedWords(words, dstSyn, linked, after, 2)
     );
     if (t3) return { idxs: t3.idxs, source: 'memory', alt: t3.alt, partial: true, rootMatch: false };
 
-    // 4. Root-word / 4+ sequential char match on content words, closest to AWT next unlinked word
+    // 4. Root-word / 4+ sequential char match on content words, closest to last linked AWT word
     // Runs ahead of single-word partial leftovers so content-word roots (e.g.,
     // "magpatuli" / "ang tutuliin" -> "magpapatuli") win over stray words.
-    const t4 = pickClosestAcrossAlts(list, after, 1, words =>
+    const t4 = pickClosestAcrossAlts(list, ws, after, 1, words =>
       findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap)
     );
     if (t4) return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
 
     // 5. Single-word partial exact match for short (< 4 char) non-function content words
-    const t5 = pickClosestAcrossAlts(list, after, 2, words =>
+    const t5 = pickClosestAcrossAlts(list, ws, after, 2, words =>
       findPartialUnlinkedWords(words, dstSyn, linked, after, 1)
     );
     if (t5) return { idxs: t5.idxs, source: 'memory', alt: t5.alt, partial: true, rootMatch: false };
 
     // 6. Fallback: next unlinked non-italic word in active Work Text
     const next = nextUnlinkedWork(dstSyn, linked, after);
+    if (next >= 0) return { idxs: [next], source: 'next', alt: null, partial: false, rootMatch: false };
+    return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };
+  }
+
+  // Collect all distinct unlinked AWT matches across the verse from first word
+  // to last for the manual Scan button inside the Link pill.
+  function collectAllTmMatches(alts, dstSyn, linked) {
+    const ws = linkableWorkIdxs(dstSyn);
+    if (!ws.length) return [];
+    const list = alts || [];
+    const low = j => (dstSyn[j].text || '').toLowerCase();
+    const dstRootsMap = new Map();
+    const rootsOfDst = j => {
+      if (dstRootsMap.has(j)) return dstRootsMap.get(j);
+      const r = extractRoots(dstSyn[j].text);
+      dstRootsMap.set(j, r);
+      return r;
+    };
+
+    const byKey = new Map();
+    const addMatch = (idxs, alt, partial, rootMatch) => {
+      if (!idxs || !idxs.length) return;
+      const key = idxs.join(',');
+      if (!byKey.has(key)) byKey.set(key, { idxs, source: 'memory', alt, partial, rootMatch });
+    };
+
+    // 1. All full exact contiguous unlinked matches
+    for (const a of list) {
+      const words = (a && a.words) || [];
+      if (!words.length) continue;
+      for (let k = 0; k + words.length <= ws.length; k++) {
+        let ok = true;
+        for (let x = 0; x < words.length; x++) {
+          const j = ws[k + x];
+          if (linked.has(j) || low(j) !== words[x]) { ok = false; break; }
+        }
+        if (ok) addMatch(ws.slice(k, k + words.length), a, false, false);
+      }
+    }
+
+    // 2. All full multi-word contiguous root-word matches
+    for (const a of list) {
+      const words = (a && a.words) || [];
+      if (words.length < 2) continue;
+      const tmRoots = words.map(w => extractRoots(w));
+      for (let k = 0; k + words.length <= ws.length; k++) {
+        let ok = true;
+        let hasRootHit = false;
+        for (let x = 0; x < words.length; x++) {
+          const j = ws[k + x];
+          if (linked.has(j)) { ok = false; break; }
+          if (low(j) === words[x]) continue;
+          if (sharedRootScore(tmRoots[x], rootsOfDst(j)) >= 3) hasRootHit = true;
+          else { ok = false; break; }
+        }
+        if (ok && hasRootHit) addMatch(ws.slice(k, k + words.length), a, false, true);
+      }
+    }
+
+    // 3. All root-word / 4+ sequential char matches on unlinked content words
+    for (const a of list) {
+      const words = (a && a.words) || [];
+      if (!words.length) continue;
+      const tmRoots = words.map(w => extractRoots(w));
+      for (const j of ws) {
+        if (linked.has(j)) continue;
+        const dstWord = low(j);
+        if (isFunctionWord(dstWord)) continue;
+        const dRoots = rootsOfDst(j);
+        let hit = false;
+        for (let x = 0; x < words.length; x++) {
+          if (wordAffinityScore(words[x], tmRoots[x], dstWord, dRoots) > 0) { hit = true; break; }
+        }
+        if (hit) addMatch([j], a, words.length > 1, true);
+      }
+    }
+
+    return [...byKey.values()].sort((a, b) => a.idxs[0] - b.idxs[0] || a.idxs.length - b.idxs.length);
+  }
+
+  // Scan from the first word of the verse to the last (wrapping around) for the
+  // next matching unlinked AWT word(s) strictly after `currentMarkIdxs`.
+  // Falls back to stepping through unlinked non-italic words if no other TM match exists.
+  function scanNextWorkMatch(alts, dstSyn, pairs, currentMarkIdxs) {
+    const linked = linkedWorkSet(pairs);
+    const cur = (currentMarkIdxs || []).slice().sort((a, b) => a - b);
+    const curKey = cur.join(',');
+    const curStart = cur.length ? cur[0] : -1;
+
+    const matches = collectAllTmMatches(alts, dstSyn, linked);
+    if (matches.length) {
+      const afterCur = matches.find(m => m.idxs[0] > curStart && m.idxs.join(',') !== curKey);
+      if (afterCur) return afterCur;
+      const wrapped = matches.find(m => m.idxs.join(',') !== curKey);
+      if (wrapped) return wrapped;
+    }
+
+    // No other TM match available: step through unlinked non-italic words first-to-last
+    const next = nextUnlinkedWork(dstSyn, linked, curStart);
     if (next >= 0) return { idxs: [next], source: 'next', alt: null, partial: false, rootMatch: false };
     return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };
   }
@@ -488,6 +606,7 @@
     findRootUnlinkedWords,
     nextUnlinkedWork,
     predictWorkLink,
+    scanNextWorkMatch,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TbmPredict = api;

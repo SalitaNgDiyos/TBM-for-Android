@@ -41,21 +41,29 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'ng'), idx(dst, 'Diyos')]);
 }
 
-// 3. Repeated word in verse: prefers unlinked occurrence AFTER lastDstIdx, wraps around otherwise
+// 3. Repeated word in verse: prefers closest unlinked occurrence by word-slot proximity (forward on tie)
 {
   const dst = T.parseVerse('ang langit at ang lupa', 1);
   const ang1 = idx(dst, 'ang', 0);
   const langit = idx(dst, 'langit');
+  const at = idx(dst, 'at');
   const ang2 = idx(dst, 'ang', 1);
   const alts = [{ translation: 'ang', words: ['ang'], occurrences: 100, linked: 0 }];
 
-  const afterLangit = P.predictWorkLink(alts, dst, [], langit);
-  assert.strictEqual(afterLangit.source, 'memory');
-  assert.deepStrictEqual(afterLangit.idxs, [ang2]);
+  // Adjacent unlinked ang1 (dist 1 before langit) beats farther ang2 (dist 2 after langit)
+  const nearLangit = P.predictWorkLink(alts, dst, [], langit);
+  assert.strictEqual(nearLangit.source, 'memory');
+  assert.deepStrictEqual(nearLangit.idxs, [ang1]);
 
-  const wrapped = P.predictWorkLink(alts, dst, [], ang2);
-  assert.strictEqual(wrapped.source, 'memory');
-  assert.deepStrictEqual(wrapped.idxs, [ang1]);
+  // From "at" (pos 2), ang2 (pos 3, dist 1) beats ang1 (pos 0, dist 2)
+  const nearAt = P.predictWorkLink(alts, dst, [], at);
+  assert.strictEqual(nearAt.source, 'memory');
+  assert.deepStrictEqual(nearAt.idxs, [ang2]);
+
+  // When ang2 is linked, falls back to unlinked ang1
+  const onlyAng1 = P.predictWorkLink(alts, dst, [{ a: [0], b: [ang2] }], ang2);
+  assert.strictEqual(onlyAng1.source, 'memory');
+  assert.deepStrictEqual(onlyAng1.idxs, [ang1]);
 }
 
 // 4. Never steals already-linked words; tries next TM suggestion, else falls back
@@ -424,4 +432,54 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'ang', 2)]);
 }
 
-console.log('predict tests passed (23 cases)');
+// 24. Genesis 17:16 bidirectional proximity: after linking "pagpapalain" (word 1),
+//     Greek postpositive δέ picks immediately adjacent unlinked "At" (word 0, dist 1) over distant "at" (word 4, dist 3)
+{
+  const dst = T.parseVerse(
+    'At pagpapalain Ko siya, at bibigyan kita ng isang anak mula sa kanya, at pagpapalain Ko ang batang iyon, at siya ay magiging mga bansa.',
+    1
+  );
+  const pairs = [{ a: [0], b: [idx(dst, 'pagpapalain', 0)] }];
+  const alts = [
+    { translation: 'At', words: ['at'], occurrences: 500, linked: 400 },
+    { translation: 'naman', words: ['naman'], occurrences: 63, linked: 62 },
+    { translation: "Kaya't", words: ["kaya't"], occurrences: 43, linked: 41 },
+  ];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'pagpapalain', 0));
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, false);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'At', 0)]);
+}
+
+// 25. Manual Scan button: scans matching unlinked words from first word of the verse to last (wrapping around)
+{
+  const dst = T.parseVerse(
+    'At pagpapalain Ko siya, at bibigyan kita ng isang anak mula sa kanya, at pagpapalain Ko ang batang iyon.',
+    1
+  );
+  const pairs = [{ a: [0], b: [idx(dst, 'pagpapalain', 0)] }];
+  const alts = [{ translation: 'At', words: ['at'], occurrences: 500, linked: 400 }];
+
+  const s1 = P.scanNextWorkMatch(alts, dst, pairs, []);
+  assert.deepStrictEqual(s1.idxs, [idx(dst, 'At', 0)]);
+
+  const s2 = P.scanNextWorkMatch(alts, dst, pairs, s1.idxs);
+  assert.deepStrictEqual(s2.idxs, [idx(dst, 'at', 1)]);
+
+  const s3 = P.scanNextWorkMatch(alts, dst, pairs, s2.idxs);
+  assert.deepStrictEqual(s3.idxs, [idx(dst, 'at', 2)]);
+
+  // Wraps back to first match in the verse
+  const s4 = P.scanNextWorkMatch(alts, dst, pairs, s3.idxs);
+  assert.deepStrictEqual(s4.idxs, [idx(dst, 'At', 0)]);
+
+  // When no TM match exists, scans unlinked words from first word to last
+  const u1 = P.scanNextWorkMatch([], dst, pairs, []);
+  assert.strictEqual(u1.source, 'next');
+  assert.deepStrictEqual(u1.idxs, [idx(dst, 'At', 0)]);
+  const u2 = P.scanNextWorkMatch([], dst, pairs, u1.idxs);
+  assert.strictEqual(u2.source, 'next');
+  assert.deepStrictEqual(u2.idxs, [idx(dst, 'Ko', 0)]);
+}
+
+console.log('predict tests passed (25 cases)');

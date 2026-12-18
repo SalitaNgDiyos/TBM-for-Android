@@ -182,4 +182,82 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'Sinabi'), idx(dst, 'niya')]);
 }
 
-console.log('predict tests passed (12 cases)');
+// 13. Root-word match: Tagalog verb infixes, prefixes, suffixes & CV reduplication
+{
+  const dst = T.parseVerse('At nagsasabi siya sa mga tao.', 1);
+  const alts = [
+    { translation: 'sinabi', words: ['sinabi'], occurrences: 40, linked: 0 },
+  ];
+  const res = P.predictWorkLink(alts, dst, [], -1);
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.rootMatch, true);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'nagsasabi')]);
+}
+
+// 14. Root-word match: Tagalog noun linker / circumfix (hari <-> kaharian / haring, banal <-> kabanalan)
+{
+  const dst = T.parseVerse('Ang kanyang kaharian ay walang hanggan.', 1);
+  const alts = [
+    { translation: 'hari', words: ['hari'], occurrences: 35, linked: 0 },
+  ];
+  const res = P.predictWorkLink(alts, dst, [], -1);
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.rootMatch, true);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'kaharian')]);
+}
+
+// 15. Root-word match: Tagalog suffix o/u & d/r alternation (turo <-> turuan, luhod <-> luhuran) and hyphenated prefix (ibig <-> pag-ibig)
+{
+  const dst = T.parseVerse('Tinuruan niya sila nang may pag-ibig.', 1);
+  const altsTuro = [{ translation: 'turo', words: ['turo'], occurrences: 12, linked: 0 }];
+  const res1 = P.predictWorkLink(altsTuro, dst, [], -1);
+  assert.strictEqual(res1.source, 'memory');
+  assert.strictEqual(res1.rootMatch, true);
+  assert.deepStrictEqual(res1.idxs, [idx(dst, 'Tinuruan')]);
+
+  const altsIbig = [{ translation: 'umibig', words: ['umibig'], occurrences: 20, linked: 0 }];
+  const res2 = P.predictWorkLink(altsIbig, dst, [], -1);
+  assert.strictEqual(res2.source, 'memory');
+  assert.strictEqual(res2.rootMatch, true);
+  assert.deepStrictEqual(res2.idxs, [idx(dst, '-ibig')]);
+}
+
+// 16. Root-word match: Multi-word TM phrase where one word matches by root (ng haring -> ng hari)
+{
+  const dst = T.parseVerse('Mula sa anak ng haring David.', 1);
+  const alts = [
+    { translation: 'ng hari', words: ['ng', 'hari'], occurrences: 25, linked: 0 },
+  ];
+  const res = P.predictWorkLink(alts, dst, [], -1);
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.rootMatch, true);
+  assert.strictEqual(res.partial, false);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'ng'), idx(dst, 'haring')]);
+}
+
+// 17. Root-word match: English inflections (walked <-> walking, cities <-> city, blessed <-> blessings)
+{
+  const dst = T.parseVerse('They were walking through the cities with blessings.', 1);
+  const resWalk = P.predictWorkLink([{ translation: 'walked', words: ['walked'], occurrences: 18, linked: 0 }], dst, [], -1);
+  assert.strictEqual(resWalk.source, 'memory');
+  assert.strictEqual(resWalk.rootMatch, true);
+  assert.deepStrictEqual(resWalk.idxs, [idx(dst, 'walking')]);
+
+  const resCity = P.predictWorkLink([{ translation: 'city', words: ['city'], occurrences: 30, linked: 0 }], dst, [], -1);
+  assert.strictEqual(resCity.source, 'memory');
+  assert.strictEqual(resCity.rootMatch, true);
+  assert.deepStrictEqual(resCity.idxs, [idx(dst, 'cities')]);
+}
+
+// 18. Exact match always takes priority over root match; already-linked root words are skipped
+{
+  const dst = T.parseVerse('Sinabi niya ang mga sasabihin niya.', 1);
+  const pairs = [{ a: [0], b: [idx(dst, 'Sinabi')] }];
+  const alts = [{ translation: 'sinabi', words: ['sinabi'], occurrences: 50, linked: 0 }];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'Sinabi'));
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.rootMatch, true);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'sasabihin')]);
+}
+
+console.log('predict tests passed (18 cases)');

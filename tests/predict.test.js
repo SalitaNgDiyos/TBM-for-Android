@@ -320,4 +320,48 @@ const idx = (syn, w, occurrence = 0) => {
   }
 }
 
-console.log('predict tests passed (20 cases)');
+// 21. Genesis 17:14 full verse + "ay tinuli Niya" TM chip: must NOT pick standalone pronoun "niya",
+//     must select "magpapatuli" via root word "tuli" from "magpatuli" / "ang tutuliin"
+{
+  const dst = T.parseVerse(
+    'At ang lalakeng hindi tuli, na hindi magpapatuli sa laman ng balat ng noo ng kanyang ari sa ika-8 araw, ang kaluluwang iyon ay lubos na pupuksain mula sa henerasyong ito, dahil sinira niya ang aking tipan.',
+    1
+  );
+  const pairs = [
+    { a: [0], b: [idx(dst, 'At')] },
+    { a: [1], b: [idx(dst, 'ang', 0)] },
+    { a: [2], b: [idx(dst, 'lalakeng')] },
+    { a: [3], b: [idx(dst, 'hindi', 0)] },
+    { a: [4], b: [idx(dst, 'tuli')] },
+  ];
+  const alts = [
+    { translation: 'magpatuli', words: ['magpatuli'], occurrences: 2, linked: 2 },
+    { translation: 'thou shalt circumcise', words: ['thou', 'shalt', 'circumcise'], occurrences: 2, linked: 0 },
+    { translation: 'was circumcised', words: ['was', 'circumcised'], occurrences: 2, linked: 0 },
+    { translation: "'Magpatuli kayo", words: ["'magpatuli", 'kayo'], occurrences: 1, linked: 1 },
+    { translation: 'ang tutuliin', words: ['ang', 'tutuliin'], occurrences: 1, linked: 0 },
+    { translation: 'are circumcised', words: ['are', 'circumcised'], occurrences: 1, linked: 0 },
+    { translation: 'ay tinuli na', words: ['ay', 'tinuli', 'na'], occurrences: 1, linked: 1 },
+    { translation: 'ay tinuli Niya', words: ['ay', 'tinuli', 'niya'], occurrences: 1, linked: 1 },
+  ];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'tuli'));
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.rootMatch, true);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'magpapatuli')]);
+
+  // Even when ONLY "ang tutuliin" and "ay tinuli Niya" are in TM (no "magpatuli")
+  const res2 = P.predictWorkLink(
+    [
+      { translation: 'ay tinuli Niya', words: ['ay', 'tinuli', 'niya'], occurrences: 5, linked: 1 },
+      { translation: 'ang tutuliin', words: ['ang', 'tutuliin'], occurrences: 1, linked: 0 },
+    ],
+    dst,
+    pairs,
+    idx(dst, 'tuli')
+  );
+  assert.strictEqual(res2.source, 'memory');
+  assert.strictEqual(res2.rootMatch, true);
+  assert.deepStrictEqual(res2.idxs, [idx(dst, 'magpapatuli')]);
+}
+
+console.log('predict tests passed (21 cases)');

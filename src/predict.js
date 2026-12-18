@@ -26,12 +26,31 @@
 
   const TAGALOG_SUFFIXES = ['han', 'hin', 'an', 'in'];
 
-  const TAGALOG_PARTICLES = new Set([
+  // Tagalog particles, linkers, pronouns, and common function words that must
+  // never match standalone as a partial leftover from a multi-word TM entry
+  // or via root/substring affinity. (They still match normally in Tier 1 exact
+  // full-entry matches such as a single-word TM chip for an article or pronoun.)
+  const FUNCTION_WORDS = new Set([
+    // Tagalog markers, particles, linkers, conjunctions, negators
     'ang', 'sa', 'mga', 'ng', 'na', 'ay', 'ni', 'si', 'kay', 'nang', 'at', 'o',
+    'kung', 'pero', 'ngunit', 'subalit', 'dahil', 'upang', 'para', 'hindi', 'huwag',
+    'din', 'rin', 'daw', 'raw', 'pa', 'ba', 'po', 'man', 'lamang', 'lang',
+    'may', 'mayroon', 'wala',
+    // Tagalog pronouns & demonstratives
+    'ako', 'ikaw', 'ka', 'siya', 'kami', 'tayo', 'kayo', 'sila',
+    'ko', 'mo', 'niya', 'namin', 'natin', 'ninyo', 'nila',
+    'akin', 'aking', 'iyo', 'iyong', 'kanya', 'kanyang', 'amin', 'aming',
+    'atin', 'ating', 'inyo', 'inyong', 'kanila', 'kanilang',
+    'ito', 'iyan', 'iyon', 'dito', 'diyan', 'doon', 'nito', 'niyan', 'niyon',
+    // Common English function words / pronouns
+    'the', 'and', 'of', 'to', 'in', 'a', 'an', 'is', 'are', 'was', 'were', 'be',
+    'he', 'she', 'it', 'they', 'we', 'you', 'his', 'her', 'its', 'their', 'our', 'your',
+    'that', 'this', 'for', 'with', 'from', 'by', 'on', 'as', 'not', 'but', 'or',
   ]);
 
-  function isParticle(w) {
-    return TAGALOG_PARTICLES.has((w || '').toLowerCase());
+  function isFunctionWord(w) {
+    const clean = (w || '').toLowerCase().replace(/^['’\-]+|['’\-]+$/g, '');
+    return !clean || FUNCTION_WORDS.has(clean);
   }
 
   // Length of the longest contiguous common substring between two lowercase words.
@@ -194,10 +213,12 @@
   //   - Raw sequential substring match (>= 4 chars) scores 40 + substrLen
   // Particles never match via roots or substrings.
   function wordAffinityScore(tmWord, tmRoots, dstWord, dstRoots) {
-    if (isParticle(tmWord) || isParticle(dstWord)) return 0;
+    if (isFunctionWord(tmWord) || isFunctionWord(dstWord)) return 0;
     const rootLen = sharedRootScore(tmRoots, dstRoots);
     if (rootLen >= 3) return 100 + rootLen;
-    const subLen = longestCommonSubstrLen(tmWord, dstWord);
+    const cleanTm = (tmWord || '').toLowerCase().replace(/^['’\-]+|['’\-]+$/g, '');
+    const cleanDst = (dstWord || '').toLowerCase().replace(/^['’\-]+|['’\-]+$/g, '');
+    const subLen = longestCommonSubstrLen(cleanTm, cleanDst);
     if (subLen >= 4) return 40 + subLen;
     return 0;
   }
@@ -249,7 +270,7 @@
   //   1. Longest contiguous unlinked sub-run (most matched words),
   //   2. On tie, highest total character length (prefers content words over short particles),
   //   3. On tie, nearest after `afterIdx` (wrapping around).
-  function findPartialUnlinkedWords(words, dstSyn, linked, afterIdx) {
+  function findPartialUnlinkedWords(words, dstSyn, linked, afterIdx, minLen = 1) {
     if (!words || words.length < 2) return [];
     const ws = linkableWorkIdxs(dstSyn);
     if (!ws.length) return [];
@@ -261,13 +282,14 @@
     let bestCharLen = 0;
     let bestAfter = false;
 
-    for (let len = words.length - 1; len >= 1; len--) {
+    const floor = Math.max(1, minLen);
+    for (let len = words.length - 1; len >= floor; len--) {
       if (len < bestWordCount) break;
       for (let start = 0; start + len <= words.length; start++) {
         const sub = words.slice(start, start + len);
-        // Never allow standalone Tagalog particles (ang, sa, mga, ng, na, etc.)
+        // Never allow standalone Tagalog particles, pronouns, or function words
         // from a multi-word TM entry to match by themselves.
-        if (sub.every(isParticle)) continue;
+        if (sub.every(isFunctionWord)) continue;
         const charLen = sub.reduce((acc, w) => acc + w.length, 0);
         const runs = [];
         for (let k = 0; k + len <= ws.length; k++) {
@@ -353,7 +375,7 @@
     for (const j of ws) {
       if (linked.has(j)) continue;
       const dstWord = (dstSyn[j].text || '').toLowerCase();
-      if (isParticle(dstWord)) continue;
+      if (isFunctionWord(dstWord)) continue;
       const dRoots = rootsOfDst(j);
       let score = 0;
       for (let x = 0; x < words.length; x++) {
@@ -408,15 +430,17 @@
       if (found.length) return { idxs: found, source: 'memory', alt: a, partial: false, rootMatch: true };
     }
 
-    // 3. Partial exact unlinked match (non-particle content words only)
+    // 3. Multi-word (>= 2) partial exact unlinked sub-run containing a content word
     for (const a of list) {
       const words = (a && a.words) || [];
-      if (words.length < 2) continue;
-      const found = findPartialUnlinkedWords(words, dstSyn, linked, lastDstIdx);
+      if (words.length < 3) continue;
+      const found = findPartialUnlinkedWords(words, dstSyn, linked, lastDstIdx, 2);
       if (found.length) return { idxs: found, source: 'memory', alt: a, partial: true, rootMatch: false };
     }
 
     // 4. Root-word / 4+ sequential char match on content words (frequency order)
+    // Runs ahead of single-word partial leftovers so content-word roots (e.g.,
+    // "magpatuli" / "ang tutuliin" -> "magpapatuli") win over stray words.
     for (const a of list) {
       const words = (a && a.words) || [];
       if (!words.length) continue;
@@ -424,7 +448,15 @@
       if (found.length) return { idxs: found, source: 'memory', alt: a, partial: words.length > found.length, rootMatch: true };
     }
 
-    // 4. Fallback: next unlinked non-italic word in active Work Text
+    // 5. Single-word partial exact match for short (< 4 char) non-function content words
+    for (const a of list) {
+      const words = (a && a.words) || [];
+      if (words.length < 2) continue;
+      const found = findPartialUnlinkedWords(words, dstSyn, linked, lastDstIdx, 1);
+      if (found.length) return { idxs: found, source: 'memory', alt: a, partial: true, rootMatch: false };
+    }
+
+    // 6. Fallback: next unlinked non-italic word in active Work Text
     const next = nextUnlinkedWork(dstSyn, linked, lastDstIdx);
     if (next >= 0) return { idxs: [next], source: 'next', alt: null, partial: false, rootMatch: false };
     return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };

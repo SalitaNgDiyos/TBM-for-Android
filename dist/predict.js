@@ -3,8 +3,8 @@
 //
 // Predicts the active Work Text word(s) to auto-select for the current unlinked
 // Source word:
-//   1. Full exact unlinked match from Translation Memory (contiguous run first,
-//      then close non-contiguous match), in TM frequency order.
+//   1. Full exact unlinked sequence match from Translation Memory (strict
+//      contiguous word order), in TM frequency order.
 //   2. Partial exact unlinked match from multi-word Translation Memory hits
 //      (longest contiguous unlinked sub-run, then longer content word, then
 //      nearest after the last linked Work Text word), in TM frequency order.
@@ -181,10 +181,8 @@
     return runs.find(r => r[0] > after) || runs[0];
   }
 
-  // Find all `words` (lowercase strings) among UNLINKED non-italic Work Text words.
-  // Prefers contiguous unlinked runs (nearest after `afterIdx`, wrapping around),
-  // else individual unlinked words within a close window (e.g., enclitic inserted
-  // between words of a phrase).
+  // Find `words` (lowercase strings) as an EXACT contiguous unlinked sequence
+  // in the active Work Text (nearest after `afterIdx`, wrapping around).
   function findUnlinkedWords(words, dstSyn, linked, afterIdx) {
     if (!words || !words.length) return [];
     const ws = linkableWorkIdxs(dstSyn);
@@ -201,28 +199,7 @@
       }
       if (ok) runs.push(ws.slice(k, k + words.length));
     }
-    if (runs.length) return pickNearestRun(runs, after);
-
-    if (words.length < 2) return [];
-
-    const maxSpan = words.length + 2;
-    const posOf = new Map();
-    ws.forEach((j, pos) => posOf.set(j, pos));
-    const out = [];
-    const used = new Set();
-    for (const w of words) {
-      let j = ws.find(idx => idx > after && !linked.has(idx) && !used.has(idx) && low(idx) === w);
-      if (j === undefined) {
-        j = ws.find(idx => !linked.has(idx) && !used.has(idx) && low(idx) === w);
-      }
-      if (j === undefined) return [];
-      used.add(j);
-      out.push(j);
-    }
-    const positions = out.map(j => posOf.get(j));
-    const span = Math.max(...positions) - Math.min(...positions) + 1;
-    if (span > maxSpan) return [];
-    return out.sort((a, b) => a - b);
+    return runs.length ? pickNearestRun(runs, after) : [];
   }
 
   // For a multi-word TM entry whose full phrase is not unlinked in the verse,

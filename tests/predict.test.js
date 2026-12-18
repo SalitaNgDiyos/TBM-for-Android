@@ -170,16 +170,26 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'Panginoon')]);
 }
 
-// 12. Close non-contiguous enclitic match still matches as full multi-word TM hit
+// 12. Multi-word TM entries require exact contiguous word sequence (no non-contiguous or reversed multi-word matches)
 {
-  const dst = T.parseVerse('Sinabi na niya sa kanila.', 1);
+  // Non-contiguous: "Sinabi na niya" does NOT match ["sinabi", "niya"] as a full 2-word sequence
+  const dstSplit = T.parseVerse('Sinabi na niya sa kanila.', 1);
   const alts = [
     { translation: 'sinabi niya', words: ['sinabi', 'niya'], occurrences: 30, linked: 0 },
   ];
-  const res = P.predictWorkLink(alts, dst, [], -1);
-  assert.strictEqual(res.source, 'memory');
-  assert.strictEqual(res.partial, false);
-  assert.deepStrictEqual(res.idxs, [idx(dst, 'Sinabi'), idx(dst, 'niya')]);
+  assert.deepStrictEqual(P.findUnlinkedWords(['sinabi', 'niya'], dstSplit, new Set(), -1), []);
+  const resSplit = P.predictWorkLink(alts, dstSplit, [], -1);
+  assert.strictEqual(resSplit.source, 'memory');
+  assert.strictEqual(resSplit.partial, true);
+  assert.deepStrictEqual(resSplit.idxs, [idx(dstSplit, 'Sinabi')]);
+
+  // Reversed order: "niya sinabi" does NOT match ["sinabi", "niya"] as a full 2-word sequence
+  const dstRev = T.parseVerse('Nang niya sinabi ito.', 1);
+  assert.deepStrictEqual(P.findUnlinkedWords(['sinabi', 'niya'], dstRev, new Set(), -1), []);
+  const resRev = P.predictWorkLink(alts, dstRev, [], -1);
+  assert.strictEqual(resRev.source, 'memory');
+  assert.strictEqual(resRev.partial, true);
+  assert.deepStrictEqual(resRev.idxs, [idx(dstRev, 'sinabi')]);
 }
 
 // 13. Root-word match: Tagalog verb infixes, prefixes, suffixes & CV reduplication

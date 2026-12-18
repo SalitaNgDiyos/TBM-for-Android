@@ -25,7 +25,7 @@
       '4. Tap Confirm (bottom right). The words become linked and the next Source word and Work Text prediction are selected.',
       'You can also go the other way round: tap the Work Text words first, then tap the Source word.',
       'Shortcut: tap and hold a Work Text word (in either Work Text) to add it to the words you have marked and Confirm in one step. It works with several Source or Work Text words selected.',
-      'If you tap a word with Link off and then turn Link on, that word stays selected (no jump to the next word until you Confirm).',
+      'If you tap a word with Link off and then turn Link on, that word—along with any linked Source or Work Text word(s)—stays selected (no jump to the next word until you Confirm).',
       'Linked words are shown stronger, unlinked words dimmer. Only the selected word and the words linked to a tapped word are highlighted.',
     ], show: { sel: '#dock .switch', text: 'Turn Link on to start linking.' } },
     { id: 'unlink', title: 'Unlinking and clearing', body: [

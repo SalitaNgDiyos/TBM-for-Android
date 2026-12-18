@@ -734,8 +734,17 @@ $('chkLinkMode').onchange = () => {
       state.sel.add(f.idx);
       state.mark = dstLinkedTo(state.sel);
       state.mark2 = state.dual ? dstLinkedTo(state.sel, state.pairs2) : new Set();
-    } else if (f.side === 'dst') state.mark.add(f.idx);
-    else state.mark2.add(f.idx);
+    } else if (f.side === 'dst') {
+      state.sel = srcLinkedTo(f.idx, state.pairs);
+      state.mark = state.sel.size ? dstLinkedTo(state.sel, state.pairs) : new Set([f.idx]);
+      state.mark.add(f.idx);
+      state.mark2 = state.dual && state.sel.size ? dstLinkedTo(state.sel, state.pairs2) : new Set();
+    } else {
+      state.sel = srcLinkedTo(f.idx, state.pairs2);
+      state.mark = state.sel.size ? dstLinkedTo(state.sel, state.pairs) : new Set();
+      state.mark2 = state.sel.size ? dstLinkedTo(state.sel, state.pairs2) : new Set([f.idx]);
+      state.mark2.add(f.idx);
+    }
   } else if (state.linkMode && state.verse) autoSelect(-1);
   else { state.sel = new Set(); state.mark = new Set(); state.mark2 = new Set(); state.phrase = false; state.done = false; }
   refresh();

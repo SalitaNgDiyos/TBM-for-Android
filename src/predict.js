@@ -3,15 +3,162 @@
 //
 // Predicts the active Work Text word(s) to auto-select for the current unlinked
 // Source word:
-//   1. Full unlinked match from Translation Memory (contiguous run first, then
-//      close non-contiguous match), in TM frequency order.
-//   2. Partial unlinked match from multi-word Translation Memory hits (choosing
-//      the best unlinked sub-run or word from any multi-word TM entry), in TM
-//      frequency order.
-//   3. Fallback: the next unlinked non-italic word in the active Work Text
+//   1. Full exact unlinked match from Translation Memory (contiguous run first,
+//      then close non-contiguous match), in TM frequency order.
+//   2. Partial exact unlinked match from multi-word Translation Memory hits
+//      (longest contiguous unlinked sub-run, then longer content word, then
+//      nearest after the last linked Work Text word), in TM frequency order.
+//   3. Root-word / morphological match between Translation Memory words and
+//      unlinked active Work Text words (supporting Tagalog prefixes, infixes,
+//      suffixes, CV reduplication, and English inflections), in TM frequency
+//      order.
+//   4. Fallback: the next unlinked non-italic word in the active Work Text
 //      after the last linked Work Text word (wrapping around).
 (function (root) {
   'use strict';
+
+  const TAGALOG_PREFIXES = [
+    'nakapag', 'makapag', 'ipagpa', 'ipinag', 'pinag', 'nagpa', 'magpa', 'pagpa',
+    'ipina', 'mapag', 'napag', 'nakiki', 'makiki', 'pakiki', 'ipag', 'pina',
+    'naka', 'maka', 'paka', 'naki', 'maki', 'paki', 'nang', 'mang', 'pang',
+    'nag', 'mag', 'pag', 'ipa', 'ika', 'ina', 'ka', 'na', 'ma', 'pa', 'ni', 'um', 'in', 'i',
+  ];
+
+  const TAGALOG_SUFFIXES = ['han', 'hin', 'an', 'in'];
+
+  const VOWELS = 'aeiou';
+
+  function isVowel(ch) {
+    return ch.length === 1 && VOWELS.indexOf(ch) >= 0;
+  }
+
+  function stripReduplication(w) {
+    // Full CV reduplication at start: "sasabi" -> "sabi", "kikita" -> "kita"
+    if (w.length >= 5 && !isVowel(w[0]) && isVowel(w[1]) && w[0] === w[2] && w[1] === w[3]) {
+      return w.slice(2);
+    }
+    // Vowel reduplication at start: "aalis" -> "alis", "iibig" -> "ibig"
+    if (w.length >= 4 && isVowel(w[0]) && w[0] === w[1]) {
+      return w.slice(1);
+    }
+    return '';
+  }
+
+  function stripTagalogInfix(w) {
+    // -in- or -um- after initial consonant: "sinabi" -> "sabi", "lumakad" -> "lakad"
+    if (w.length >= 5 && !isVowel(w[0])) {
+      const inf = w.slice(1, 3);
+      if (inf === 'in' || inf === 'um') {
+        const stem = w[0] + w.slice(3);
+        if (stem.length >= 3) return stem;
+      }
+    }
+    return '';
+  }
+
+  // Extract candidate root words / stems for a lowercase word (len >= 4).
+  // Short words (< 4 chars) only match via exact Tiers 1-2 to avoid false hits
+  // on particles like "ang", "mga", "sa", "ng", "the", "and".
+  function extractRoots(word) {
+    const clean = (word || '').toLowerCase().replace(/^['’\-]+|['’\-]+$/g, '');
+    const roots = new Set();
+    if (clean.length < 4) return roots;
+
+    const queue = [];
+    const enqueue = s => {
+      if (!s || s.length < 3 || roots.has(s)) return;
+      roots.add(s);
+      queue.push(s);
+    };
+
+    // Hyphenated Tagalog forms: "pag-ibig" -> "ibig", "araw-araw" -> "araw"
+    if (clean.includes('-')) {
+      const parts = clean.split('-').filter(Boolean);
+      for (const p of parts) {
+        if (p.length >= 4) enqueue(p);
+      }
+    }
+    enqueue(clean);
+
+    // Strip Tagalog "-ng" linker after a vowel: "haring" -> "hari", "lupang" -> "lupa"
+    if (clean.length >= 5 && clean.endsWith('ng') && isVowel(clean[clean.length - 3])) {
+      enqueue(clean.slice(0, -2));
+    }
+
+    // BFS up to a small cap for Tagalog prefixes, infixes, reduplication, suffixes
+    let head = 0;
+    while (head < queue.length && roots.size < 24) {
+      const cur = queue[head++];
+
+      const noRedup = stripReduplication(cur);
+      if (noRedup && noRedup.length >= 3) enqueue(noRedup);
+
+      const noInf = stripTagalogInfix(cur);
+      if (noInf && noInf.length >= 3) {
+        enqueue(noInf);
+        const r2 = stripReduplication(noInf);
+        if (r2 && r2.length >= 3) enqueue(r2);
+      }
+
+      for (const pre of TAGALOG_PREFIXES) {
+        if (cur.length - pre.length >= 3 && cur.startsWith(pre)) {
+          const rest = cur.slice(pre.length);
+          enqueue(rest);
+          if (rest.startsWith('r') && rest.length >= 4) enqueue('d' + rest.slice(1));
+        }
+      }
+
+      for (const suf of TAGALOG_SUFFIXES) {
+        if (cur.length - suf.length >= 3 && cur.endsWith(suf)) {
+          const stem = cur.slice(0, -suf.length);
+          enqueue(stem);
+          // Tagalog o/u and d/r alternation before suffix: "turuan" -> "turo", "luhuran" -> "luhod"
+          if (stem.endsWith('u') && stem.length >= 4) enqueue(stem.slice(0, -1) + 'o');
+          if (stem.endsWith('r') && stem.length >= 4) enqueue(stem.slice(0, -1) + 'd');
+          const lastU = stem.lastIndexOf('u');
+          if (lastU >= stem.length - 2 && lastU > 0 && stem.length >= 4) {
+            const alt = stem.slice(0, lastU) + 'o' + stem.slice(lastU + 1);
+            enqueue(alt);
+            if (alt.endsWith('r')) enqueue(alt.slice(0, -1) + 'd');
+          }
+        }
+      }
+    }
+
+    // Common English inflections (only on non-hyphenated words >= 4 chars)
+    if (!clean.includes('-')) {
+      if (clean.length >= 5 && clean.endsWith('ies')) enqueue(clean.slice(0, -3) + 'y');
+      if (clean.length >= 5 && clean.endsWith('ied')) enqueue(clean.slice(0, -3) + 'y');
+      if (clean.length >= 6 && clean.endsWith('ing')) {
+        const stem = clean.slice(0, -3);
+        enqueue(stem);
+        enqueue(stem + 'e');
+        if (stem.length >= 4 && stem[stem.length - 1] === stem[stem.length - 2]) enqueue(stem.slice(0, -1));
+      }
+      if (clean.length >= 5 && clean.endsWith('ed')) {
+        const stem = clean.slice(0, -2);
+        enqueue(stem);
+        enqueue(stem + 'e');
+        if (stem.length >= 4 && stem[stem.length - 1] === stem[stem.length - 2]) enqueue(stem.slice(0, -1));
+      }
+      if (clean.length >= 5 && clean.endsWith('es')) enqueue(clean.slice(0, -2));
+      if (clean.length >= 4 && clean.endsWith('s') && !clean.endsWith('ss')) enqueue(clean.slice(0, -1));
+      if (clean.length >= 6 && clean.endsWith('ly')) enqueue(clean.slice(0, -2));
+      if (clean.length >= 7 && clean.endsWith('ness')) enqueue(clean.slice(0, -4));
+    }
+
+    return roots;
+  }
+
+  // Returns the longest shared root length (>= 3) between two root sets, or 0.
+  function sharedRootScore(rootsA, rootsB) {
+    if (!rootsA.size || !rootsB.size) return 0;
+    let best = 0;
+    for (const r of rootsA) {
+      if (r.length > best && rootsB.has(r)) best = r.length;
+    }
+    return best;
+  }
 
   function linkedWorkSet(pairs) {
     const sb = new Set();
@@ -58,7 +205,6 @@
 
     if (words.length < 2) return [];
 
-    // Close non-contiguous full match (allows up to 2 intervening words).
     const maxSpan = words.length + 2;
     const posOf = new Map();
     ws.forEach((j, pos) => posOf.set(j, pos));
@@ -80,7 +226,7 @@
   }
 
   // For a multi-word TM entry whose full phrase is not unlinked in the verse,
-  // find the best unlinked sub-run or individual word hit from `words`:
+  // find the best exact unlinked sub-run or individual word hit from `words`:
   //   1. Longest contiguous unlinked sub-run (most matched words),
   //   2. On tie, highest total character length (prefers content words over short particles),
   //   3. On tie, nearest after `afterIdx` (wrapping around).
@@ -129,6 +275,83 @@
     return best;
   }
 
+  function findRootPhraseRun(words, dstSyn, linked, afterIdx, dstRootsMap) {
+    if (!words || words.length < 2) return [];
+    const ws = linkableWorkIdxs(dstSyn);
+    if (!ws.length) return [];
+    const after = typeof afterIdx === 'number' ? afterIdx : -1;
+    const low = j => (dstSyn[j].text || '').toLowerCase();
+    const rootsOfDst = j => {
+      if (dstRootsMap && dstRootsMap.has(j)) return dstRootsMap.get(j);
+      const r = extractRoots(dstSyn[j].text);
+      if (dstRootsMap) dstRootsMap.set(j, r);
+      return r;
+    };
+    const tmRoots = words.map(w => extractRoots(w));
+    const runs = [];
+    for (let k = 0; k + words.length <= ws.length; k++) {
+      let ok = true;
+      let hasRootHit = false;
+      for (let x = 0; x < words.length; x++) {
+        const j = ws[k + x];
+        if (linked.has(j)) { ok = false; break; }
+        if (low(j) === words[x]) continue;
+        if (sharedRootScore(tmRoots[x], rootsOfDst(j)) >= 3) {
+          hasRootHit = true;
+        } else {
+          ok = false;
+          break;
+        }
+      }
+      if (ok && hasRootHit) runs.push(ws.slice(k, k + words.length));
+    }
+    return runs.length ? pickNearestRun(runs, after) : [];
+  }
+
+  // Root-word matching between TM `words` and unlinked active Work Text words.
+  function findRootUnlinkedWords(words, dstSyn, linked, afterIdx, dstRootsMap) {
+    if (!words || !words.length) return [];
+    const phrase = findRootPhraseRun(words, dstSyn, linked, afterIdx, dstRootsMap);
+    if (phrase.length) return phrase;
+    const ws = linkableWorkIdxs(dstSyn);
+    if (!ws.length) return [];
+    const after = typeof afterIdx === 'number' ? afterIdx : -1;
+    const rootsOfDst = j => {
+      if (dstRootsMap && dstRootsMap.has(j)) return dstRootsMap.get(j);
+      const r = extractRoots(dstSyn[j].text);
+      if (dstRootsMap) dstRootsMap.set(j, r);
+      return r;
+    };
+    const tmRoots = words.map(w => extractRoots(w));
+
+    // Single unlinked word sharing the longest root with any TM word
+    let bestIdx = -1;
+    let bestScore = 0;
+    let bestAfter = false;
+    for (const j of ws) {
+      if (linked.has(j)) continue;
+      const dRoots = rootsOfDst(j);
+      if (!dRoots.size) continue;
+      let score = 0;
+      for (let x = 0; x < words.length; x++) {
+        const s = sharedRootScore(tmRoots[x], dRoots);
+        if (s > score) score = s;
+      }
+      if (score < 3) continue;
+      const isAfter = j > after;
+      const better =
+        score > bestScore ||
+        (score === bestScore && isAfter && !bestAfter) ||
+        (score === bestScore && isAfter === bestAfter && bestIdx >= 0 && j < bestIdx);
+      if (better) {
+        bestIdx = j;
+        bestScore = score;
+        bestAfter = isAfter;
+      }
+    }
+    return bestIdx >= 0 ? [bestIdx] : [];
+  }
+
   // Next unlinked non-italic word in the active Work Text after `afterIdx`,
   // wrapping around to the start of the verse.
   function nextUnlinkedWork(dstSyn, linked, afterIdx) {
@@ -144,29 +367,54 @@
     const linked = linkedWorkSet(pairs);
     const list = alts || [];
 
-    // 1. Full unlinked match from TM (frequency order)
+    // 1. Full exact unlinked match from TM (frequency order)
     for (const a of list) {
       const words = (a && a.words) || [];
       if (!words.length) continue;
       const found = findUnlinkedWords(words, dstSyn, linked, lastDstIdx);
-      if (found.length) return { idxs: found, source: 'memory', alt: a, partial: false };
+      if (found.length) return { idxs: found, source: 'memory', alt: a, partial: false, rootMatch: false };
     }
 
-    // 2. Partial unlinked match from any multi-word TM hit (frequency order)
+    const dstRootsMap = new Map();
+
+    // 2. Full multi-word contiguous root-word match (e.g., "ng hari" -> "ng haring")
+    for (const a of list) {
+      const words = (a && a.words) || [];
+      if (words.length < 2) continue;
+      const found = findRootPhraseRun(words, dstSyn, linked, lastDstIdx, dstRootsMap);
+      if (found.length) return { idxs: found, source: 'memory', alt: a, partial: false, rootMatch: true };
+    }
+
+    // 3. Partial exact unlinked match from any multi-word TM hit (frequency order)
     for (const a of list) {
       const words = (a && a.words) || [];
       if (words.length < 2) continue;
       const found = findPartialUnlinkedWords(words, dstSyn, linked, lastDstIdx);
-      if (found.length) return { idxs: found, source: 'memory', alt: a, partial: true };
+      if (found.length) return { idxs: found, source: 'memory', alt: a, partial: true, rootMatch: false };
     }
 
-    // 3. Fallback: next unlinked non-italic word in active Work Text
+    // 4. Single-word root-word match between TM words and unlinked active Work Text words (frequency order)
+    for (const a of list) {
+      const words = (a && a.words) || [];
+      if (!words.length) continue;
+      const found = findRootUnlinkedWords(words, dstSyn, linked, lastDstIdx, dstRootsMap);
+      if (found.length) return { idxs: found, source: 'memory', alt: a, partial: words.length > found.length, rootMatch: true };
+    }
+
+    // 4. Fallback: next unlinked non-italic word in active Work Text
     const next = nextUnlinkedWork(dstSyn, linked, lastDstIdx);
-    if (next >= 0) return { idxs: [next], source: 'next', alt: null, partial: false };
-    return { idxs: [], source: 'none', alt: null, partial: false };
+    if (next >= 0) return { idxs: [next], source: 'next', alt: null, partial: false, rootMatch: false };
+    return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };
   }
 
-  const api = { findUnlinkedWords, findPartialUnlinkedWords, nextUnlinkedWork, predictWorkLink };
+  const api = {
+    extractRoots,
+    findUnlinkedWords,
+    findPartialUnlinkedWords,
+    findRootUnlinkedWords,
+    nextUnlinkedWork,
+    predictWorkLink,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TbmPredict = api;
 })(typeof window !== 'undefined' ? window : globalThis);

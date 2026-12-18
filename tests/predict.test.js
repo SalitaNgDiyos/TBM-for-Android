@@ -25,6 +25,7 @@ const idx = (syn, w, occurrence = 0) => {
   ];
   const res = P.predictWorkLink(alts, dst, [], -1);
   assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, false);
   assert.deepStrictEqual(res.idxs, [idx(dst, 'Diyos')]);
 }
 
@@ -36,6 +37,7 @@ const idx = (syn, w, occurrence = 0) => {
   ];
   const res = P.predictWorkLink(alts, dst, [], -1);
   assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, false);
   assert.deepStrictEqual(res.idxs, [idx(dst, 'ng'), idx(dst, 'Diyos')]);
 }
 
@@ -51,7 +53,6 @@ const idx = (syn, w, occurrence = 0) => {
   assert.strictEqual(afterLangit.source, 'memory');
   assert.deepStrictEqual(afterLangit.idxs, [ang2]);
 
-  // Wrap around when lastDstIdx is already at or past ang2
   const wrapped = P.predictWorkLink(alts, dst, [], ang2);
   assert.strictEqual(wrapped.source, 'memory');
   assert.deepStrictEqual(wrapped.idxs, [ang1]);
@@ -70,7 +71,6 @@ const idx = (syn, w, occurrence = 0) => {
   assert.strictEqual(res.source, 'memory');
   assert.deepStrictEqual(res.idxs, [idx(dst, 'Sinabi')]);
 
-  // When all TM suggestions are already linked, fall back to next unlinked word
   const pairs2 = [{ a: [0], b: [panginoon] }, { a: [1], b: [idx(dst, 'Sinabi')] }];
   const res2 = P.predictWorkLink(alts, dst, pairs2, idx(dst, 'Sinabi'));
   assert.strictEqual(res2.source, 'next');
@@ -85,12 +85,10 @@ const idx = (syn, w, occurrence = 0) => {
   const niya = idx(dst, 'niya');
   const pairs = [{ a: [0], b: [at] }, { a: [1], b: [sinabi] }];
 
-  // Skips italic "po" and selects "niya"
   const res = P.predictWorkLink([], dst, pairs, sinabi);
   assert.strictEqual(res.source, 'next');
   assert.deepStrictEqual(res.idxs, [niya]);
 
-  // Also works when TM has non-matching alternatives
   const resMiss = P.predictWorkLink(
     [{ translation: 'hindi-dito', words: ['hindi-dito'], occurrences: 5, linked: 0 }],
     dst,
@@ -121,4 +119,67 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, []);
 }
 
-console.log('predict tests passed (7 cases)');
+// 8. Partial match from multi-word TM hit when one word is absent or already linked
+{
+  const dst = T.parseVerse('At sinabi ng Diyos sa kanya.', 1);
+  const pairs = [{ a: [0], b: [idx(dst, 'At')] }];
+  const alts = [
+    { translation: 'sinabi niya', words: ['sinabi', 'niya'], occurrences: 45, linked: 0 },
+  ];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'At'));
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, true);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'sinabi')]);
+}
+
+// 9. Multi-word TM hit prefers longest contiguous unlinked sub-run
+{
+  const dst = T.parseVerse('Nakatayo sila sa harapan ng hari.', 1);
+  const pairs = [{ a: [0], b: [idx(dst, 'sa')] }];
+  const alts = [
+    { translation: 'sa harapan ng Panginoon', words: ['sa', 'harapan', 'ng', 'panginoon'], occurrences: 15, linked: 0 },
+  ];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'sa'));
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, true);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'harapan'), idx(dst, 'ng')]);
+}
+
+// 10. Full match on lower-ranked TM entry beats partial match on higher-ranked TM entry
+{
+  const dst = T.parseVerse('Nagsabi ang hari sa kanya.', 1);
+  const alts = [
+    { translation: 'sinabi ang', words: ['sinabi', 'ang'], occurrences: 80, linked: 0 },
+    { translation: 'nagsabi', words: ['nagsabi'], occurrences: 12, linked: 0 },
+  ];
+  const res = P.predictWorkLink(alts, dst, [], -1);
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, false);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'Nagsabi')]);
+}
+
+// 11. Distant split words do not merge falsely; partial match prefers longer content word over short particle
+{
+  const dst = T.parseVerse('ang langit at sa Panginoon', 1);
+  const alts = [
+    { translation: 'ang Panginoon', words: ['ang', 'panginoon'], occurrences: 60, linked: 0 },
+  ];
+  const res = P.predictWorkLink(alts, dst, [], -1);
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, true);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'Panginoon')]);
+}
+
+// 12. Close non-contiguous enclitic match still matches as full multi-word TM hit
+{
+  const dst = T.parseVerse('Sinabi na niya sa kanila.', 1);
+  const alts = [
+    { translation: 'sinabi niya', words: ['sinabi', 'niya'], occurrences: 30, linked: 0 },
+  ];
+  const res = P.predictWorkLink(alts, dst, [], -1);
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, false);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'Sinabi'), idx(dst, 'niya')]);
+}
+
+console.log('predict tests passed (12 cases)');

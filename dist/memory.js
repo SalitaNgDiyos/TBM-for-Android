@@ -241,8 +241,11 @@ async function memLoadLinked() {
 
 window.memOnProject = async function () {
   try { await memLoadLinked(); } catch (_) { mem.linked = []; }
-  // builds the memory in the background, so the first word tapped answers quickly
-  invoke('memory_suggestions', { key: '', linked: memLinkedPaths() }).catch(() => {});
+  // Automatically update Assoc./Translation Memory every time a project loads.
+  invoke('maint_rebuild_memory')
+    .then(() => invoke('memory_suggestions', { key: '', linked: memLinkedPaths() }))
+    .then(() => { if (state.verse && window.memShow) guarded(window.memShow); })
+    .catch(() => {});
 };
 
 async function memSaveLinked() {

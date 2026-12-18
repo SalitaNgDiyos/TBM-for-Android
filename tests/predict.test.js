@@ -132,7 +132,7 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'sinabi')]);
 }
 
-// 9. Multi-word TM hit prefers longest contiguous unlinked sub-run
+// 9. Multi-word TM hit prefers longest contiguous unlinked sub-run containing a content word
 {
   const dst = T.parseVerse('Nakatayo sila sa harapan ng hari.', 1);
   const pairs = [{ a: [0], b: [idx(dst, 'sa')] }];
@@ -270,4 +270,54 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'sasabihin')]);
 }
 
-console.log('predict tests passed (18 cases)');
+// 19. Genesis 17:14: standalone Tagalog particles (ang, sa, mga, ng, na, ay) never match alone;
+//     matches content word via root word or 4+ sequential chars (tuli -> magpapatuli)
+{
+  const dst = T.parseVerse(
+    'At ang lalakeng hindi tuli, na hindi magpapatuli sa laman ng balat ng noo ng kanyang ari sa ika-8 araw, ang kaluluwang iyon ay lubos na pupuksain.',
+    1
+  );
+  const pairs = [
+    { a: [0], b: [idx(dst, 'At')] },
+    { a: [1], b: [idx(dst, 'ang', 0)] },
+    { a: [2], b: [idx(dst, 'lalakeng')] },
+    { a: [3], b: [idx(dst, 'hindi', 0)] },
+    { a: [4], b: [idx(dst, 'tuli')] },
+  ];
+  const alts = [
+    { translation: 'magpatuli', words: ['magpatuli'], occurrences: 2, linked: 2 },
+    { translation: 'ang tutuliin', words: ['ang', 'tutuliin'], occurrences: 1, linked: 0 },
+    { translation: 'ay tinuli na', words: ['ay', 'tinuli', 'na'], occurrences: 1, linked: 1 },
+  ];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'tuli'));
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.rootMatch, true);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'magpapatuli')]);
+
+  // Also test "ang tutuliin" alone without "magpatuli" in TM
+  const resOnly = P.predictWorkLink(
+    [{ translation: 'ang tutuliin', words: ['ang', 'tutuliin'], occurrences: 1, linked: 0 }],
+    dst,
+    pairs,
+    idx(dst, 'tuli')
+  );
+  assert.strictEqual(resOnly.source, 'memory');
+  assert.strictEqual(resOnly.rootMatch, true);
+  assert.deepStrictEqual(resOnly.idxs, [idx(dst, 'magpapatuli')]);
+}
+
+// 20. Standalone particles ("sa", "mga", "ng", "na") never match by themselves from a multi-word TM hit
+{
+  const dst = T.parseVerse('Naglakad siya sa mga daan ng na bundok.', 1);
+  for (const [label, words] of [
+    ['sa bundok', ['sa', 'xyzqwer']],
+    ['mga tao', ['mga', 'xyzqwer']],
+    ['ng hari', ['ng', 'xyzqwer']],
+    ['na bato', ['na', 'xyzqwer']],
+  ]) {
+    const res = P.findPartialUnlinkedWords(words, dst, new Set(), -1);
+    assert.deepStrictEqual(res, [], `${label} must not match standalone particle`);
+  }
+}
+
+console.log('predict tests passed (20 cases)');

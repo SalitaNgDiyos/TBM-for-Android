@@ -26,6 +26,35 @@
 
   const TAGALOG_SUFFIXES = ['han', 'hin', 'an', 'in'];
 
+  const TAGALOG_PARTICLES = new Set([
+    'ang', 'sa', 'mga', 'ng', 'na', 'ay', 'ni', 'si', 'kay', 'nang', 'at', 'o',
+  ]);
+
+  function isParticle(w) {
+    return TAGALOG_PARTICLES.has((w || '').toLowerCase());
+  }
+
+  // Length of the longest contiguous common substring between two lowercase words.
+  function longestCommonSubstrLen(a, b) {
+    if (!a || !b || a.length < 4 || b.length < 4) return 0;
+    let best = 0;
+    const prev = new Array(b.length + 1).fill(0);
+    for (let i = 1; i <= a.length; i++) {
+      let prevDiag = 0;
+      for (let j = 1; j <= b.length; j++) {
+        const tmp = prev[j];
+        if (a[i - 1] === b[j - 1]) {
+          prev[j] = prevDiag + 1;
+          if (prev[j] > best) best = prev[j];
+        } else {
+          prev[j] = 0;
+        }
+        prevDiag = tmp;
+      }
+    }
+    return best;
+  }
+
   const VOWELS = 'aeiou';
 
   function isVowel(ch) {
@@ -160,6 +189,19 @@
     return best;
   }
 
+  // Combined score comparing a TM word against a Work Text word:
+  //   - Exact morphological root match (>= 3 chars) scores 100 + rootLen
+  //   - Raw sequential substring match (>= 4 chars) scores 40 + substrLen
+  // Particles never match via roots or substrings.
+  function wordAffinityScore(tmWord, tmRoots, dstWord, dstRoots) {
+    if (isParticle(tmWord) || isParticle(dstWord)) return 0;
+    const rootLen = sharedRootScore(tmRoots, dstRoots);
+    if (rootLen >= 3) return 100 + rootLen;
+    const subLen = longestCommonSubstrLen(tmWord, dstWord);
+    if (subLen >= 4) return 40 + subLen;
+    return 0;
+  }
+
   function linkedWorkSet(pairs) {
     const sb = new Set();
     for (const p of pairs || []) {
@@ -223,6 +265,9 @@
       if (len < bestWordCount) break;
       for (let start = 0; start + len <= words.length; start++) {
         const sub = words.slice(start, start + len);
+        // Never allow standalone Tagalog particles (ang, sa, mga, ng, na, etc.)
+        // from a multi-word TM entry to match by themselves.
+        if (sub.every(isParticle)) continue;
         const charLen = sub.reduce((acc, w) => acc + w.length, 0);
         const runs = [];
         for (let k = 0; k + len <= ws.length; k++) {
@@ -307,14 +352,15 @@
     let bestAfter = false;
     for (const j of ws) {
       if (linked.has(j)) continue;
+      const dstWord = (dstSyn[j].text || '').toLowerCase();
+      if (isParticle(dstWord)) continue;
       const dRoots = rootsOfDst(j);
-      if (!dRoots.size) continue;
       let score = 0;
       for (let x = 0; x < words.length; x++) {
-        const s = sharedRootScore(tmRoots[x], dRoots);
+        const s = wordAffinityScore(words[x], tmRoots[x], dstWord, dRoots);
         if (s > score) score = s;
       }
-      if (score < 3) continue;
+      if (score <= 0) continue;
       const isAfter = j > after;
       const better =
         score > bestScore ||
@@ -362,7 +408,7 @@
       if (found.length) return { idxs: found, source: 'memory', alt: a, partial: false, rootMatch: true };
     }
 
-    // 3. Partial exact unlinked match from any multi-word TM hit (frequency order)
+    // 3. Partial exact unlinked match (non-particle content words only)
     for (const a of list) {
       const words = (a && a.words) || [];
       if (words.length < 2) continue;
@@ -370,7 +416,7 @@
       if (found.length) return { idxs: found, source: 'memory', alt: a, partial: true, rootMatch: false };
     }
 
-    // 4. Single-word root-word match between TM words and unlinked active Work Text words (frequency order)
+    // 4. Root-word / 4+ sequential char match on content words (frequency order)
     for (const a of list) {
       const words = (a && a.words) || [];
       if (!words.length) continue;

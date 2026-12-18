@@ -412,7 +412,7 @@ mod tests {
         c.execute("INSERT INTO info VALUES (?1, '1')", [crate::tbm::KEY_DEST2_ENABLED]).unwrap();
         let dst2 = "And God said";
         c.execute(
-            "INSERT INTO pares VALUES ('1,1,1', ?1, ?2, '<par a="6" b="6"/>', ?3, '<par a="6" b="2"/>')",
+            "INSERT INTO pares VALUES ('1,1,1', ?1, ?2, '<par a=\"6\" b=\"6\"/>', ?3, '<par a=\"6\" b=\"2\"/>')",
             [SRC, DST, dst2],
         )
         .unwrap();

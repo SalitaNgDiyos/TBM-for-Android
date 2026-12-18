@@ -21,6 +21,26 @@ window.memSkipAuto = function () {
   mem.autoKey = i >= 0 ? memAutoKeyFor(i) : '';
 };
 
+window.memScanNext = function () {
+  if (!window.TbmPredict || !state.linkMode || state.editing || !state.verse) return;
+  if (!state.sel.size) return;
+  const visibleAlts = (mem.alts || []).slice(0, MEM_MAX_CHIPS);
+  const curMark = [...state.mark];
+  const pred = window.TbmPredict.scanNextWorkMatch(visibleAlts, state.dstSyn, state.pairs, curMark);
+  if (!pred.idxs.length) {
+    toast('No unlinked words left to scan');
+    return;
+  }
+  state.mark = new Set(pred.idxs);
+  state.autoMark = true;
+  state.autoMarkSource = pred.source;
+  const i = memSourceIdx();
+  if (i >= 0) mem.autoKey = memAutoKeyFor(i);
+  render();
+  const el = document.querySelector('#workText .w[data-i="' + pred.idxs[0] + '"]');
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+};
+
 const MEM_MAX_CHIPS = 14;
 
 function memAutoPredict(srcIdx, alts) {

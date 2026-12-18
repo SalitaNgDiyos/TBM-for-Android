@@ -210,8 +210,9 @@ html[data-theme="sky"] {
 .dock-nav { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .dock-verse { min-width: 62px; text-align: center; }
 .round-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 20px; line-height: 1; padding: 0; }
-.dock-unlink { border-radius: 22px; padding: 10px 14px; font-size: 13px; font-weight: 600; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
-.dock-unlink.hidden { display: none; }
+.dock-unlink, .dock-scan { border-radius: 22px; padding: 10px 14px; font-size: 13px; font-weight: 600; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+.dock-unlink.hidden, .dock-scan.hidden { display: none; }
+.dock-scan:disabled { opacity: .45; }
 .dock-confirm.hidden { display: none; }
 .dock-confirm { border-radius: 22px; padding: 11px 18px; }
 .two-btn { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

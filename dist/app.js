@@ -344,8 +344,10 @@ function render() {
     : focusIsLinked();
   $('btnConfirm').classList.toggle('hidden', !state.linkMode);
   $('btnConfirm').classList.toggle('invisible', !state.linkMode);
+  $('btnScan').classList.toggle('hidden', !state.linkMode);
   $('btnUnlink').classList.toggle('hidden', !canUnlink);
   $('btnConfirm').disabled = !state.sel.size;
+  $('btnScan').disabled = !state.sel.size || state.editing;
   const target = state.dual ? 'words of Work Text 1 or 2' : 'Work Text words';
   $('linkState').textContent = !state.linkMode
     ? 'Tap a word to see its links'
@@ -705,6 +707,7 @@ async function unlinkSelection() {
 
 $('btnConfirm').onclick = () => guarded(confirmLink);
 $('btnUnlink').onclick = () => guarded(unlinkSelection);
+$('btnScan').onclick = () => { if (window.memScanNext) window.memScanNext(); };
 $('btnClearSel').onclick = () => {
   state.sel = new Set();
   state.mark = new Set();

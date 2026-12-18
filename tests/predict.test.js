@@ -392,4 +392,36 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'sa', 0)]);
 }
 
-console.log('predict tests passed (22 cases)');
+// 23. Genesis 17:14 end of verse ("sinira niya ang Testamento Ko"):
+//     with the 14 visible TM chips for τήν (no "niya"), skips "sinira" & "niya" and selects "ang"
+{
+  const dst = T.parseVerse(
+    'At ang lalakeng hindi tuli, na hindi magpapatuli sa laman ng dulong balat ng kanyang ari sa ika-8 araw, ang kaluluwang iyon ay lubos na pupuksain mula sa lahing ito, dahil sinira niya ang Testamento Ko."',
+    1
+  );
+  const pairs = [
+    { a: [0], b: [idx(dst, 'dahil')] },
+  ];
+  const visibleAlts = [
+    { translation: 'ang', words: ['ang'], occurrences: 6271, linked: 5919 },
+    { translation: 'ng', words: ['ng'], occurrences: 5807, linked: 5359 },
+    { translation: 'sa', words: ['sa'], occurrences: 4042, linked: 3850 },
+    { translation: 'the', words: ['the'], occurrences: 2695, linked: 0 },
+    { translation: 'na', words: ['na'], occurrences: 1198, linked: 1125 },
+    { translation: 'ni', words: ['ni'], occurrences: 844, linked: 831 },
+    { translation: 'si', words: ['si'], occurrences: 472, linked: 409 },
+    { translation: 'of', words: ['of'], occurrences: 417, linked: 0 },
+    { translation: 'of the', words: ['of', 'the'], occurrences: 311, linked: 0 },
+    { translation: 'to', words: ['to'], occurrences: 293, linked: 0 },
+    { translation: 'kay', words: ['kay'], occurrences: 244, linked: 206 },
+    { translation: 'that', words: ['that'], occurrences: 112, linked: 0 },
+    { translation: 'God', words: ['god'], occurrences: 77, linked: 0 },
+    { translation: 'nang', words: ['nang'], occurrences: 72, linked: 72 },
+  ];
+  const res = P.predictWorkLink(visibleAlts, dst, pairs, idx(dst, 'dahil'));
+  assert.strictEqual(res.source, 'memory');
+  assert.strictEqual(res.partial, false);
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'ang', 2)]);
+}
+
+console.log('predict tests passed (23 cases)');

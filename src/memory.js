@@ -21,6 +21,8 @@ window.memSkipAuto = function () {
   mem.autoKey = i >= 0 ? memAutoKeyFor(i) : '';
 };
 
+const MEM_MAX_CHIPS = 14;
+
 function memAutoPredict(srcIdx, alts) {
   if (!window.TbmPredict || !state.linkMode || state.editing || !state.verse) return;
   if (state.sel.size !== 1 || !state.sel.has(srcIdx)) return;
@@ -29,7 +31,8 @@ function memAutoPredict(srcIdx, alts) {
   const key = memAutoKeyFor(srcIdx);
   if (!key || mem.autoKey === key) return;
   mem.autoKey = key;
-  const pred = window.TbmPredict.predictWorkLink(alts, state.dstSyn, state.pairs, state.lastDstIdx);
+  const visibleAlts = (alts || []).slice(0, MEM_MAX_CHIPS);
+  const pred = window.TbmPredict.predictWorkLink(visibleAlts, state.dstSyn, state.pairs, state.lastDstIdx);
   if (!pred.idxs.length) return;
   state.mark = new Set(pred.idxs);
   state.autoMark = true;
@@ -95,7 +98,7 @@ function memRender() {
     return;
   }
   const cur = new Set(memTargetIdxs(mem.srcIdx).map(j => (state.dstSyn[j] || {}).text).filter(Boolean).map(t => t.toLowerCase()));
-  for (const a of mem.alts.slice(0, 14)) {
+  for (const a of mem.alts.slice(0, MEM_MAX_CHIPS)) {
     const b = document.createElement('button');
     b.className = 'mem-chip' + (a.linked ? ' has-linked' : '') + (a.words.length && a.words.every(w => cur.has(w)) ? ' current' : '');
     const t = document.createElement('span');

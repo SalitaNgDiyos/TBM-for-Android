@@ -4,24 +4,34 @@
 // Predicts the active Work Text word(s) to auto-select for the current unlinked
 // Source word:
 //   1. Full exact unlinked sequence match from Translation Memory (strict
-//      contiguous word order), in TM frequency order.
-//   2. Partial exact unlinked match from multi-word Translation Memory hits
-//      (longest contiguous unlinked sub-run, then longer content word, then
-//      nearest after the last linked Work Text word), in TM frequency order.
-//   3. Root-word / morphological match between Translation Memory words and
-//      unlinked active Work Text words (supporting Tagalog prefixes, infixes,
-//      suffixes, CV reduplication, and English inflections), in TM frequency
-//      order.
-//   4. Fallback: the next unlinked non-italic word in the active Work Text
+//      contiguous word order), in bidirectional proximity to last linked word.
+//   2. Full multi-word contiguous root-word match from Translation Memory.
+//   3. Multi-word (>= 2) partial exact unlinked sub-run from TM, expanded
+//      left/right to adjacent unlinked words from the same TM entry.
+//   4. Single-word exact match AND root-word / 4+ sequential char match on
+//      content words (content/root always precedes standalone function words;
+//      closer proximity wins; superset expansion wins).
+//   5. Single-word partial exact match for short (< 4 char) content words.
+//   5.5. AMB Filipino Grammar & Alignment Rules (when Source context is given):
+//        - Greek -> Filipino proper-name transliteration (6 LXX rules + overrides)
+//        - Contextual σφόδρα (napaka- prefix & intensifiers) and γῆ glosses
+//        - Multi-word Filipino syntagms (kinship, spatial prepositions) &
+//          AMB OT/NT Strong's anchor lexicon
+//        - Finite-verb + adjacent enclitic pronoun expansion (with 2S -> 2P
+//          honorific tolerance)
+//        - Accent disambiguation (búhay vs buhay/buháy) & d/r normalization
+//   6. Fallback: the next unlinked non-italic word in the active Work Text
 //      after the last linked Work Text word (wrapping around).
 (function (root) {
   'use strict';
 
   const TAGALOG_PREFIXES = [
-    'nakapag', 'makapag', 'ipagpa', 'ipinag', 'pinag', 'nagpa', 'magpa', 'pagpa',
-    'ipina', 'mapag', 'napag', 'nakiki', 'makiki', 'pakiki', 'ipag', 'pina',
-    'naka', 'maka', 'paka', 'naki', 'maki', 'paki', 'nang', 'mang', 'pang',
-    'nag', 'mag', 'pag', 'ipa', 'ika', 'ina', 'ka', 'na', 'ma', 'pa', 'ni', 'um', 'in', 'i',
+    'nakapag', 'makapag', 'pagpapa', 'pinagpa', 'ipagpa', 'ipinag', 'pinag',
+    'nagpa', 'magpa', 'pagpa', 'ipina', 'mapag', 'napag', 'nakiki', 'makiki',
+    'pakiki', 'nangag', 'mangag', 'napaka', 'pinaka', 'magsi', 'nagsi',
+    'ipag', 'pina', 'naka', 'maka', 'paka', 'naki', 'maki', 'paki',
+    'nang', 'mang', 'pang', 'nag', 'mag', 'pag', 'mam', 'man', 'nam', 'nan',
+    'ipa', 'ika', 'ina', 'ka', 'na', 'ma', 'pa', 'ni', 'um', 'in', 'i',
   ];
 
   const TAGALOG_SUFFIXES = ['han', 'hin', 'an', 'in'];
@@ -38,27 +48,212 @@
     'may', 'mayroon', 'wala',
     // Tagalog pronouns & demonstratives
     'ako', 'ikaw', 'ka', 'siya', 'kami', 'tayo', 'kayo', 'sila',
-    'ko', 'mo', 'niya', 'namin', 'natin', 'ninyo', 'nila',
-    // Possessive/oblique pronouns (kanila/kanilang, kanya/kanyang, akin/aking, etc.)
-    // are intentionally excluded so -ng linker root matching works on them.
-    'ito', 'iyan', 'iyon', 'dito', 'diyan', 'doon', 'nito', 'niyan', 'niyon',
+    'ko', 'mo', 'niya', 'namin', 'natin', 'ninyo', 'niyo', 'nila',
+    // Possessive/oblique pronouns (kanila/kanilang, kanya/kanyang, akin/aking,
+    // inyo/inyong, iyo/iyong, etc.) are intentionally excluded so -ng linker
+    // root matching works on them.
+    'ito', 'iyan', 'iyon', 'dito', 'rito', 'diyan', 'riyan', 'doon', 'roon',
+    'nito', 'niyan', 'niyon',
     // Common English function words / pronouns
     'the', 'and', 'of', 'to', 'in', 'a', 'an', 'is', 'are', 'was', 'were', 'be',
     'he', 'she', 'it', 'they', 'we', 'you', 'his', 'her', 'its', 'their', 'our', 'your',
     'that', 'this', 'for', 'with', 'from', 'by', 'on', 'as', 'not', 'but', 'or',
   ]);
 
+  // Tagalog d/r alternation equivalences (Section 7.2)
+  const DR_EQUIV = {
+    rin: 'din',
+    raw: 'daw',
+    rito: 'dito',
+    roon: 'doon',
+    riyan: 'diyan',
+  };
+
+  // Deity-capitalized Filipino pronouns (Section 3)
+  const DEITY_PRONOUNS = new Set([
+    'Siya', 'Niya', 'Kanya', 'Ko', 'Kayo', 'Niyo', 'Inyo', 'Akin', 'Kanyang', 'Inyong',
+  ]);
+
+  // Finite Greek verb person/number -> Filipino enclitic pronouns (Sections 4.1 & 4.2)
+  // 2S includes 2P honorifics (kayo/niyo) without penalty.
+  const VERB_ENCLITICS = {
+    '1S': new Set(['ako', 'ko']),
+    '1P': new Set(['tayo', 'natin', 'kami', 'namin']),
+    '2S': new Set(['ka', 'mo', 'kayo', 'niyo']),
+    '2P': new Set(['kayo', 'niyo']),
+    '3S': new Set(['siya', 'niya']),
+    '3P': new Set(['sila', 'nila']),
+  };
+
+  const ASPECT_ENCLITICS = new Set(['na', 'pa']);
+
+  // AMB Filipino Strong's-keyed multi-word syntagm & house lexicon rules
+  // (Sections 4.2, 4.3, 4.5, 4.6, 4.7, 4.8, 5.1, 5.2).
+  // Entries are ordered from most specific multi-word phrases to single words.
+  const AMB_STRONGS_RULES = {
+    // Kinship & people (Section 4.3)
+    g5207: ['anak na lalake', 'lalaking anak', 'taong gulang'],
+    g2364: ['anak na babae'],
+    g435: ['mga kalalakihan', 'lalake'],
+    g1135: ['mga kababaihan', 'babae', 'asawa'],
+
+    // Spatial prepositions (Section 4.5)
+    g1722: ['sa loob ng', 'sa gitna ng', 'sa'],
+    g1909: ['sa ibabaw ng', 'sa harap ng', 'sa buong lupain', 'sa'],
+    g1519: ['papunta sa', 'sa loob ng', 'sa'],
+    g3342: ['sa pagitan ng'],
+    g1726: ['sa harapan ng', 'sa harapan ni', 'sa paningin ng', 'sa paningin ni'],
+    g1799: ['sa harapan ng', 'sa harapan ni', 'sa paningin ng', 'sa paningin ni', 'nang mukhaan'],
+
+    // Conjunctions & discourse particles (Section 4.6)
+    g2532: ['at', 'saka'],
+    g1161: ['pero', 'naman', 'at'],
+    g235: ['sa halip', 'kundi', 'pero'],
+    g3754: ['dahil', 'na'],
+    g1063: ['dahil'],
+    g2443: ['para'],
+    g2400: ['tignan mo', 'tignan niyo', 'narito', 'biglang'],
+    g1204: ['halika'],
+    g1205: ['halikayo'],
+
+    // Honorific 2S -> 2P pronoun tolerance (Section 4.2)
+    g4771: ['kayo', 'niyo', 'inyo', 'inyong', 'ikaw', 'ka', 'mo', 'iyo', 'iyong'],
+
+    // Contextual σφόδρα intensifiers (Section 4.7; napaka- prefix handled separately)
+    g4970: ['sobra-sobra', 'nang sobra', 'nang husto', 'nang lubos', 'ubod nang', 'sobra', 'husto', 'lubusan', 'lubos', 'matindi', 'labis', 'masyado'],
+
+    // Contextual γῆ (Section 4.8)
+    g1093: ['lupain', 'daigdig', 'lupa'],
+
+    // Accent-disambiguated life vs. alive (Section 3)
+    g2222: ['búhay'],
+    g5590: ['búhay', 'kaluluwa'],
+    g2198: ['buháy', 'buhay', 'nabuhay', 'mabuhay'],
+
+    // OT Anchor Lexicon (Section 5.1)
+    g2316: ['diyos'],
+    g2962: ['panginoon'],
+    g1203: ['panginoong diyos', 'panginoon'],
+    g1242: ['testamento', 'kalooban'],
+    g3816: ['alipin'],
+    g1401: ['alipin'],
+    g3610: ['alipin'],
+    g3814: ['aliping babae'],
+    g2324: ['lingkod'],
+    g2816: ['magiging tagapagmana', 'tagapagmana', 'manahin'],
+    g2818: ['tagapagmana'],
+    g4166: ['pastor'],
+    g3857: ['hardin'],
+    g4066: ['lugar sa palibot'],
+    g5225: ['mga ari-arian'],
+    g1869: ['tumingala'],
+    g308: ['tumingala'],
+    g4848: ['kasamang naglalakbay'],
+    g522: ['bumiyahe', 'umalis'],
+    g2690: ['itinaob'],
+    g4046: ['iiwan nilang buháy'],
+    g1080: ['nagsilang', 'isinilang', 'maisilang'],
+    g4521: ['ika-7 araw'],
+    g3957: ['paskua'],
+    g2424: ['jesus'],
+    g4633: ['tolda ng patotoo', 'tolda'],
+    g2787: ['arko'],
+    g2435: ['luklukan ng awa'],
+    g4733: ['malaking ispasiyo'],
+    g1289: ['magsikalat', 'pinagwatak-watak', 'ikinalat'],
+    g5491: ['wika'],
+    g5456: ['ang sinasabi', 'tinig'],
+    g3170: ['gagawin kong dakila', 'pinadakila'],
+    g5443: ['mga bansa', 'mga tribo'],
+
+    // NT Distinctive AMB Lexicon (Section 5.2)
+    g652: ['mensahero'],
+    g908: ['lublob'],
+    g907: ['ilublob', 'lublob'],
+    g1577: ['kongregasyon'],
+    g1985: ['tagapangasiwa'],
+    g1249: ['lingkod'],
+    g3101: ['estudyante'],
+    g2098: ['masayang balita'],
+    g5273: ['artista'],
+    g4864: ['simbahan'],
+  };
+
+  // Canonical Greek LXX proper-name overrides (Section 6)
+  const GREEK_NAME_OVERRIDES = {
+    αγγαι: ['aggai'],
+    σαρα: ['sara'],
+    σαρας: ['sara'],
+    σαρρα: ['sarra'],
+    σαρρας: ['sarra'],
+    αιγυπτος: ['egipto'],
+    αιγυπτου: ['egipto'],
+    αιγυπτω: ['egipto'],
+    αιγυπτον: ['egipto'],
+    φαραω: ['paraon'],
+    δαμασκος: ['damascus', 'damasco'],
+    δαμασκου: ['damascus', 'damasco'],
+    δαμασκω: ['damascus', 'damasco'],
+    δαμασκον: ['damascus', 'damasco'],
+    ιησους: ['jesus'],
+    ιησου: ['jesus'],
+    ιησουν: ['jesus'],
+    ιωσηφ: ['jose'],
+    ιουδας: ['juda'],
+    ιουδα: ['juda'],
+    ιουδαν: ['juda'],
+    ισσαχαρ: ['isakar'],
+    συχεμ: ['sekem'],
+    μελχισεδεκ: ['melkizedek'],
+    σοδομα: ['sodom', 'sodoma'],
+    σοδομων: ['sodom', 'sodoma'],
+    σοδομοις: ['sodom', 'sodoma'],
+    γομορρα: ['gomorra', 'gomora'],
+    γομορρας: ['gomorra', 'gomora'],
+    χανααν: ['canaan'],
+    αβραμ: ['abram'],
+    αβρααμ: ['abraham'],
+    ιερουσαλημ: ['jerusalem'],
+    ιεροσολυμα: ['jerusalem'],
+  };
+
   function isFunctionWord(w) {
     const clean = (w || '').toLowerCase().replace(/^['’\-]+|['’\-]+$/g, '');
     return !clean || FUNCTION_WORDS.has(clean);
   }
 
+  // Case-insensitive normalization preserving búhay (noun) distinct from
+  // buhay / buháy (adj/verb), and normalizing d/r enclitics (din/rin, etc.).
   function normWord(w) {
-    return (w || '').toLowerCase();
+    let s = (w || '').toLowerCase();
+    if (s === 'buháy') s = 'buhay';
+    if (DR_EQUIV[s]) s = DR_EQUIV[s];
+    return s;
   }
 
   function normWords(words) {
     return (words || []).map(normWord);
+  }
+
+  function isBuhayNoun(w) {
+    return (w || '').toLowerCase() === 'búhay';
+  }
+
+  function isBuhayAlive(w) {
+    const low = (w || '').toLowerCase();
+    return low === 'buhay' || low === 'buháy';
+  }
+
+  // Accent disambiguation guard (Section 3):
+  // G2222 (ζωή) / G5590 (ψυχή) prefer búhay (noun), never buhay/buháy when búhay exists;
+  // G2198 (ζάω) prefers buhay/buháy, never búhay (noun).
+  function isAccentConflict(srcInfo, dstText) {
+    if (!srcInfo || !srcInfo.strongs.length) return false;
+    const isLifeNoun = srcInfo.strongs.includes('g2222') || srcInfo.strongs.includes('g5590');
+    const isLiveVerb = srcInfo.strongs.includes('g2198');
+    if (isLiveVerb && isBuhayNoun(dstText)) return true;
+    if (isLifeNoun && isBuhayAlive(dstText)) return true;
+    return false;
   }
 
   // Length of the longest contiguous common substring between two lowercase words.
@@ -89,9 +284,14 @@
   }
 
   function stripReduplication(w) {
-    // Full CV reduplication at start: "sasabi" -> "sabi", "kikita" -> "kita"
+    // Full CV reduplication at start: "sasabi" -> "sabi", "kikita" -> "kita",
+    // "sasama" -> "sama", "lalaki" -> "laki", "bubuti" -> "buti"
     if (w.length >= 5 && !isVowel(w[0]) && isVowel(w[1]) && w[0] === w[2] && w[1] === w[3]) {
       return w.slice(2);
+    }
+    // Tagalog d/r CV reduplication: "darating" -> "dating", "durugo" -> "dugo"
+    if (w.length >= 5 && w[0] === 'd' && isVowel(w[1]) && w[2] === 'r' && w[1] === w[3]) {
+      return 'd' + w.slice(3);
     }
     // Vowel reduplication at start: "aalis" -> "alis", "iibig" -> "ibig"
     if (w.length >= 4 && isVowel(w[0]) && w[0] === w[1]) {
@@ -116,7 +316,7 @@
   // Short words (< 4 chars) only match via exact Tiers 1-2 to avoid false hits
   // on particles like "ang", "mga", "sa", "ng", "the", "and".
   function extractRoots(word) {
-    const clean = (word || '').toLowerCase().replace(/^['’\-]+|['’\-]+$/g, '');
+    const clean = normWord(word).replace(/^['’\-]+|['’\-]+$/g, '');
     const roots = new Set();
     if (clean.length < 4) return roots;
 
@@ -136,14 +336,17 @@
     }
     enqueue(clean);
 
-    // Strip Tagalog "-ng" linker after a vowel: "haring" -> "hari", "lupang" -> "lupa"
+    // Strip Tagalog "-ng" / "-g" linker:
+    //   vowel-final: "haring" -> "hari", "lupang" -> "lupa", "kanyang" -> "kanya", "babaeng" -> "babae"
+    //   n-final:     "lupaing" -> "lupain", "aking" -> "akin", "aming" -> "amin", "ating" -> "atin"
     if (clean.length >= 5 && clean.endsWith('ng') && isVowel(clean[clean.length - 3])) {
       enqueue(clean.slice(0, -2));
+      enqueue(clean.slice(0, -1));
     }
 
     // BFS up to a small cap for Tagalog prefixes, infixes, reduplication, suffixes
     let head = 0;
-    while (head < queue.length && roots.size < 24) {
+    while (head < queue.length && roots.size < 28) {
       const cur = queue[head++];
 
       const noRedup = stripReduplication(cur);
@@ -222,13 +425,272 @@
   // Particles never match via roots or substrings.
   function wordAffinityScore(tmWord, tmRoots, dstWord, dstRoots) {
     if (isFunctionWord(tmWord) || isFunctionWord(dstWord)) return 0;
+    if ((isBuhayNoun(tmWord) && isBuhayAlive(dstWord)) || (isBuhayAlive(tmWord) && isBuhayNoun(dstWord))) {
+      return 0;
+    }
     const rootLen = sharedRootScore(tmRoots, dstRoots);
     if (rootLen >= 3) return 100 + rootLen;
-    const cleanTm = (tmWord || '').toLowerCase().replace(/^['’\-]+|['’\-]+$/g, '');
-    const cleanDst = (dstWord || '').toLowerCase().replace(/^['’\-]+|['’\-]+$/g, '');
+    const cleanTm = normWord(tmWord).replace(/^['’\-]+|['’\-]+$/g, '');
+    const cleanDst = normWord(dstWord).replace(/^['’\-]+|['’\-]+$/g, '');
     const subLen = longestCommonSubstrLen(cleanTm, cleanDst);
     if (subLen >= 4) return 40 + subLen;
     return 0;
+  }
+
+  // ---- Greek Source Context & AMB Filipino Grammar Rules --------------------
+
+  function stripGreekAccents(s) {
+    return (s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/ς/g, 'σ');
+  }
+
+  function isUppercaseGreekStart(s) {
+    if (!s) return false;
+    const base = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const ch = base[0] || '';
+    return /[\u0370-\u03FF]/.test(ch) && ch === ch.toUpperCase() && ch !== ch.toLowerCase();
+  }
+
+  function parseSourceContext(srcCtx) {
+    if (!srcCtx) return null;
+    const srcSyn = srcCtx.srcSyn || [];
+    const srcIdx = typeof srcCtx.srcIdx === 'number' ? srcCtx.srcIdx : -1;
+    const syn = srcCtx.syn || (srcIdx >= 0 ? srcSyn[srcIdx] : null);
+    if (!syn) return null;
+    const raw = syn.raw || '';
+    const text = syn.text || '';
+    const strongs = (raw.match(/<W[GH]\d+[a-z]?>/gi) || [])
+      .map(t => t.slice(2, -1).toLowerCase());
+    const morphMatch = /<WT([^>]+)>/i.exec(raw);
+    const morph = morphMatch ? morphMatch[1].toUpperCase() : '';
+    const verbMatch = /^V-[A-Z0-9]+-([123][SP])\b/.exec(morph);
+    const isFiniteVerb = !!verbMatch;
+    const personNum = verbMatch ? verbMatch[1] : '';
+    const isProperNoun = /^N-PRI\b/.test(morph) || isUppercaseGreekStart(text);
+    const isPrep = /^PREP\b/.test(morph);
+    const isDeity = strongs.includes('g2316') || strongs.includes('g2962') || strongs.includes('g1203');
+
+    // Check whether an overt nominative personal pronoun exists nearby in the
+    // Greek verse for the same person/number (so we don't double-link pronouns).
+    let hasOvertGreekSubject = false;
+    if (isFiniteVerb && srcSyn.length && srcIdx >= 0) {
+      const pDigit = personNum[0];
+      const nChar = personNum[1];
+      const pronRe = new RegExp(`<WTP-${pDigit}N${nChar}\\b`, 'i');
+      const start = Math.max(0, srcIdx - 8);
+      const end = Math.min(srcSyn.length - 1, srcIdx + 8);
+      for (let i = start; i <= end; i++) {
+        if (i === srcIdx) continue;
+        const s = srcSyn[i];
+        if (s && s.kind === 'word' && pronRe.test(s.raw || '')) {
+          hasOvertGreekSubject = true;
+          break;
+        }
+      }
+    }
+
+    return {
+      text,
+      raw,
+      strongs,
+      morph,
+      isFiniteVerb,
+      personNum,
+      isProperNoun,
+      isPrep,
+      isDeity,
+      hasOvertGreekSubject,
+    };
+  }
+
+  // Deterministic Greek LXX -> Filipino proper-name transliterator (Section 6):
+  //   1. φ -> f
+  //   2. Initial Ἰ- + vowel -> J; initial Ἰ- + consonant -> I
+  //   3. ου -> u
+  //   4. Final χ -> c; initial/middle χ -> h or k
+  //   5. θ -> t
+  function transliterateGreekName(greekWord) {
+    if (!greekWord) return [];
+    const low = stripGreekAccents(greekWord).toLowerCase().replace(/[^α-ω]/g, '');
+    if (low.length < 2) return [];
+    if (GREEK_NAME_OVERRIDES[low]) return GREEK_NAME_OVERRIDES[low].slice();
+
+    const GREEK_VOWELS = new Set(['α', 'ε', 'η', 'ι', 'ο', 'υ', 'ω']);
+    let variants = [''];
+    const pushStr = s => { variants = variants.map(v => v + s); };
+    const branch = (a, b) => {
+      const next = [];
+      for (const v of variants) {
+        next.push(v + a);
+        if (next.length < 8) next.push(v + b);
+      }
+      variants = next;
+    };
+
+    for (let i = 0; i < low.length; i++) {
+      const ch = low[i];
+      const next = low[i + 1] || '';
+      const isLast = i === low.length - 1;
+
+      // Digraphs
+      if (ch === 'ο' && next === 'υ') { pushStr('u'); i++; continue; }
+      if (ch === 'α' && next === 'ι') { pushStr('ai'); i++; continue; }
+      if (ch === 'ε' && next === 'ι') { pushStr('i'); i++; continue; }
+      if (ch === 'ε' && next === 'υ') { pushStr('eu'); i++; continue; }
+      if (ch === 'α' && next === 'υ') { pushStr('au'); i++; continue; }
+      if (ch === 'γ' && next === 'γ') { pushStr('ng'); i++; continue; }
+      if (ch === 'γ' && next === 'κ') { pushStr('nk'); i++; continue; }
+      if (ch === 'γ' && next === 'χ') { pushStr('nc'); i++; continue; }
+
+      // Rule 2: Initial Ἰ- + vowel -> J; Ἰ- + consonant -> I
+      if (i === 0 && ch === 'ι') {
+        if (GREEK_VOWELS.has(next)) pushStr('j');
+        else pushStr('i');
+        continue;
+      }
+      // Rule 1: φ -> f
+      if (ch === 'φ') { pushStr('f'); continue; }
+      // Rule 4 & 5: χ -> c (final) or h/k (initial/middle)
+      if (ch === 'χ') {
+        if (isLast) pushStr('c');
+        else branch('h', 'k');
+        continue;
+      }
+      // Rule 6: θ -> t
+      if (ch === 'θ') { pushStr('t'); continue; }
+
+      const map = {
+        α: 'a', β: 'b', γ: 'g', δ: 'd', ε: 'e', ζ: 'z', η: 'e', ι: 'i',
+        κ: 'k', λ: 'l', μ: 'm', ν: 'n', ξ: 'x', ο: 'o', π: 'p', ρ: 'r',
+        σ: 's', τ: 't', υ: 'i', ψ: 'ps', ω: 'o',
+      };
+      if (map[ch]) pushStr(map[ch]);
+    }
+
+    const out = new Set();
+    for (const v of variants) {
+      if (v.length >= 2) out.add(v);
+      // Common Greek declension suffixes (-s, -n, -u, -ou -> stem)
+      if (v.length >= 5 && /[sn]$/.test(v)) out.add(v.slice(0, -1));
+      if (v.length >= 6 && v.endsWith('es')) out.add(v.slice(0, -2));
+      if (v.length >= 6 && v.endsWith('os')) out.add(v.slice(0, -2));
+    }
+    return [...out];
+  }
+
+  function isCapitalizedWord(w) {
+    return !!w && /^\p{Lu}/u.test(w);
+  }
+
+  function properNameMatches(candidates, dstText) {
+    if (!candidates.length || !isCapitalizedWord(dstText)) return false;
+    const norm = w => w.toLowerCase().replace(/[^a-z]/g, '').replace(/c/g, 'k');
+    const dst = norm(dstText);
+    if (dst.length < 3) return false;
+    for (const rawC of candidates) {
+      const c = norm(rawC);
+      if (dst === c) return true;
+      // Handle Greek oblique declensions vs undeclined Filipino proper names
+      // (e.g., Ιορδανου -> jordanu vs jordan; Ευφρατου -> eufratu vs eufrates)
+      const minLen = Math.min(dst.length, c.length);
+      const maxLen = Math.max(dst.length, c.length);
+      if (minLen >= 4 && maxLen - minLen <= 2) {
+        if (dst.startsWith(c.slice(0, minLen - 1)) && c.startsWith(dst.slice(0, minLen - 1))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function findProperNameRuns(srcInfo, dstSyn, linked, ws) {
+    if (!srcInfo || !srcInfo.isProperNoun) return [];
+    const cands = transliterateGreekName(srcInfo.text);
+    if (!cands.length) return [];
+    const runs = [];
+    for (const j of ws) {
+      if (linked.has(j)) continue;
+      if (properNameMatches(cands, dstSyn[j].text)) runs.push([j]);
+    }
+    return runs;
+  }
+
+  // Build rule-based alternative phrases from AMB Strong's lexicon (Sections 4-5).
+  function buildGrammarAlts(srcInfo) {
+    if (!srcInfo || !srcInfo.strongs.length) return [];
+    const seen = new Set();
+    const out = [];
+    for (const s of srcInfo.strongs) {
+      const phrases = AMB_STRONGS_RULES[s];
+      if (!phrases) continue;
+      for (const p of phrases) {
+        if (seen.has(p)) continue;
+        seen.add(p);
+        out.push({ translation: p, words: p.split(/\s+/), occurrences: 1, linked: 0, grammar: true });
+      }
+    }
+    return out;
+  }
+
+  // Finite-verb + adjacent Filipino enclitic pronoun expansion (Sections 4.1 & 4.2).
+  // Example: ἐγέννησεν (V-AAI-3S) anchored on "nagsilang" in "nagsilang pa siya"
+  // -> [nagsilang, pa, siya]; anchored on "isinilang" in "niya isinilang" -> [niya, isinilang].
+  function expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws) {
+    if (!srcInfo || !srcInfo.isFiniteVerb || srcInfo.hasOvertGreekSubject) return idxs;
+    if (!idxs || idxs.length !== 1) return idxs;
+    const enclitics = VERB_ENCLITICS[srcInfo.personNum];
+    if (!enclitics) return idxs;
+    const anchor = idxs[0];
+    if (isFunctionWord(dstSyn[anchor].text)) return idxs;
+    const pos = ws.indexOf(anchor);
+    if (pos < 0) return idxs;
+
+    const low = j => normWord(dstSyn[j].text);
+
+    // 1. Right-adjacent enclitic pronoun: "[Verb] [pronoun]" or "[Verb] [na|pa] [pronoun]"
+    if (pos + 1 < ws.length && !linked.has(ws[pos + 1])) {
+      const next1 = ws[pos + 1];
+      if (enclitics.has(low(next1))) return [anchor, next1];
+      if (ASPECT_ENCLITICS.has(low(next1)) && pos + 2 < ws.length && !linked.has(ws[pos + 2])) {
+        const next2 = ws[pos + 2];
+        if (enclitics.has(low(next2))) return [anchor, next1, next2];
+      }
+    }
+
+    // 2. Left-adjacent enclitic pronoun: "[pronoun] [Verb]" (e.g., "niya isinilang", "siya namatay")
+    if (pos - 1 >= 0 && !linked.has(ws[pos - 1])) {
+      const prev1 = ws[pos - 1];
+      if (enclitics.has(low(prev1))) return [prev1, anchor];
+    }
+
+    return idxs;
+  }
+
+  // If a single-word TM match (e.g., "sa" for G1722 ἐν or "anak" for G5207 υἱός)
+  // sits inside an unlinked multi-word AMB grammar syntagm ("sa loob ng",
+  // "sa gitna ng", "anak na lalake"), upgrade to the full AMB syntagm.
+  function upgradeToAmbSyntagm(idxs, srcInfo, dstSyn, linked, after, ws) {
+    if (!srcInfo || !idxs || idxs.length !== 1) return idxs;
+    const gAlts = buildGrammarAlts(srcInfo).filter(a => a.words.length >= 2);
+    if (!gAlts.length) return idxs;
+    const anchor = idxs[0];
+    const low = j => normWord(dstSyn[j].text);
+    for (const a of gAlts) {
+      const words = normWords(a.words);
+      for (let k = 0; k + words.length <= ws.length; k++) {
+        const slice = ws.slice(k, k + words.length);
+        if (!slice.includes(anchor)) continue;
+        let ok = true;
+        for (let x = 0; x < words.length; x++) {
+          const j = slice[x];
+          if (linked.has(j) || low(j) !== words[x]) { ok = false; break; }
+        }
+        if (ok) return slice;
+      }
+    }
+    return idxs;
   }
 
   function linkedWorkSet(pairs) {
@@ -277,23 +739,37 @@
     return cPos < bPos;
   }
 
-  function pickNearestRun(runs, after, ws) {
+  function pickNearestRun(runs, after, ws, dstSyn, srcInfo) {
     if (!runs.length) return [];
     let best = runs[0];
     for (let i = 1; i < runs.length; i++) {
-      if (isCloserByProximity(runs[i][0], best[0], ws, after)) best = runs[i];
+      const cand = runs[i];
+      if (isCloserByProximity(cand[0], best[0], ws, after)) {
+        best = cand;
+      } else if (srcInfo && srcInfo.isDeity && dstSyn) {
+        // Deity capitalization tie-breaker on equal proximity
+        const cPos = wordSlotPos(ws, cand[0]);
+        const bPos = wordSlotPos(ws, best[0]);
+        const lastPos = after >= 0 ? wordSlotPos(ws, after) : -1;
+        const sameDist = after >= 0 && Math.abs(cPos - lastPos) === Math.abs(bPos - lastPos);
+        if (sameDist) {
+          const cCap = isCapitalizedWord(dstSyn[cand[0]].text) || DEITY_PRONOUNS.has(dstSyn[cand[0]].text);
+          const bCap = isCapitalizedWord(dstSyn[best[0]].text) || DEITY_PRONOUNS.has(dstSyn[best[0]].text);
+          if (cCap && !bCap) best = cand;
+        }
+      }
     }
     return best;
   }
 
-  // Find `words` (lowercase strings) as an EXACT contiguous unlinked sequence
-  // in the active Work Text (nearest after `afterIdx`, wrapping around).
-  function findUnlinkedWords(words, dstSyn, linked, afterIdx) {
+  // Find `words` (normalized lowercase strings) as an EXACT contiguous unlinked
+  // sequence in the active Work Text (nearest to `afterIdx`).
+  function findUnlinkedWords(words, dstSyn, linked, afterIdx, srcInfo) {
     words = normWords(words);
     if (!words.length) return [];
     const ws = linkableWorkIdxs(dstSyn);
     if (!ws.length) return [];
-    const low = j => (dstSyn[j].text || '').toLowerCase();
+    const low = j => normWord(dstSyn[j].text);
     const after = typeof afterIdx === 'number' ? afterIdx : -1;
 
     const runs = [];
@@ -301,30 +777,32 @@
       let ok = true;
       for (let x = 0; x < words.length; x++) {
         const j = ws[k + x];
-        if (linked.has(j) || low(j) !== words[x]) { ok = false; break; }
+        if (linked.has(j) || low(j) !== words[x] || isAccentConflict(srcInfo, dstSyn[j].text)) {
+          ok = false;
+          break;
+        }
       }
       if (ok) runs.push(ws.slice(k, k + words.length));
     }
-    return runs.length ? pickNearestRun(runs, after, ws) : [];
+    return runs.length ? pickNearestRun(runs, after, ws, dstSyn, srcInfo) : [];
   }
 
   // For a multi-word TM entry whose full phrase is not unlinked in the verse,
   // find the best exact unlinked sub-run or individual word hit from `words`:
   //   1. Longest contiguous unlinked sub-run (most matched words),
   //   2. On tie, highest total character length (prefers content words over short particles),
-  //   3. On tie, nearest after `afterIdx` (wrapping around).
-  function findPartialUnlinkedWords(words, dstSyn, linked, afterIdx, minLen = 1) {
+  //   3. On tie, nearest to `afterIdx`.
+  function findPartialUnlinkedWords(words, dstSyn, linked, afterIdx, minLen = 1, srcInfo = null) {
     words = normWords(words);
     if (words.length < 2) return [];
     const ws = linkableWorkIdxs(dstSyn);
     if (!ws.length) return [];
-    const low = j => (dstSyn[j].text || '').toLowerCase();
+    const low = j => normWord(dstSyn[j].text);
     const after = typeof afterIdx === 'number' ? afterIdx : -1;
 
     let best = [];
     let bestWordCount = 0;
     let bestCharLen = 0;
-    let bestAfter = false;
 
     const floor = Math.max(1, minLen);
     for (let len = words.length - 1; len >= floor; len--) {
@@ -340,12 +818,15 @@
           let ok = true;
           for (let x = 0; x < len; x++) {
             const j = ws[k + x];
-            if (linked.has(j) || low(j) !== sub[x]) { ok = false; break; }
+            if (linked.has(j) || low(j) !== sub[x] || isAccentConflict(srcInfo, dstSyn[j].text)) {
+              ok = false;
+              break;
+            }
           }
           if (ok) runs.push(ws.slice(k, k + len));
         }
         if (!runs.length) continue;
-        const picked = pickNearestRun(runs, after, ws);
+        const picked = pickNearestRun(runs, after, ws, dstSyn, srcInfo);
         const better =
           len > bestWordCount ||
           (len === bestWordCount && charLen > bestCharLen) ||
@@ -360,13 +841,13 @@
     return best;
   }
 
-  function findRootPhraseRun(words, dstSyn, linked, afterIdx, dstRootsMap) {
+  function findRootPhraseRun(words, dstSyn, linked, afterIdx, dstRootsMap, srcInfo = null) {
     words = normWords(words);
     if (words.length < 2) return [];
     const ws = linkableWorkIdxs(dstSyn);
     if (!ws.length) return [];
     const after = typeof afterIdx === 'number' ? afterIdx : -1;
-    const low = j => (dstSyn[j].text || '').toLowerCase();
+    const low = j => normWord(dstSyn[j].text);
     const rootsOfDst = j => {
       if (dstRootsMap && dstRootsMap.has(j)) return dstRootsMap.get(j);
       const r = extractRoots(dstSyn[j].text);
@@ -380,7 +861,7 @@
       let hasRootHit = false;
       for (let x = 0; x < words.length; x++) {
         const j = ws[k + x];
-        if (linked.has(j)) { ok = false; break; }
+        if (linked.has(j) || isAccentConflict(srcInfo, dstSyn[j].text)) { ok = false; break; }
         if (low(j) === words[x]) continue;
         if (sharedRootScore(tmRoots[x], rootsOfDst(j)) >= 3) {
           hasRootHit = true;
@@ -391,14 +872,14 @@
       }
       if (ok && hasRootHit) runs.push(ws.slice(k, k + words.length));
     }
-    return runs.length ? pickNearestRun(runs, after, ws) : [];
+    return runs.length ? pickNearestRun(runs, after, ws, dstSyn, srcInfo) : [];
   }
 
   // Root-word matching between TM `words` and unlinked active Work Text words.
-  function findRootUnlinkedWords(words, dstSyn, linked, afterIdx, dstRootsMap) {
+  function findRootUnlinkedWords(words, dstSyn, linked, afterIdx, dstRootsMap, srcInfo = null) {
     words = normWords(words);
     if (!words.length) return [];
-    const phrase = findRootPhraseRun(words, dstSyn, linked, afterIdx, dstRootsMap);
+    const phrase = findRootPhraseRun(words, dstSyn, linked, afterIdx, dstRootsMap, srcInfo);
     if (phrase.length) return phrase;
     const ws = linkableWorkIdxs(dstSyn);
     if (!ws.length) return [];
@@ -414,10 +895,9 @@
     // Single unlinked word sharing the longest root with any TM word
     let bestIdx = -1;
     let bestScore = 0;
-    let bestAfter = false;
     for (const j of ws) {
-      if (linked.has(j)) continue;
-      const dstWord = (dstSyn[j].text || '').toLowerCase();
+      if (linked.has(j) || isAccentConflict(srcInfo, dstSyn[j].text)) continue;
+      const dstWord = normWord(dstSyn[j].text);
       if (isFunctionWord(dstWord)) continue;
       const dRoots = rootsOfDst(j);
       let score = 0;
@@ -459,7 +939,7 @@
       return anchorIdxs || [];
     }
     const tmWords = normWords(words);
-    const low = j => (dstSyn[j].text || '').toLowerCase();
+    const low = j => normWord(dstSyn[j].text);
     const rootsOfDst = j => {
       if (dstRootsMap && dstRootsMap.has(j)) return dstRootsMap.get(j);
       const r = extractRoots(dstSyn[j].text);
@@ -572,47 +1052,115 @@
     return best;
   }
 
-  function predictWorkLink(alts, dstSyn, pairs, lastDstIdx) {
+  // Tier 5.5: AMB Filipino Grammar, Proper-Name Transliteration & House Lexicon
+  function predictFromFilipinoRules(srcInfo, dstSyn, linked, after, ws, dstRootsMap) {
+    if (!srcInfo) return null;
+
+    // 1. Greek -> Filipino proper-name transliteration (6 LXX rules + overrides)
+    const nameRuns = findProperNameRuns(srcInfo, dstSyn, linked, ws);
+    if (nameRuns.length) {
+      const picked = pickNearestRun(nameRuns, after, ws, dstSyn, srcInfo);
+      return { idxs: picked, source: 'grammar', alt: null, partial: false, rootMatch: false };
+    }
+
+    // 2. Contextual σφόδρα (G4970) napaka- prefix match (e.g., napakalaki, napakarami)
+    if (srcInfo.strongs.includes('g4970')) {
+      const napakaRuns = [];
+      for (const j of ws) {
+        if (linked.has(j)) continue;
+        const w = normWord(dstSyn[j].text);
+        if (w.startsWith('napaka') && w.length >= 9) napakaRuns.push([j]);
+      }
+      if (napakaRuns.length) {
+        const picked = pickNearestRun(napakaRuns, after, ws, dstSyn, srcInfo);
+        return { idxs: picked, source: 'grammar', alt: null, partial: false, rootMatch: false };
+      }
+    }
+
+    // 3. AMB Strong's-keyed multi-word syntagms & house lexicon
+    const gAlts = buildGrammarAlts(srcInfo);
+    if (!gAlts.length) return null;
+
+    // 3a. Multi-word exact syntagm match (e.g., "sa loob ng", "anak na lalake")
+    const gMulti = pickClosestAcrossAlts(gAlts, ws, after, 2, words =>
+      findUnlinkedWords(words, dstSyn, linked, after, srcInfo)
+    );
+    if (gMulti) {
+      return { idxs: gMulti.idxs, source: 'grammar', alt: gMulti.alt, partial: false, rootMatch: false };
+    }
+
+    // 3b. Single-word exact lexicon match (expanded for finite verbs with enclitic pronoun)
+    const gSingle = pickClosestAcrossAlts(gAlts, ws, after, 1, words =>
+      words.length === 1 ? findUnlinkedWords(words, dstSyn, linked, after, srcInfo) : []
+    );
+    if (gSingle) {
+      const expanded = expandVerbPronoun(gSingle.idxs, srcInfo, dstSyn, linked, ws);
+      return { idxs: expanded, source: 'grammar', alt: gSingle.alt, partial: false, rootMatch: false };
+    }
+
+    // 3c. Root-word match against AMB lexicon (expanded for finite verbs with enclitic pronoun)
+    const gRoot = pickClosestAcrossAlts(gAlts, ws, after, 1, words =>
+      findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap, srcInfo)
+    );
+    if (gRoot) {
+      const expanded = expandVerbPronoun(gRoot.idxs, srcInfo, dstSyn, linked, ws);
+      return { idxs: expanded, source: 'grammar', alt: gRoot.alt, partial: false, rootMatch: true };
+    }
+
+    return null;
+  }
+
+  function finalizeMemoryMatch(match, srcInfo, dstSyn, linked, after, ws, partial, rootMatch) {
+    let idxs = match.idxs;
+    if (srcInfo) {
+      idxs = upgradeToAmbSyntagm(idxs, srcInfo, dstSyn, linked, after, ws);
+      idxs = expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws);
+    }
+    return { idxs, source: 'memory', alt: match.alt, partial, rootMatch };
+  }
+
+  function predictWorkLink(alts, dstSyn, pairs, lastDstIdx, srcCtx = null) {
     const linked = linkedWorkSet(pairs);
     const list = alts || [];
     const ws = linkableWorkIdxs(dstSyn);
     const after = typeof lastDstIdx === 'number' ? lastDstIdx : -1;
+    const srcInfo = parseSourceContext(srcCtx);
 
     // 1. Multi-word full exact unlinked match from TM, closest to last linked AWT word
     const t1Multi = pickClosestAcrossAlts(list, ws, after, 2, words =>
-      findUnlinkedWords(words, dstSyn, linked, after)
+      findUnlinkedWords(words, dstSyn, linked, after, srcInfo)
     );
-    if (t1Multi) return { idxs: t1Multi.idxs, source: 'memory', alt: t1Multi.alt, partial: false, rootMatch: false };
+    if (t1Multi) return finalizeMemoryMatch(t1Multi, srcInfo, dstSyn, linked, after, ws, false, false);
 
     const dstRootsMap = new Map();
 
     // 2. Full multi-word contiguous root-word match (e.g., "ng hari" -> "ng haring")
     const t2 = pickClosestAcrossAlts(list, ws, after, 2, words =>
-      findRootPhraseRun(words, dstSyn, linked, after, dstRootsMap)
+      findRootPhraseRun(words, dstSyn, linked, after, dstRootsMap, srcInfo)
     );
-    if (t2) return { idxs: t2.idxs, source: 'memory', alt: t2.alt, partial: false, rootMatch: true };
+    if (t2) return finalizeMemoryMatch(t2, srcInfo, dstSyn, linked, after, ws, false, true);
 
     // 3. Multi-word (>= 2) partial exact unlinked sub-run containing a content word,
     //    expanded left/right to adjacent unlinked words from the same TM entry
     const t3 = pickClosestAcrossAlts(list, ws, after, 3, words =>
       expandAdjacentTmWords(
-        findPartialUnlinkedWords(words, dstSyn, linked, after, 2),
+        findPartialUnlinkedWords(words, dstSyn, linked, after, 2, srcInfo),
         words, dstSyn, linked, ws, dstRootsMap
       ),
       true
     );
-    if (t3) return { idxs: t3.idxs, source: 'memory', alt: t3.alt, partial: t3.wordsLen > t3.idxs.length, rootMatch: false };
+    if (t3) return finalizeMemoryMatch(t3, srcInfo, dstSyn, linked, after, ws, t3.wordsLen > t3.idxs.length, false);
 
     // 4. Single-word exact match AND root-word / 4+ sequential char match on content words:
     //    compare by proximity so a nearby content/root match (e.g., "kanilang" from "sa kanila")
     //    beats a distant single-word exact match (e.g., "kanya" at the end of the verse),
     //    and content/root matches always precede standalone function words.
     const t1Single = pickClosestAcrossAlts(list, ws, after, 1, words =>
-      words.length === 1 ? findUnlinkedWords(words, dstSyn, linked, after) : []
+      words.length === 1 ? findUnlinkedWords(words, dstSyn, linked, after, srcInfo) : []
     );
     const t4 = pickClosestAcrossAlts(list, ws, after, 1, words =>
       expandAdjacentTmWords(
-        findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap),
+        findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap, srcInfo),
         words, dstSyn, linked, ws, dstRootsMap
       ),
       true
@@ -622,39 +1170,43 @@
     if (t1Single && t4) {
       // Content/root match always precedes a standalone function word
       if (t1IsFunc) {
-        return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
+        return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
       }
       // Expanded multi-word match covering the same anchor wins
       if (t4.idxs.length > t1Single.idxs.length && isSupersetIdxs(t4.idxs, t1Single.idxs)) {
-        return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
+        return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
       }
       // Otherwise prefer whichever is closer in word-slot proximity to the last linked AWT word
       // (exact match wins on an exact tie or same starting position)
       if (isCloserByProximity(t4.idxs[0], t1Single.idxs[0], ws, after)) {
-        return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
+        return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
       }
-      return { idxs: t1Single.idxs, source: 'memory', alt: t1Single.alt, partial: false, rootMatch: false };
+      return finalizeMemoryMatch(t1Single, srcInfo, dstSyn, linked, after, ws, false, false);
     }
     if (t1Single && !t1IsFunc) {
-      return { idxs: t1Single.idxs, source: 'memory', alt: t1Single.alt, partial: false, rootMatch: false };
+      return finalizeMemoryMatch(t1Single, srcInfo, dstSyn, linked, after, ws, false, false);
     }
     if (t4) {
-      return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
+      return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
     }
     if (t1Single) {
-      return { idxs: t1Single.idxs, source: 'memory', alt: t1Single.alt, partial: false, rootMatch: false };
+      return finalizeMemoryMatch(t1Single, srcInfo, dstSyn, linked, after, ws, false, false);
     }
 
     // 5. Single-word partial exact match for short (< 4 char) non-function content words,
     //    expanded left/right to adjacent unlinked words from the same TM entry
     const t5 = pickClosestAcrossAlts(list, ws, after, 2, words =>
       expandAdjacentTmWords(
-        findPartialUnlinkedWords(words, dstSyn, linked, after, 1),
+        findPartialUnlinkedWords(words, dstSyn, linked, after, 1, srcInfo),
         words, dstSyn, linked, ws, dstRootsMap
       ),
       true
     );
-    if (t5) return { idxs: t5.idxs, source: 'memory', alt: t5.alt, partial: t5.wordsLen > t5.idxs.length, rootMatch: false };
+    if (t5) return finalizeMemoryMatch(t5, srcInfo, dstSyn, linked, after, ws, t5.wordsLen > t5.idxs.length, false);
+
+    // 5.5. AMB Filipino Grammar, Proper-Name Transliteration & House Lexicon Rules
+    const gMatch = predictFromFilipinoRules(srcInfo, dstSyn, linked, after, ws, dstRootsMap);
+    if (gMatch) return gMatch;
 
     // 6. Fallback: next unlinked non-italic word in active Work Text
     const next = nextUnlinkedWork(dstSyn, linked, after);
@@ -662,13 +1214,13 @@
     return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };
   }
 
-  // Collect all distinct unlinked AWT matches across the verse from first word
-  // to last for the manual Scan button inside the Link pill.
-  function collectAllTmMatches(alts, dstSyn, linked) {
+  // Collect all distinct AWT matches across the verse from first word to last
+  // for the manual Scan button inside the Link pill (TM + AMB Filipino rules).
+  function collectAllTmMatches(alts, dstSyn, linked, srcInfo = null) {
     const ws = linkableWorkIdxs(dstSyn);
     if (!ws.length) return [];
-    const list = alts || [];
-    const low = j => (dstSyn[j].text || '').toLowerCase();
+    const list = (alts || []).concat(buildGrammarAlts(srcInfo));
+    const low = j => normWord(dstSyn[j].text);
     const dstRootsMap = new Map();
     const rootsOfDst = j => {
       if (dstRootsMap.has(j)) return dstRootsMap.get(j);
@@ -678,13 +1230,28 @@
     };
 
     const byKey = new Map();
-    const addMatch = (idxs, alt, partial, rootMatch) => {
+    const addMatch = (idxs, alt, partial, rootMatch, sourceOverride = null) => {
       if (!idxs || !idxs.length) return;
       const key = idxs.join(',');
-      if (!byKey.has(key)) byKey.set(key, { idxs, source: 'memory', alt, partial, rootMatch });
+      const src = sourceOverride || (alt && alt.grammar ? 'grammar' : 'memory');
+      if (!byKey.has(key)) byKey.set(key, { idxs, source: src, alt, partial, rootMatch });
     };
 
-    // 1. All full exact contiguous unlinked matches
+    // 0. Proper-name transliteration & σφόδρα napaka- hits
+    if (srcInfo) {
+      for (const run of findProperNameRuns(srcInfo, dstSyn, linked, ws)) {
+        addMatch(run, null, false, false, 'grammar');
+      }
+      if (srcInfo.strongs.includes('g4970')) {
+        for (const j of ws) {
+          if (linked.has(j)) continue;
+          const w = low(j);
+          if (w.startsWith('napaka') && w.length >= 9) addMatch([j], null, false, false, 'grammar');
+        }
+      }
+    }
+
+    // 1. All full exact contiguous matches
     for (const a of list) {
       const words = normWords((a && a.words) || []);
       if (!words.length) continue;
@@ -692,9 +1259,16 @@
         let ok = true;
         for (let x = 0; x < words.length; x++) {
           const j = ws[k + x];
-          if (linked.has(j) || low(j) !== words[x]) { ok = false; break; }
+          if (linked.has(j) || low(j) !== words[x] || isAccentConflict(srcInfo, dstSyn[j].text)) {
+            ok = false;
+            break;
+          }
         }
-        if (ok) addMatch(ws.slice(k, k + words.length), a, false, false);
+        if (ok) {
+          const idxs = ws.slice(k, k + words.length);
+          const expanded = expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws);
+          addMatch(expanded, a, false, false);
+        }
       }
     }
 
@@ -708,7 +1282,7 @@
         let hasRootHit = false;
         for (let x = 0; x < words.length; x++) {
           const j = ws[k + x];
-          if (linked.has(j)) { ok = false; break; }
+          if (linked.has(j) || isAccentConflict(srcInfo, dstSyn[j].text)) { ok = false; break; }
           if (low(j) === words[x]) continue;
           if (sharedRootScore(tmRoots[x], rootsOfDst(j)) >= 3) hasRootHit = true;
           else { ok = false; break; }
@@ -717,14 +1291,14 @@
       }
     }
 
-    // 3. All root-word / 4+ sequential char matches on unlinked content words,
-    //    expanded left/right to adjacent unlinked words from the same TM entry
+    // 3. All root-word / 4+ sequential char matches on content words,
+    //    expanded left/right to adjacent words from the same TM entry
     for (const a of list) {
       const words = normWords((a && a.words) || []);
       if (!words.length) continue;
       const tmRoots = words.map(w => extractRoots(w));
       for (const j of ws) {
-        if (linked.has(j)) continue;
+        if (linked.has(j) || isAccentConflict(srcInfo, dstSyn[j].text)) continue;
         const dstWord = low(j);
         if (isFunctionWord(dstWord)) continue;
         const dRoots = rootsOfDst(j);
@@ -733,7 +1307,8 @@
           if (wordAffinityScore(words[x], tmRoots[x], dstWord, dRoots) > 0) { hit = true; break; }
         }
         if (hit) {
-          const exp = expandAdjacentTmWords([j], words, dstSyn, linked, ws, dstRootsMap);
+          let exp = expandAdjacentTmWords([j], words, dstSyn, linked, ws, dstRootsMap);
+          exp = expandVerbPronoun(exp, srcInfo, dstSyn, linked, ws);
           addMatch(exp, a, words.length > exp.length, true);
         }
       }
@@ -745,15 +1320,16 @@
   // Scan from the first word of the verse to the last (wrapping around) for the
   // next matching AWT word(s) — BOTH linked and unlinked — strictly after
   // `currentMarkIdxs`, so users can review or reconfirm already-linked words.
-  // Falls back to stepping through all non-italic words first-to-last if no other TM match exists.
-  function scanNextWorkMatch(alts, dstSyn, pairs, currentMarkIdxs) {
+  // Falls back to stepping through all non-italic words first-to-last if no other match exists.
+  function scanNextWorkMatch(alts, dstSyn, pairs, currentMarkIdxs, srcCtx = null) {
     // Empty set so linked AWT words are included alongside unlinked ones.
     const includeAll = new Set();
     const cur = (currentMarkIdxs || []).slice().sort((a, b) => a - b);
     const curKey = cur.join(',');
     const curStart = cur.length ? cur[0] : -1;
+    const srcInfo = parseSourceContext(srcCtx);
 
-    const matches = collectAllTmMatches(alts, dstSyn, includeAll);
+    const matches = collectAllTmMatches(alts, dstSyn, includeAll, srcInfo);
     if (matches.length) {
       const afterCur = matches.find(m => m.idxs[0] > curStart && m.idxs.join(',') !== curKey);
       if (afterCur) return afterCur;
@@ -761,7 +1337,7 @@
       if (wrapped) return wrapped;
     }
 
-    // No other TM match available: step through all non-italic words first-to-last
+    // No other match available: step through all non-italic words first-to-last
     const next = nextUnlinkedWork(dstSyn, includeAll, curStart);
     if (next >= 0) return { idxs: [next], source: 'next', alt: null, partial: false, rootMatch: false };
     return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };
@@ -769,6 +1345,8 @@
 
   const api = {
     extractRoots,
+    transliterateGreekName,
+    parseSourceContext,
     findUnlinkedWords,
     findPartialUnlinkedWords,
     findRootUnlinkedWords,

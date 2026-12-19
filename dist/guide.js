@@ -94,6 +94,7 @@
     { id: 'zoom', title: 'Pinch to zoom', body: [
       'Pinch two fingers on a verse panel to change the Bible text size.',
       'Pinch on Word details or an open dictionary entry to change the dictionary text size, morph codes included.',
+      'Pinch on the Translation memory panel to change the suggestion text size.',
       'Each size is remembered on the phone.',
     ] },
     { id: 'edit', title: 'Editing the Work Text', body: [

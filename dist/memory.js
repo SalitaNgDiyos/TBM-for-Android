@@ -45,7 +45,17 @@ window.memScanNext = function () {
 
 const MEM_MAX_CHIPS = 14;
 
-function memAutoPredict(srcIdx, alts) {
+function memNextUnlinkedSrcIdxs(afterIdx, count) {
+  const linkedSrc = linkedSets(state.pairs).sa;
+  const out = [];
+  for (let i = afterIdx + 1; i < state.srcSyn.length && out.length < count; i++) {
+    const s = state.srcSyn[i];
+    if (isWord(s) && !s.italic && !linkedSrc.has(i)) out.push(i);
+  }
+  return out;
+}
+
+async function memAutoPredict(srcIdx, alts, seq) {
   if (!window.TbmPredict || !state.linkMode || state.editing || !state.verse) return;
   if (state.sel.size !== 1 || !state.sel.has(srcIdx)) return;
   if (state.workFirst || state.mark.size > 0) return;
@@ -53,9 +63,39 @@ function memAutoPredict(srcIdx, alts) {
   const key = memAutoKeyFor(srcIdx);
   if (!key || mem.autoKey === key) return;
   mem.autoKey = key;
+
   const visibleAlts = (alts || []).slice(0, MEM_MAX_CHIPS);
   const srcCtx = srcIdx >= 0 ? { srcSyn: state.srcSyn, srcIdx, syn: state.srcSyn[srcIdx] } : null;
-  const pred = window.TbmPredict.predictWorkLink(visibleAlts, state.dstSyn, state.pairs, state.lastDstIdx, srcCtx);
+  const batch = [{ alts: visibleAlts, srcCtx }];
+
+  // 3-word lookahead batch: also pull visible TM chips for the next 2 unlinked
+  // Source Text words so dangling edge words (like "sa" before "sa kanila") stay
+  // reserved for the following word.
+  if (window.TbmPredict.predictWorkLinkBatch) {
+    const linked = memLinkedPaths();
+    const nextIdxs = memNextUnlinkedSrcIdxs(srcIdx, 2);
+    if (nextIdxs.length) {
+      const nextRes = await Promise.all(nextIdxs.map(ni => {
+        const ns = state.srcSyn[ni];
+        return invoke('memory_suggestions', { key: memKeyOf(ns), linked }).catch(() => null);
+      }));
+      if (seq !== mem.seq) return;
+      if (!state.linkMode || state.editing || state.sel.size !== 1 || !state.sel.has(srcIdx)) return;
+      if (state.workFirst || state.mark.size > 0) return;
+      for (let k = 0; k < nextIdxs.length; k++) {
+        const ni = nextIdxs[k];
+        const r = nextRes[k];
+        batch.push({
+          alts: ((r && r.alternatives) || []).slice(0, MEM_MAX_CHIPS),
+          srcCtx: { srcSyn: state.srcSyn, srcIdx: ni, syn: state.srcSyn[ni] },
+        });
+      }
+    }
+  }
+
+  const pred = window.TbmPredict.predictWorkLinkBatch
+    ? window.TbmPredict.predictWorkLinkBatch(batch, state.dstSyn, state.pairs, state.lastDstIdx)
+    : window.TbmPredict.predictWorkLink(visibleAlts, state.dstSyn, state.pairs, state.lastDstIdx, srcCtx);
   if (!pred.idxs.length) return;
   state.mark = new Set(pred.idxs);
   state.autoMark = true;
@@ -99,14 +139,14 @@ window.memShow = async function () {
   catch (e) {
     if (seq === mem.seq) {
       box.classList.add('hidden');
-      memAutoPredict(i, []);
+      memAutoPredict(i, [], seq);
     }
     return;
   }
   if (seq !== mem.seq) return;
   mem.alts = res.alternatives || [];
   mem.srcIdx = i;
-  memAutoPredict(i, mem.alts);
+  memAutoPredict(i, mem.alts, seq);
   memRender();
 };
 

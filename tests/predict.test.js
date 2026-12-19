@@ -880,4 +880,19 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(resNoCtx.idxs, [idx(dst, 'nagmadali')]);
 }
 
-console.log('predict tests passed (41 cases)');
+// 42. Genesis 18:6 regression: <WT... l="..."> inline lemma attributes must not
+//     prevent finite-verb detection (φύρασον<WG5445><WTV-AAM-2S l="φυράω"> -> [magmasa, ka])
+{
+  const src = T.parseVerse('καὶ<WG2532><WTCONJ l="καί"> φύρασον<WG5445><WTV-AAM-2S l="φυράω"> τρία', 1);
+  const dst = T.parseVerse('"Magmadali ka, at magmasa ka ng tatlong takal ng pinong harina."', 1);
+  const pairs = [
+    { a: [0], b: [idx(dst, 'at')] },
+  ];
+  const alts = [{ translation: 'knead', words: ['knead'], occurrences: 1, linked: 0 }];
+  const srcIdx = src.findIndex(t => t.kind === 'word' && t.text === 'φύρασον');
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'at'), { srcSyn: src, srcIdx, syn: src[srcIdx] });
+  assert.strictEqual(res.source, 'next');
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'magmasa'), idx(dst, 'ka', 1)]);
+}
+
+console.log('predict tests passed (42 cases)');

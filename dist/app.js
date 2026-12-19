@@ -511,10 +511,15 @@ async function onTapSource(idx) {
   // tap now replaces that choice (Work Text first). Otherwise taps add to the selection.
   if (state.autoSel && state.workFirst) state.sel = new Set();
   if (state.autoMark) {
-    state.mark = new Set();
+    // Keep auto-selected AWT highlights when adding another Source Text word
+    // (multi-ST linking); only clear them when deselecting back to none.
+    const addingSrc = state.sel.size >= 1 && !state.sel.has(idx);
+    if (!addingSrc) {
+      state.mark = new Set();
+      if (window.memResetAuto) window.memResetAuto();
+    }
     state.autoMark = false;
     state.autoMarkSource = '';
-    if (window.memResetAuto) window.memResetAuto();
   }
   state.autoSel = false;
   state.workFirst = false;

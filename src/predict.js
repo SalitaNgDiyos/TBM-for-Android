@@ -53,6 +53,14 @@
     return !clean || FUNCTION_WORDS.has(clean);
   }
 
+  function normWord(w) {
+    return (w || '').toLowerCase();
+  }
+
+  function normWords(words) {
+    return (words || []).map(normWord);
+  }
+
   // Length of the longest contiguous common substring between two lowercase words.
   function longestCommonSubstrLen(a, b) {
     if (!a || !b || a.length < 4 || b.length < 4) return 0;
@@ -281,7 +289,8 @@
   // Find `words` (lowercase strings) as an EXACT contiguous unlinked sequence
   // in the active Work Text (nearest after `afterIdx`, wrapping around).
   function findUnlinkedWords(words, dstSyn, linked, afterIdx) {
-    if (!words || !words.length) return [];
+    words = normWords(words);
+    if (!words.length) return [];
     const ws = linkableWorkIdxs(dstSyn);
     if (!ws.length) return [];
     const low = j => (dstSyn[j].text || '').toLowerCase();
@@ -305,7 +314,8 @@
   //   2. On tie, highest total character length (prefers content words over short particles),
   //   3. On tie, nearest after `afterIdx` (wrapping around).
   function findPartialUnlinkedWords(words, dstSyn, linked, afterIdx, minLen = 1) {
-    if (!words || words.length < 2) return [];
+    words = normWords(words);
+    if (words.length < 2) return [];
     const ws = linkableWorkIdxs(dstSyn);
     if (!ws.length) return [];
     const low = j => (dstSyn[j].text || '').toLowerCase();
@@ -351,7 +361,8 @@
   }
 
   function findRootPhraseRun(words, dstSyn, linked, afterIdx, dstRootsMap) {
-    if (!words || words.length < 2) return [];
+    words = normWords(words);
+    if (words.length < 2) return [];
     const ws = linkableWorkIdxs(dstSyn);
     if (!ws.length) return [];
     const after = typeof afterIdx === 'number' ? afterIdx : -1;
@@ -385,7 +396,8 @@
 
   // Root-word matching between TM `words` and unlinked active Work Text words.
   function findRootUnlinkedWords(words, dstSyn, linked, afterIdx, dstRootsMap) {
-    if (!words || !words.length) return [];
+    words = normWords(words);
+    if (!words.length) return [];
     const phrase = findRootPhraseRun(words, dstSyn, linked, afterIdx, dstRootsMap);
     if (phrase.length) return phrase;
     const ws = linkableWorkIdxs(dstSyn);
@@ -436,18 +448,124 @@
     return wrapped !== undefined ? wrapped : -1;
   }
 
+  // Given an already-matched unlinked anchor `anchorIdxs` for a TM entry `words`,
+  // expand outward to immediately adjacent unlinked AWT words on BOTH the left
+  // and right that match remaining unused words of that same TM entry
+  // (case-insensitive exact match, or root/4+ char match for content words).
+  // Example: TM "ay tinuli Niya" on "... saka niya tinuli ang ..." expands
+  // anchor [tinuli] leftward to [niya, tinuli].
+  function expandAdjacentTmWords(anchorIdxs, words, dstSyn, linked, ws, dstRootsMap) {
+    if (!anchorIdxs || !anchorIdxs.length || !words || words.length <= anchorIdxs.length) {
+      return anchorIdxs || [];
+    }
+    const tmWords = normWords(words);
+    const low = j => (dstSyn[j].text || '').toLowerCase();
+    const rootsOfDst = j => {
+      if (dstRootsMap && dstRootsMap.has(j)) return dstRootsMap.get(j);
+      const r = extractRoots(dstSyn[j].text);
+      if (dstRootsMap) dstRootsMap.set(j, r);
+      return r;
+    };
+    const tmRoots = tmWords.map(w => extractRoots(w));
+    const used = new Array(tmWords.length).fill(false);
+
+    // Mark TM words already consumed by the anchor
+    for (const j of anchorIdxs) {
+      const dw = low(j);
+      let picked = -1;
+      for (let x = 0; x < tmWords.length; x++) {
+        if (!used[x] && tmWords[x] === dw) { picked = x; break; }
+      }
+      if (picked < 0) {
+        const dRoots = rootsOfDst(j);
+        let bestS = 0;
+        for (let x = 0; x < tmWords.length; x++) {
+          if (used[x]) continue;
+          const s = wordAffinityScore(tmWords[x], tmRoots[x], dw, dRoots);
+          if (s > bestS) { bestS = s; picked = x; }
+        }
+      }
+      if (picked >= 0) used[picked] = true;
+    }
+
+    const tryConsume = j => {
+      if (linked.has(j)) return false;
+      const dw = low(j);
+      // 1. Exact case-insensitive match against any unused TM word (includes particles/pronouns like "niya")
+      for (let x = 0; x < tmWords.length; x++) {
+        if (!used[x] && tmWords[x] === dw) {
+          used[x] = true;
+          return true;
+        }
+      }
+      // 2. Root / 4+ sequential char match for non-function content words
+      if (!isFunctionWord(dw)) {
+        const dRoots = rootsOfDst(j);
+        let picked = -1;
+        let bestS = 0;
+        for (let x = 0; x < tmWords.length; x++) {
+          if (used[x]) continue;
+          const s = wordAffinityScore(tmWords[x], tmRoots[x], dw, dRoots);
+          if (s > bestS) { bestS = s; picked = x; }
+        }
+        if (picked >= 0) {
+          used[picked] = true;
+          return true;
+        }
+      }
+      return false;
+    };
+
+    let leftPos = ws.indexOf(anchorIdxs[0]);
+    let rightPos = ws.indexOf(anchorIdxs[anchorIdxs.length - 1]);
+    if (leftPos < 0 || rightPos < 0) return anchorIdxs;
+
+    let expanded = true;
+    while (expanded) {
+      expanded = false;
+      if (leftPos > 0 && tryConsume(ws[leftPos - 1])) {
+        leftPos--;
+        expanded = true;
+      }
+      if (rightPos + 1 < ws.length && tryConsume(ws[rightPos + 1])) {
+        rightPos++;
+        expanded = true;
+      }
+    }
+    return ws.slice(leftPos, rightPos + 1);
+  }
+
+  function isSupersetIdxs(a, b) {
+    if (a.length <= b.length) return false;
+    const setA = new Set(a);
+    return b.every(j => setA.has(j));
+  }
+
   // Evaluate all TM entries for a tier and choose the match closest in
   // bidirectional word-slot proximity to `after` (the previously linked AWT
-  // word), using TM frequency order only to break ties at the exact same
-  // AWT starting position.
-  function pickClosestAcrossAlts(list, ws, after, minWords, finder) {
+  // word). When one candidate is a superset of another (e.g., [niya, tinuli]
+  // vs [tinuli]), prefer the larger match that covers more words from TM.
+  function pickClosestAcrossAlts(list, ws, after, minWords, finder, preferMoreOnOverlap = false) {
     let best = null;
     for (const a of list) {
-      const words = (a && a.words) || [];
+      const words = normWords((a && a.words) || []);
       if (words.length < minWords) continue;
       const found = finder(words);
       if (!found.length) continue;
-      if (!best || isCloserByProximity(found[0], best.idxs[0], ws, after)) {
+      if (!best) {
+        best = { idxs: found, alt: a, wordsLen: words.length };
+        continue;
+      }
+      if (preferMoreOnOverlap) {
+        if (isSupersetIdxs(found, best.idxs)) {
+          best = { idxs: found, alt: a, wordsLen: words.length };
+          continue;
+        }
+        if (isSupersetIdxs(best.idxs, found)) continue;
+      }
+      if (isCloserByProximity(found[0], best.idxs[0], ws, after)) {
+        best = { idxs: found, alt: a, wordsLen: words.length };
+      } else if (found[0] === best.idxs[0] && preferMoreOnOverlap && found.length > best.idxs.length) {
         best = { idxs: found, alt: a, wordsLen: words.length };
       }
     }
@@ -474,25 +592,38 @@
     );
     if (t2) return { idxs: t2.idxs, source: 'memory', alt: t2.alt, partial: false, rootMatch: true };
 
-    // 3. Multi-word (>= 2) partial exact unlinked sub-run containing a content word
+    // 3. Multi-word (>= 2) partial exact unlinked sub-run containing a content word,
+    //    expanded left/right to adjacent unlinked words from the same TM entry
     const t3 = pickClosestAcrossAlts(list, ws, after, 3, words =>
-      findPartialUnlinkedWords(words, dstSyn, linked, after, 2)
+      expandAdjacentTmWords(
+        findPartialUnlinkedWords(words, dstSyn, linked, after, 2),
+        words, dstSyn, linked, ws, dstRootsMap
+      ),
+      true
     );
-    if (t3) return { idxs: t3.idxs, source: 'memory', alt: t3.alt, partial: true, rootMatch: false };
+    if (t3) return { idxs: t3.idxs, source: 'memory', alt: t3.alt, partial: t3.wordsLen > t3.idxs.length, rootMatch: false };
 
-    // 4. Root-word / 4+ sequential char match on content words, closest to last linked AWT word
-    // Runs ahead of single-word partial leftovers so content-word roots (e.g.,
-    // "magpatuli" / "ang tutuliin" -> "magpapatuli") win over stray words.
+    // 4. Root-word / 4+ sequential char match on content words, expanded left/right
+    //    to adjacent unlinked words from the same TM entry (e.g., "ay tinuli Niya" -> "niya tinuli")
     const t4 = pickClosestAcrossAlts(list, ws, after, 1, words =>
-      findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap)
+      expandAdjacentTmWords(
+        findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap),
+        words, dstSyn, linked, ws, dstRootsMap
+      ),
+      true
     );
     if (t4) return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
 
-    // 5. Single-word partial exact match for short (< 4 char) non-function content words
+    // 5. Single-word partial exact match for short (< 4 char) non-function content words,
+    //    expanded left/right to adjacent unlinked words from the same TM entry
     const t5 = pickClosestAcrossAlts(list, ws, after, 2, words =>
-      findPartialUnlinkedWords(words, dstSyn, linked, after, 1)
+      expandAdjacentTmWords(
+        findPartialUnlinkedWords(words, dstSyn, linked, after, 1),
+        words, dstSyn, linked, ws, dstRootsMap
+      ),
+      true
     );
-    if (t5) return { idxs: t5.idxs, source: 'memory', alt: t5.alt, partial: true, rootMatch: false };
+    if (t5) return { idxs: t5.idxs, source: 'memory', alt: t5.alt, partial: t5.wordsLen > t5.idxs.length, rootMatch: false };
 
     // 6. Fallback: next unlinked non-italic word in active Work Text
     const next = nextUnlinkedWork(dstSyn, linked, after);
@@ -524,7 +655,7 @@
 
     // 1. All full exact contiguous unlinked matches
     for (const a of list) {
-      const words = (a && a.words) || [];
+      const words = normWords((a && a.words) || []);
       if (!words.length) continue;
       for (let k = 0; k + words.length <= ws.length; k++) {
         let ok = true;
@@ -538,7 +669,7 @@
 
     // 2. All full multi-word contiguous root-word matches
     for (const a of list) {
-      const words = (a && a.words) || [];
+      const words = normWords((a && a.words) || []);
       if (words.length < 2) continue;
       const tmRoots = words.map(w => extractRoots(w));
       for (let k = 0; k + words.length <= ws.length; k++) {
@@ -555,9 +686,10 @@
       }
     }
 
-    // 3. All root-word / 4+ sequential char matches on unlinked content words
+    // 3. All root-word / 4+ sequential char matches on unlinked content words,
+    //    expanded left/right to adjacent unlinked words from the same TM entry
     for (const a of list) {
-      const words = (a && a.words) || [];
+      const words = normWords((a && a.words) || []);
       if (!words.length) continue;
       const tmRoots = words.map(w => extractRoots(w));
       for (const j of ws) {
@@ -569,7 +701,10 @@
         for (let x = 0; x < words.length; x++) {
           if (wordAffinityScore(words[x], tmRoots[x], dstWord, dRoots) > 0) { hit = true; break; }
         }
-        if (hit) addMatch([j], a, words.length > 1, true);
+        if (hit) {
+          const exp = expandAdjacentTmWords([j], words, dstSyn, linked, ws, dstRootsMap);
+          addMatch(exp, a, words.length > exp.length, true);
+        }
       }
     }
 

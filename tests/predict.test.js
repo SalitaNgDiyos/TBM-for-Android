@@ -191,13 +191,13 @@ const idx = (syn, w, occurrence = 0) => {
   assert.strictEqual(resSplit.partial, true);
   assert.deepStrictEqual(resSplit.idxs, [idx(dstSplit, 'Sinabi')]);
 
-  // Reversed order: "niya sinabi" does NOT match ["sinabi", "niya"] as a full 2-word sequence
+  // Reversed order: "niya sinabi" does NOT match ["sinabi", "niya"] in strict findUnlinkedWords,
+  // but left/right adjacent TM expansion absorbs adjacent "niya" on the left of "sinabi"
   const dstRev = T.parseVerse('Nang niya sinabi ito.', 1);
   assert.deepStrictEqual(P.findUnlinkedWords(['sinabi', 'niya'], dstRev, new Set(), -1), []);
   const resRev = P.predictWorkLink(alts, dstRev, [], -1);
   assert.strictEqual(resRev.source, 'memory');
-  assert.strictEqual(resRev.partial, true);
-  assert.deepStrictEqual(resRev.idxs, [idx(dstRev, 'sinabi')]);
+  assert.deepStrictEqual(resRev.idxs, [idx(dstRev, 'niya'), idx(dstRev, 'sinabi')]);
 }
 
 // 13. Root-word match: Tagalog verb infixes, prefixes, suffixes & CV reduplication
@@ -482,4 +482,35 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(u2.idxs, [idx(dst, 'Ko', 0)]);
 }
 
-console.log('predict tests passed (25 cases)');
+// 26. Genesis 17:23 case-insensitive left/right adjacent TM expansion:
+//     TM "ay tinuli Niya" on "... saka niya tinuli ang ..." selects BOTH "niya" and "tinuli"
+//     (ignoring capitalization of "Niya" vs "niya") and beats 1-word "ay tinuli na"
+{
+  const dst = T.parseVerse(
+    'At kinuha ni Abraham si Ismael na kanyang anak na lalake, saka niya tinuli ang dulong balat ng kanilang ari.',
+    1
+  );
+  const pairs = [
+    { a: [0], b: [idx(dst, 'saka')] },
+  ];
+  const alts = [
+    { translation: 'ay tinuli na', words: ['ay', 'tinuli', 'na'], occurrences: 1, linked: 1 },
+    { translation: 'ay tinuli Niya', words: ['ay', 'tinuli', 'Niya'], occurrences: 1, linked: 1 },
+    { translation: 'circumcised', words: ['circumcised'], occurrences: 1, linked: 0 },
+  ];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'saka'));
+  assert.strictEqual(res.source, 'memory');
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'niya'), idx(dst, 'tinuli')]);
+
+  // Also works when expanding to the right (e.g., "tinuli Niya" -> "tinuli niya")
+  const dstRight = T.parseVerse('At tinuli niya ang mga lalake.', 1);
+  const resRight = P.predictWorkLink(alts, dstRight, [], -1);
+  assert.strictEqual(resRight.source, 'memory');
+  assert.deepStrictEqual(resRight.idxs, [idx(dstRight, 'tinuli'), idx(dstRight, 'niya')]);
+
+  // Manual Scan button also yields the expanded [niya, tinuli] match
+  const scanRes = P.scanNextWorkMatch(alts, dst, pairs, []);
+  assert.deepStrictEqual(scanRes.idxs, [idx(dst, 'niya'), idx(dst, 'tinuli')]);
+}
+
+console.log('predict tests passed (26 cases)');

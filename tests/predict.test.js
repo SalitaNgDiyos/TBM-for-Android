@@ -965,4 +965,24 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(batched.lookahead[2].idxs, [idx(dst, 'at')]);
 }
 
-console.log('predict tests passed (44 cases)');
+// 45. Genesis 18:8 regression: left-side finite-verb expansion crosses Tagalog "ay"
+//     inversion marker ("siya ay nakatayo sa tabi") for 3S verb παρειστήκει (V-LAI-3S)
+{
+  const src = T.parseVerse('παρειστήκει<WG3936><WTV-LAI-3S l="παρίστημι"> αὐτοῖς', 1);
+  const dst = T.parseVerse('at siya ay nakatayo sa tabi nila sa ilalim ng puno.', 1);
+  const pairs = [{ a: [99], b: [idx(dst, 'at')] }];
+  const alts = [
+    { translation: 'nakatayo sa tabi', words: ['nakatayo', 'sa', 'tabi'], occurrences: 1, linked: 1 },
+  ];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'at'), { srcSyn: src, srcIdx: 0, syn: src[0] });
+  assert.strictEqual(res.source, 'memory');
+  assert.deepStrictEqual(res.idxs, [
+    idx(dst, 'siya'),
+    idx(dst, 'ay'),
+    idx(dst, 'nakatayo'),
+    idx(dst, 'sa', 0),
+    idx(dst, 'tabi'),
+  ]);
+}
+
+console.log('predict tests passed (45 cases)');

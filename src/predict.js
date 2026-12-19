@@ -697,10 +697,24 @@
       break;
     }
 
-    // 2. Left-adjacent enclitic pronoun: "[pronoun] [Verb]" (e.g., "niya isinilang", "siya namatay")
-    if (firstPos - 1 >= 0 && !linked.has(ws[firstPos - 1])) {
-      const prev1 = ws[firstPos - 1];
-      if (enclitics.has(low(prev1))) return [prev1, ...idxs];
+    // 2. Left-adjacent enclitic pronoun:
+    //    - "[pronoun] [Verb]" (e.g., "niya isinilang", "siya namatay")
+    //    - "[pronoun] ay [Verb]" (Tagalog ay-inversion, e.g., "siya ay nakatayo sa tabi")
+    //    - skips plain-text honorific "po" (never adding "po" to the link)
+    const leftExtra = [];
+    for (let step = 1; step <= 3 && firstPos - step >= 0; step++) {
+      const cand = ws[firstPos - step];
+      if (linked.has(cand)) break;
+      const w = low(cand);
+      if (enclitics.has(w)) {
+        return [...leftExtra, cand, ...idxs].sort((a, b) => a - b);
+      }
+      if (w === 'po') continue;
+      if (w === 'ay' && leftExtra.length === 0) {
+        leftExtra.push(cand);
+        continue;
+      }
+      break;
     }
 
     return idxs;

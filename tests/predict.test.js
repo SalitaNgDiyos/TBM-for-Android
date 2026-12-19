@@ -985,4 +985,31 @@ const idx = (syn, w, occurrence = 0) => {
   ]);
 }
 
-console.log('predict tests passed (45 cases)');
+// 46. Genesis 18:8 regression: an overt Greek nominative pronoun (αὐτὸς <WTP-3NS>)
+//     that is already linked must NOT suppress left-side "siya ay" expansion on
+//     the finite verb παρειστήκει.
+{
+  const src = T.parseVerse('αὐτὸς<WG846><WTP-3NS> δὲ<WG1161> παρειστήκει<WG3936><WTV-LAI-3S l="παρίστημι"> αὐτοῖς', 1);
+  const dst = T.parseVerse('at siya ay nakatayo sa tabi nila sa ilalim ng puno.', 1);
+  const autosPos = src.findIndex(s => s.kind === 'word' && s.text === 'αὐτὸς');
+  const verbPos = src.findIndex(s => s.kind === 'word' && s.text === 'παρειστήκει');
+  const alts = [
+    { translation: 'nakatayo sa tabi', words: ['nakatayo', 'sa', 'tabi'], occurrences: 1, linked: 1 },
+  ];
+
+  // Unlinked αὐτὸς still suppresses pronoun expansion (avoids double-linking)
+  const unlinkedRes = P.predictWorkLink(alts, dst, [{ a: [99], b: [idx(dst, 'at')] }], idx(dst, 'at'), { srcSyn: src, srcIdx: verbPos, syn: src[verbPos] });
+  assert.deepStrictEqual(unlinkedRes.idxs, [idx(dst, 'nakatayo'), idx(dst, 'sa', 0), idx(dst, 'tabi')]);
+
+  // Linked αὐτὸς no longer blocks unlinked "siya ay" expansion
+  const linkedRes = P.predictWorkLink(alts, dst, [{ a: [autosPos], b: [idx(dst, 'at')] }], idx(dst, 'at'), { srcSyn: src, srcIdx: verbPos, syn: src[verbPos] });
+  assert.deepStrictEqual(linkedRes.idxs, [
+    idx(dst, 'siya'),
+    idx(dst, 'ay'),
+    idx(dst, 'nakatayo'),
+    idx(dst, 'sa', 0),
+    idx(dst, 'tabi'),
+  ]);
+}
+
+console.log('predict tests passed (46 cases)');

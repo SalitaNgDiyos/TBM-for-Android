@@ -478,7 +478,7 @@
     return /[\u0370-\u03FF]/.test(ch) && ch === ch.toUpperCase() && ch !== ch.toLowerCase();
   }
 
-  function parseSourceContext(srcCtx) {
+  function parseSourceContext(srcCtx, linkedSrc = null) {
     if (!srcCtx) return null;
     const srcSyn = srcCtx.srcSyn || [];
     const srcIdx = typeof srcCtx.srcIdx === 'number' ? srcCtx.srcIdx : -1;
@@ -509,6 +509,7 @@
       const end = Math.min(srcSyn.length - 1, srcIdx + 8);
       for (let i = start; i <= end; i++) {
         if (i === srcIdx) continue;
+        if (linkedSrc && linkedSrc.has(i)) continue;
         const s = srcSyn[i];
         if (s && s.kind === 'word' && pronRe.test(s.raw || '')) {
           hasOvertGreekSubject = true;
@@ -751,6 +752,14 @@
       for (const j of p.b || []) sb.add(j);
     }
     return sb;
+  }
+
+  function linkedSrcSet(pairs) {
+    const sa = new Set();
+    for (const p of pairs || []) {
+      for (const i of p.a || []) sa.add(i);
+    }
+    return sa;
   }
 
   function linkableWorkIdxs(dstSyn) {
@@ -1173,10 +1182,11 @@
 
   function predictWorkLink(alts, dstSyn, pairs, lastDstIdx, srcCtx = null) {
     const linked = linkedWorkSet(pairs);
+    const linkedSrc = linkedSrcSet(pairs);
     const list = alts || [];
     const ws = linkableWorkIdxs(dstSyn);
     const after = typeof lastDstIdx === 'number' ? lastDstIdx : -1;
-    const srcInfo = parseSourceContext(srcCtx);
+    const srcInfo = parseSourceContext(srcCtx, linkedSrc);
 
     const dstRootsMap = new Map();
 

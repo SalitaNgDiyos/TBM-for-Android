@@ -466,7 +466,8 @@
       .map(t => t.slice(2, -1).toLowerCase());
     const morphMatch = /<WT([^>]+)>/i.exec(raw);
     const morph = morphMatch ? morphMatch[1].toUpperCase() : '';
-    const verbMatch = /^V-[A-Z0-9]+-([123][SP])\b/.exec(morph);
+    // Matches both Robinson (V-FDI-2P, V-2AAI-2S) and LXX Packard (VFDI2P, V-FMI2P)
+    const verbMatch = /^V-?[A-Z0-9-]+?([123][SP])$/.exec(morph);
     const isFiniteVerb = !!verbMatch;
     const personNum = verbMatch ? verbMatch[1] : '';
     const isProperNoun = /^N-PRI\b/.test(morph) || isUppercaseGreekStart(text);
@@ -479,7 +480,7 @@
     if (isFiniteVerb && srcSyn.length && srcIdx >= 0) {
       const pDigit = personNum[0];
       const nChar = personNum[1];
-      const pronRe = new RegExp(`<WTP-${pDigit}N${nChar}\\b`, 'i');
+      const pronRe = new RegExp(`<WTP-?${pDigit}N${nChar}\\b`, 'i');
       const start = Math.max(0, srcIdx - 8);
       const end = Math.min(srcSyn.length - 1, srcIdx + 8);
       for (let i = start; i <= end; i++) {
@@ -636,34 +637,46 @@
   }
 
   // Finite-verb + adjacent Filipino enclitic pronoun expansion (Sections 4.1 & 4.2).
-  // Example: ἐγέννησεν (V-AAI-3S) anchored on "nagsilang" in "nagsilang pa siya"
-  // -> [nagsilang, pa, siya]; anchored on "isinilang" in "niya isinilang" -> [niya, isinilang].
+  // Skips plain-text honorific "po" (keeping "po" unlinked, matching AMB convention:
+  // "kukuha [po] ako", "kumain [po] kayo", "magpatuloy [po] kayo") and handles
+  // aspectual enclitics ("nagsilang pa siya", "nagsilang na [po] siya") as well as
+  // left-adjacent enclitic pronouns ("niya isinilang", "siya namatay").
   function expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws) {
     if (!srcInfo || !srcInfo.isFiniteVerb || srcInfo.hasOvertGreekSubject) return idxs;
-    if (!idxs || idxs.length !== 1) return idxs;
+    if (!idxs || !idxs.length) return idxs;
     const enclitics = VERB_ENCLITICS[srcInfo.personNum];
     if (!enclitics) return idxs;
-    const anchor = idxs[0];
-    if (isFunctionWord(dstSyn[anchor].text)) return idxs;
-    const pos = ws.indexOf(anchor);
-    if (pos < 0) return idxs;
-
     const low = j => normWord(dstSyn[j].text);
+    // Already contains a matching enclitic pronoun, or contains no content verb word
+    if (idxs.some(j => enclitics.has(low(j)))) return idxs;
+    if (idxs.every(j => isFunctionWord(dstSyn[j].text))) return idxs;
 
-    // 1. Right-adjacent enclitic pronoun: "[Verb] [pronoun]" or "[Verb] [na|pa] [pronoun]"
-    if (pos + 1 < ws.length && !linked.has(ws[pos + 1])) {
-      const next1 = ws[pos + 1];
-      if (enclitics.has(low(next1))) return [anchor, next1];
-      if (ASPECT_ENCLITICS.has(low(next1)) && pos + 2 < ws.length && !linked.has(ws[pos + 2])) {
-        const next2 = ws[pos + 2];
-        if (enclitics.has(low(next2))) return [anchor, next1, next2];
+    const firstPos = ws.indexOf(idxs[0]);
+    const lastPos = ws.indexOf(idxs[idxs.length - 1]);
+    if (firstPos < 0 || lastPos < 0) return idxs;
+
+    // 1. Right-adjacent enclitic pronoun, optionally crossing aspectual na/pa
+    //    and skipping plain-text honorific "po" (never adding "po" to the link).
+    const aspectIdxs = [];
+    for (let step = 1; step <= 3 && lastPos + step < ws.length; step++) {
+      const cand = ws[lastPos + step];
+      if (linked.has(cand)) break;
+      const w = low(cand);
+      if (enclitics.has(w)) {
+        return [...idxs, ...aspectIdxs, cand].sort((a, b) => a - b);
       }
+      if (w === 'po') continue;
+      if (ASPECT_ENCLITICS.has(w) && aspectIdxs.length === 0) {
+        aspectIdxs.push(cand);
+        continue;
+      }
+      break;
     }
 
     // 2. Left-adjacent enclitic pronoun: "[pronoun] [Verb]" (e.g., "niya isinilang", "siya namatay")
-    if (pos - 1 >= 0 && !linked.has(ws[pos - 1])) {
-      const prev1 = ws[pos - 1];
-      if (enclitics.has(low(prev1))) return [prev1, anchor];
+    if (firstPos - 1 >= 0 && !linked.has(ws[firstPos - 1])) {
+      const prev1 = ws[firstPos - 1];
+      if (enclitics.has(low(prev1))) return [prev1, ...idxs];
     }
 
     return idxs;
@@ -1214,8 +1227,12 @@
     if (gMatch) return gMatch;
 
     // 6. Fallback: next unlinked non-italic word in active Work Text
+    //    (expanded with adjacent matching enclitic pronoun for finite Greek verbs)
     const next = nextUnlinkedWork(dstSyn, linked, after);
-    if (next >= 0) return { idxs: [next], source: 'next', alt: null, partial: false, rootMatch: false };
+    if (next >= 0) {
+      const idxs = expandVerbPronoun([next], srcInfo, dstSyn, linked, ws);
+      return { idxs, source: 'next', alt: null, partial: false, rootMatch: false };
+    }
     return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };
   }
 

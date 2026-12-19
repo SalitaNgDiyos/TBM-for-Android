@@ -817,4 +817,38 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res2.idxs, [idx(dst2, 'at', 1)]);
 }
 
-console.log('predict tests passed (38 cases)');
+// 39. Finite-verb + enclitic pronoun expansion skips plain-text "po" (leaving "po" unlinked)
+//     and supports LXX Packard unhyphenated verb tags (VFDI2P) & Tier 6 next fallback
+{
+  // Genesis 18:5: παρελεύσεσθε (2P) on "ay magpatuloy po kayo sa inyong paglalakbay"
+  const srcPackard = T.parseVerse('παρελεύσεσθε<WG3928><WTVFDI2P>', 1);
+  const dst = T.parseVerse('At pagkatapos nito ay magpatuloy po kayo sa inyong paglalakbay.', 1);
+  const pairs = [
+    { a: [0], b: [idx(dst, 'At')] },
+    { a: [1], b: [idx(dst, 'pagkatapos'), idx(dst, 'nito')] },
+    { a: [2], b: [idx(dst, 'ay')] },
+  ];
+  // Empty TM -> Tier 6 next lands on "magpatuloy", skips plain-text "po", selects [magpatuloy, kayo]
+  const res = P.predictWorkLink([], dst, pairs, idx(dst, 'ay'), { srcSyn: srcPackard, srcIdx: 0, syn: srcPackard[0] });
+  assert.strictEqual(res.source, 'next');
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'magpatuloy'), idx(dst, 'kayo')]);
+
+  // Also works with aspectual "na" + plain-text "po": "nagsilang na po siya" -> [nagsilang, na, siya]
+  const src3S = T.parseVerse('ἐγέννησεν<WG1080><WTVAAI3S>', 1);
+  const dstPo = T.parseVerse('Nagsilang na po siya ng anak.', 1);
+  const resPo = P.predictWorkLink([], dstPo, [], -1, { srcSyn: src3S, srcIdx: 0, syn: src3S[0] });
+  assert.strictEqual(resPo.source, 'grammar');
+  assert.deepStrictEqual(resPo.idxs, [idx(dstPo, 'Nagsilang'), idx(dstPo, 'na'), idx(dstPo, 'siya')]);
+}
+
+// 40. Finite-verb + enclitic pronoun expansion works on multi-word TM verb hits too
+{
+  const src = T.parseVerse('παρελεύσεσθε<WG3928><WTV-FDI-2P>', 1);
+  const dst = T.parseVerse('At ay magpatuloy po kayo sa inyong paglalakbay.', 1);
+  const alts = [{ translation: 'ay magpatuloy', words: ['ay', 'magpatuloy'], occurrences: 3, linked: 0 }];
+  const res = P.predictWorkLink(alts, dst, [], -1, { srcSyn: src, srcIdx: 0, syn: src[0] });
+  assert.strictEqual(res.source, 'memory');
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'ay'), idx(dst, 'magpatuloy'), idx(dst, 'kayo')]);
+}
+
+console.log('predict tests passed (40 cases)');

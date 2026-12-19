@@ -770,4 +770,51 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(s3.idxs, [idx(dst, 'daigdig')]);
 }
 
-console.log('predict tests passed (37 cases)');
+// 38. Genesis 18:5 regression: nearby exact "at" must beat distant "Kaya't" -> "kaya"
+{
+  const src = T.parseVerse('Καὶ<WG2532><WTCONJ> λήψομαι ἄρτον, καὶ<WG2532><WTCONJ> φάγεσθε.', 1);
+  const dst = T.parseVerse(
+    'At kukuha po ako ng tinapay, at kumain po kayo. At pagkatapos nito ay magpatuloy po kayo sa inyong paglalakbay, dahil iyan ang dahilan kaya kayo lumiko papunta sa inyong alipin.',
+    1
+  );
+  const pairs = [
+    { a: [0], b: [idx(dst, 'At', 0)] },
+    { a: [1], b: [idx(dst, 'kukuha'), idx(dst, 'ako')] },
+    { a: [2], b: [idx(dst, 'ng'), idx(dst, 'tinapay')] },
+    { a: [4], b: [idx(dst, 'kumain'), idx(dst, 'kayo', 0)] },
+    { a: [5], b: [idx(dst, 'At', 2)] },
+    { a: [6], b: [idx(dst, 'pagkatapos'), idx(dst, 'nito')] },
+  ];
+  const alts = [
+    { translation: 'at', words: ['at'], occurrences: 8378, linked: 7566 },
+    { translation: 'and', words: ['and'], occurrences: 4213, linked: 0 },
+    { translation: 'rin', words: ['rin'], occurrences: 556, linked: 546 },
+    { translation: 'Pero', words: ['Pero'], occurrences: 264, linked: 257 },
+    { translation: 'pati', words: ['pati'], occurrences: 91, linked: 80 },
+    { translation: 'din', words: ['din'], occurrences: 74, linked: 70 },
+    { translation: 'ring', words: ['ring'], occurrences: 68, linked: 68 },
+    { translation: 'pati na', words: ['pati', 'na'], occurrences: 64, linked: 53 },
+    { translation: 'saka', words: ['saka'], occurrences: 62, linked: 26 },
+    { translation: 'tapos', words: ['tapos'], occurrences: 49, linked: 47 },
+    { translation: 'also', words: ['also'], occurrences: 47, linked: 0 },
+    { translation: 'naman', words: ['naman'], occurrences: 42, linked: 41 },
+    { translation: "Kaya't", words: ["Kaya't"], occurrences: 41, linked: 0 },
+    { translation: 'pa', words: ['pa'], occurrences: 36, linked: 36 },
+  ];
+  const kaiIdx = src.findIndex((t, i) => i > 0 && t.kind === 'word' && t.text === 'καὶ');
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'tinapay'), { srcSyn: src, srcIdx: kaiIdx, syn: src[kaiIdx] });
+  assert.strictEqual(res.source, 'memory');
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'at', 1)]);
+
+  // Also verify proximity wins even when a non-function root match exists far away
+  const dst2 = T.parseVerse('At tinapay at malayong nagpapakain.', 1);
+  const alts2 = [
+    { translation: 'at', words: ['at'], occurrences: 100, linked: 0 },
+    { translation: 'kumain', words: ['kumain'], occurrences: 2, linked: 0 },
+  ];
+  const res2 = P.predictWorkLink(alts2, dst2, [{ a: [0], b: [idx(dst2, 'At', 0)] }], idx(dst2, 'tinapay'));
+  assert.strictEqual(res2.source, 'memory');
+  assert.deepStrictEqual(res2.idxs, [idx(dst2, 'at', 1)]);
+}
+
+console.log('predict tests passed (38 cases)');

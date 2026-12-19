@@ -44,6 +44,7 @@
     // Tagalog markers, particles, linkers, conjunctions, negators
     'ang', 'sa', 'mga', 'ng', 'na', 'ay', 'ni', 'si', 'kay', 'nang', 'at', 'o',
     'kung', 'pero', 'ngunit', 'subalit', 'dahil', 'upang', 'para', 'hindi', 'huwag',
+    'kaya', "kaya't", 'kayat', 'saka', 'pati', 'tapos', 'naman',
     'din', 'rin', 'daw', 'raw', 'pa', 'ba', 'po', 'man', 'lamang', 'lang',
     'may', 'mayroon', 'wala',
     // Tagalog pronouns & demonstratives
@@ -1168,17 +1169,21 @@
 
     const t1IsFunc = t1Single && t1Single.idxs.every(j => isFunctionWord(dstSyn[j].text));
     if (t1Single && t4) {
-      // Content/root match always precedes a standalone function word
-      if (t1IsFunc) {
-        return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
-      }
       // Expanded multi-word match covering the same anchor wins
       if (t4.idxs.length > t1Single.idxs.length && isSupersetIdxs(t4.idxs, t1Single.idxs)) {
         return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
       }
-      // Otherwise prefer whichever is closer in word-slot proximity to the last linked AWT word
-      // (exact match wins on an exact tie or same starting position)
+      // Compare bidirectional word-slot proximity first so a distant root/substring
+      // match (e.g., Kaya't -> kaya) never overrides a closer exact TM match (e.g., at).
       if (isCloserByProximity(t4.idxs[0], t1Single.idxs[0], ws, after)) {
+        return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
+      }
+      if (isCloserByProximity(t1Single.idxs[0], t4.idxs[0], ws, after)) {
+        return finalizeMemoryMatch(t1Single, srcInfo, dstSyn, linked, after, ws, false, false);
+      }
+      // Exact proximity tie: prefer content/root match over a standalone function word,
+      // otherwise prefer the exact match.
+      if (t1IsFunc) {
         return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
       }
       return finalizeMemoryMatch(t1Single, srcInfo, dstSyn, linked, after, ws, false, false);

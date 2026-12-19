@@ -25,6 +25,51 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      - name: Cache Gradle packages & wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
+          def patchRepos = { RepositoryHandler repos, boolean allowAdd ->
+              repos.all { ArtifactRepository repo ->
+                  if (repo instanceof MavenArtifactRepository) {
+                      def u = repo.url?.toString() ?: ""
+                      if (u.contains("repo.maven.apache.org/maven2") || u.contains("repo1.maven.org/maven2")) {
+                          repo.setUrl(mirrorUrl)
+                      }
+                  }
+              }
+              if (allowAdd) {
+                  try {
+                      if (repos.findByName("GoogleMavenCentralMirror") == null) {
+                          def m = repos.maven {
+                              name = "GoogleMavenCentralMirror"
+                              url = uri(mirrorUrl)
+                          }
+                          repos.remove(m)
+                          repos.addFirst(m)
+                      }
+                  } catch (Throwable ignored) {}
+              }
+          }
+          gradle.beforeSettings { settings ->
+              patchRepos(settings.pluginManagement.repositories, true)
+              patchRepos(settings.dependencyResolutionManagement.repositories, true)
+          }
+          gradle.allprojects { proj ->
+              patchRepos(proj.buildscript.repositories, true)
+              patchRepos(proj.repositories, true)
+          }
+          EOF
       - run: npm install --no-audit --no-fund
       - name: Build web frontend
         run: npm run build:web
@@ -58,7 +103,17 @@ jobs:
           set -o pipefail
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           VC=$((100000 + GITHUB_RUN_NUMBER))
-          npx tauri android build --apk --target aarch64 --config "{\"bundle\":{\"android\":{\"versionCode\":$VC}}}" 2>&1 | tee /tmp/tauri-build.log
+          for attempt in 1 2 3; do
+            echo "=== APK build attempt $attempt/3 ==="
+            if npx tauri android build --apk --target aarch64 --config "{\"bundle\":{\"android\":{\"versionCode\":$VC}}}" 2>&1 | tee /tmp/tauri-build.log; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "APK build failed (attempt $attempt); retrying in 20s..."
+              sleep 20
+            fi
+          done
+          exit 1
       - name: Sign & verify APK
         env:
           KS_B64: ${{ secrets.TBM_ANDROID_KEYSTORE_B64 }}

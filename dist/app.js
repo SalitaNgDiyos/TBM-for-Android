@@ -25,7 +25,7 @@ const state = {
   sel: new Set(),   // Source words chosen to link
   mark: new Set(),  // Work Text words marked for them
   autoMark: false,  // true while state.mark was auto-predicted (not tapped manually)
-  autoMarkSource: '', // 'memory' | 'next' | ''
+  autoMarkSource: '', // 'memory' | 'grammar' | 'next' | ''
   lastDstIdx: -1,   // last linked word index in active Work Text (reading-order hint)
   phrase: false,    // a phrase was started with tap-and-hold
   done: false,      // every Source word of the verse is linked
@@ -359,7 +359,9 @@ function render() {
           ? (state.autoMark && state.mark.size
             ? (state.autoMarkSource === 'memory'
               ? 'Suggested from memory — tap Confirm or adjust'
-              : 'Next unlinked word selected — tap Confirm or adjust')
+              : state.autoMarkSource === 'grammar'
+                ? 'Suggested from Filipino rules — tap Confirm or adjust'
+                : 'Next unlinked word selected — tap Confirm or adjust')
             : (state.dual ? `Tap the ${target}, then Confirm` : 'Tap the Work Text words, then Confirm (or hold one)'))
           : (state.mark.size || state.mark2.size)
             ? 'Now tap the Source word'

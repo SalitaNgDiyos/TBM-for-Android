@@ -26,7 +26,9 @@ window.memScanNext = function () {
   if (!state.sel.size) return;
   const visibleAlts = (mem.alts || []).slice(0, MEM_MAX_CHIPS);
   const curMark = [...state.mark];
-  const pred = window.TbmPredict.scanNextWorkMatch(visibleAlts, state.dstSyn, state.pairs, curMark);
+  const srcIdx = memSourceIdx();
+  const srcCtx = srcIdx >= 0 ? { srcSyn: state.srcSyn, srcIdx, syn: state.srcSyn[srcIdx] } : null;
+  const pred = window.TbmPredict.scanNextWorkMatch(visibleAlts, state.dstSyn, state.pairs, curMark, srcCtx);
   if (!pred.idxs.length) {
     toast('No unlinked words left to scan');
     return;
@@ -52,7 +54,8 @@ function memAutoPredict(srcIdx, alts) {
   if (!key || mem.autoKey === key) return;
   mem.autoKey = key;
   const visibleAlts = (alts || []).slice(0, MEM_MAX_CHIPS);
-  const pred = window.TbmPredict.predictWorkLink(visibleAlts, state.dstSyn, state.pairs, state.lastDstIdx);
+  const srcCtx = srcIdx >= 0 ? { srcSyn: state.srcSyn, srcIdx, syn: state.srcSyn[srcIdx] } : null;
+  const pred = window.TbmPredict.predictWorkLink(visibleAlts, state.dstSyn, state.pairs, state.lastDstIdx, srcCtx);
   if (!pred.idxs.length) return;
   state.mark = new Set(pred.idxs);
   state.autoMark = true;

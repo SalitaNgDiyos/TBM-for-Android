@@ -576,4 +576,198 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(s3.idxs, [idx(dst, 'ang', 0)]); // wraps back to linked word
 }
 
-console.log('predict tests passed (28 cases)');
+// 29. AMB Proper-Name Transliteration (6 LXX rules + canonical overrides)
+{
+  // φ -> f, Ἰ- + vowel -> J, Ἰ- + consonant -> I, ου -> u, χ -> h/k/c, θ -> t
+  const src = T.parseVerse(
+    'Ἐφρών<WG2185><WTN-PRI> Ἰακώβ<WG2384><WTN-PRI> Ἰσραήλ<WG2474><WTN-PRI> ' +
+    'Μαθουσάλα<WG3103><WTN-PRI> Ἀβιμέλεχ<WG0><WTN-PRI> Χεβρών<WG0><WTN-PRI> Φαραώ<WG5328><WTN-PRI>',
+    1
+  );
+  const dst = T.parseVerse(
+    'Si Efron, Jacob, Israel, Matusala, Abimelec, Hebron, at Paraon ay naroon.',
+    1
+  );
+  const srcWordIdx = w => src.findIndex(t => t.kind === 'word' && t.text === w);
+
+  for (const [grk, fil] of [
+    ['Ἐφρών', 'Efron'],
+    ['Ἰακώβ', 'Jacob'],
+    ['Ἰσραήλ', 'Israel'],
+    ['Μαθουσάλα', 'Matusala'],
+    ['Ἀβιμέλεχ', 'Abimelec'],
+    ['Χεβρών', 'Hebron'],
+    ['Φαραώ', 'Paraon'],
+  ]) {
+    const si = srcWordIdx(grk);
+    const res = P.predictWorkLink([], dst, [], -1, { srcSyn: src, srcIdx: si, syn: src[si] });
+    assert.strictEqual(res.source, 'grammar', `Expected grammar hit for ${grk}`);
+    assert.deepStrictEqual(res.idxs, [idx(dst, fil)], `Expected ${grk} -> ${fil}`);
+  }
+}
+
+// 30. AMB Finite-Verb + Adjacent Enclitic Pronoun Expansion (right & left, with aspectual "pa")
+{
+  const src = T.parseVerse('ἐγέννησεν<WG1080><WTV-AAI-3S> ἐπῄνεσαν<WG1867><WTV-AAI-3P>', 1);
+  const dst1 = T.parseVerse('At nagsilang pa siya ng mga anak na lalake.', 1);
+  const s0 = 0;
+  const r1 = P.predictWorkLink([], dst1, [], -1, { srcSyn: src, srcIdx: s0, syn: src[s0] });
+  assert.strictEqual(r1.source, 'grammar');
+  assert.deepStrictEqual(r1.idxs, [idx(dst1, 'nagsilang'), idx(dst1, 'pa'), idx(dst1, 'siya')]);
+
+  const dst2 = T.parseVerse('Saka niya isinilang si Isaac.', 1);
+  const r2 = P.predictWorkLink([], dst2, [], -1, { srcSyn: src, srcIdx: s0, syn: src[s0] });
+  assert.strictEqual(r2.source, 'grammar');
+  assert.deepStrictEqual(r2.idxs, [idx(dst2, 'niya'), idx(dst2, 'isinilang')]);
+
+  // TM single-word verb hit also expands to adjacent matching 3P enclitic pronoun
+  const dst3 = T.parseVerse('At pinuri nila ang hari.', 1);
+  const s1 = src.findIndex(t => t.kind === 'word' && t.text === 'ἐπῄνεσαν');
+  const alts = [{ translation: 'pinuri', words: ['pinuri'], occurrences: 12, linked: 0 }];
+  const r3 = P.predictWorkLink(alts, dst3, [], -1, { srcSyn: src, srcIdx: s1, syn: src[s1] });
+  assert.strictEqual(r3.source, 'memory');
+  assert.deepStrictEqual(r3.idxs, [idx(dst3, 'pinuri'), idx(dst3, 'nila')]);
+}
+
+// 31. AMB Honorific 2S -> 2P Tolerance (Greek 2S verb/pronoun matching Kayo/Niyo/Inyo + <FI>po<Fi>)
+{
+  const src = T.parseVerse('σύ<WG4771><WTP-2NS> εἶπας<WG3004><WTV-2AAI-2S>', 1);
+  const dst = T.parseVerse('Kayo <FI>po<Fi> ang nagsabi, at sinabi Niyo ang totoo.', 1);
+
+  const rPron = P.predictWorkLink([], dst, [], -1, { srcSyn: src, srcIdx: 0, syn: src[0] });
+  assert.strictEqual(rPron.source, 'grammar');
+  assert.deepStrictEqual(rPron.idxs, [idx(dst, 'Kayo')]);
+
+  // 2S verb without overt Greek pronoun in a separate verse matches "sinabi Niyo"
+  const srcVerbOnly = T.parseVerse('εἶπας<WG3004><WTV-2AAI-2S>', 1);
+  const alts = [{ translation: 'sinabi', words: ['sinabi'], occurrences: 50, linked: 0 }];
+  const rVerb = P.predictWorkLink(alts, dst, [], -1, { srcSyn: srcVerbOnly, srcIdx: 0, syn: srcVerbOnly[0] });
+  assert.strictEqual(rVerb.source, 'memory');
+  assert.deepStrictEqual(rVerb.idxs, [idx(dst, 'sinabi'), idx(dst, 'Niyo')]);
+}
+
+// 32. AMB Multi-Word Kinship & Spatial Preposition Syntagms (and TM single-word upgrade)
+{
+  const srcEn = T.parseVerse('ἐν<WG1722><WTPREP>', 1);
+  const dstEn = T.parseVerse('Tumira siya sa loob ng lupain ng Canaan.', 1);
+  // Even if TM only has single-word "sa", ASP upgrades it to "sa loob ng"
+  const rEn = P.predictWorkLink(
+    [{ translation: 'sa', words: ['sa'], occurrences: 900, linked: 0 }],
+    dstEn, [], -1, { srcSyn: srcEn, srcIdx: 0, syn: srcEn[0] }
+  );
+  assert.deepStrictEqual(rEn.idxs, [idx(dstEn, 'sa'), idx(dstEn, 'loob'), idx(dstEn, 'ng', 0)]);
+
+  const srcSon = T.parseVerse('υἱός<WG5207><WTN-NSM>', 1);
+  const dstSon = T.parseVerse('Mayroon siyang anak na lalake at anak na babae.', 1);
+  const rSon = P.predictWorkLink([], dstSon, [], -1, { srcSyn: srcSon, srcIdx: 0, syn: srcSon[0] });
+  assert.strictEqual(rSon.source, 'grammar');
+  assert.deepStrictEqual(rSon.idxs, [idx(dstSon, 'anak', 0), idx(dstSon, 'na', 0), idx(dstSon, 'lalake')]);
+
+  const srcDau = T.parseVerse('θυγάτηρ<WG2364><WTN-NSF>', 1);
+  const rDau = P.predictWorkLink([], dstSon, [], -1, { srcSyn: srcDau, srcIdx: 0, syn: srcDau[0] });
+  assert.strictEqual(rDau.source, 'grammar');
+  assert.deepStrictEqual(rDau.idxs, [idx(dstSon, 'anak', 1), idx(dstSon, 'na', 1), idx(dstSon, 'babae')]);
+}
+
+// 33. AMB Contextual σφόδρα (G4970: napaka- prefix & intensifiers) and γῆ (G1093: daigdig/lupa/lupain)
+{
+  const srcSphodra = T.parseVerse('σφόδρα<WG4970><WTADV>', 1);
+  const dstNapaka = T.parseVerse('Ang lungsod ay napakalaki at matibay.', 1);
+  const rNapaka = P.predictWorkLink([], dstNapaka, [], -1, { srcSyn: srcSphodra, srcIdx: 0, syn: srcSphodra[0] });
+  assert.strictEqual(rNapaka.source, 'grammar');
+  assert.deepStrictEqual(rNapaka.idxs, [idx(dstNapaka, 'napakalaki')]);
+
+  const dstHusto = T.parseVerse('Nagalit siya nang husto.', 1);
+  const rHusto = P.predictWorkLink([], dstHusto, [], -1, { srcSyn: srcSphodra, srcIdx: 0, syn: srcSphodra[0] });
+  assert.strictEqual(rHusto.source, 'grammar');
+  assert.deepStrictEqual(rHusto.idxs, [idx(dstHusto, 'nang'), idx(dstHusto, 'husto')]);
+
+  const srcGe = T.parseVerse('γῆ<WG1093><WTN-NSF>', 1);
+  const dstDaigdig = T.parseVerse('Sa lahat ng dako ng daigdig.', 1);
+  const rGe = P.predictWorkLink([], dstDaigdig, [], -1, { srcSyn: srcGe, srcIdx: 0, syn: srcGe[0] });
+  assert.strictEqual(rGe.source, 'grammar');
+  assert.deepStrictEqual(rGe.idxs, [idx(dstDaigdig, 'daigdig')]);
+}
+
+// 34. AMB Accent Disambiguation: búhay (noun, G2222) vs buhay/buháy (adj/verb, G2198)
+{
+  const dst = T.parseVerse('Ang buháy na kaluluwa ay may búhay na walang hanggan.', 1);
+  const srcZoe = T.parseVerse('ζωήν<WG2222><WTN-ASF>', 1);
+  const srcZao = T.parseVerse('ζῶσα<WG2198><WTV-PAP-NSF>', 1);
+
+  const rZoe = P.predictWorkLink([], dst, [], -1, { srcSyn: srcZoe, srcIdx: 0, syn: srcZoe[0] });
+  assert.strictEqual(rZoe.source, 'grammar');
+  assert.deepStrictEqual(rZoe.idxs, [idx(dst, 'búhay')]);
+
+  const rZao = P.predictWorkLink([], dst, [], -1, { srcSyn: srcZao, srcIdx: 0, syn: srcZao[0] });
+  assert.strictEqual(rZao.source, 'grammar');
+  assert.deepStrictEqual(rZao.idxs, [idx(dst, 'buháy')]);
+}
+
+// 35. AMB OT & NT House Lexicon Anchors + Footnote Exclusion
+{
+  const dst = T.parseVerse(
+    'Ang mensahero<RF>literal, sinugo<Rf> ng Kongregasyon at ang mga estudyante ay nasa simbahan.',
+    1
+  );
+  const srcApost = T.parseVerse('ἀπόστολος<WG652><WTN-NSM>', 1);
+  const srcEccl = T.parseVerse('ἐκκλησίας<WG1577><WTN-GSF>', 1);
+  const srcMath = T.parseVerse('μαθηταί<WG3101><WTN-NPM>', 1);
+  const srcSynag = T.parseVerse('συναγωγῇ<WG4864><WTN-DSF>', 1);
+
+  assert.deepStrictEqual(
+    P.predictWorkLink([], dst, [], -1, { srcSyn: srcApost, srcIdx: 0, syn: srcApost[0] }).idxs,
+    [idx(dst, 'mensahero')]
+  );
+  assert.deepStrictEqual(
+    P.predictWorkLink([], dst, [], -1, { srcSyn: srcEccl, srcIdx: 0, syn: srcEccl[0] }).idxs,
+    [idx(dst, 'Kongregasyon')]
+  );
+  assert.deepStrictEqual(
+    P.predictWorkLink([], dst, [], -1, { srcSyn: srcMath, srcIdx: 0, syn: srcMath[0] }).idxs,
+    [idx(dst, 'estudyante')]
+  );
+  assert.deepStrictEqual(
+    P.predictWorkLink([], dst, [], -1, { srcSyn: srcSynag, srcIdx: 0, syn: srcSynag[0] }).idxs,
+    [idx(dst, 'simbahan')]
+  );
+}
+
+// 36. Tagalog Morphology: CV-reduplicated plural adjectives, d/r alternation, and n-final -ng linker
+{
+  // masasama <-> masama, malalaki <-> malaki, dumarating <-> dating, lupaing <-> lupain
+  assert.ok(P.extractRoots('masasama').has('sama'));
+  assert.ok(P.extractRoots('malalaki').has('laki'));
+  assert.ok(P.extractRoots('mabubuti').has('buti'));
+  assert.ok(P.extractRoots('dumarating').has('dating'));
+  assert.ok(P.extractRoots('lupaing').has('lupain'));
+
+  // d/r equivalence in TM matching: TM "din" matches AWT "rin", TM "dito" matches AWT "rito"
+  const dst = T.parseVerse('Pumunta rin siya rito.', 1);
+  const rRin = P.predictWorkLink([{ translation: 'din', words: ['din'], occurrences: 20, linked: 0 }], dst, [], -1);
+  assert.strictEqual(rRin.source, 'memory');
+  assert.deepStrictEqual(rRin.idxs, [idx(dst, 'rin')]);
+
+  const rRito = P.predictWorkLink([{ translation: 'dito', words: ['dito'], occurrences: 15, linked: 0 }], dst, [], -1);
+  assert.strictEqual(rRito.source, 'memory');
+  assert.deepStrictEqual(rRito.idxs, [idx(dst, 'rito')]);
+}
+
+// 37. Scan button includes AMB Filipino grammar & proper-name matches when TM is empty
+{
+  const src = T.parseVerse('γῆ<WG1093><WTN-NSF>', 1);
+  const dst = T.parseVerse('Ang lupa at ang lupain ng buong daigdig.', 1);
+  const ctx = { srcSyn: src, srcIdx: 0, syn: src[0] };
+
+  const s1 = P.scanNextWorkMatch([], dst, [], [], ctx);
+  assert.strictEqual(s1.source, 'grammar');
+  assert.deepStrictEqual(s1.idxs, [idx(dst, 'lupa')]);
+
+  const s2 = P.scanNextWorkMatch([], dst, [], s1.idxs, ctx);
+  assert.deepStrictEqual(s2.idxs, [idx(dst, 'lupain')]);
+
+  const s3 = P.scanNextWorkMatch([], dst, [], s2.idxs, ctx);
+  assert.deepStrictEqual(s3.idxs, [idx(dst, 'daigdig')]);
+}
+
+console.log('predict tests passed (37 cases)');

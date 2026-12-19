@@ -39,7 +39,7 @@
       'Choose the dictionaries in Menu → Dictionaries. A .dct.twm file is read where it is on the phone, with no copy.',
     ], show: { sel: '#detailsBody', text: 'Word details appear here when you tap a word.' } },
     { id: 'memory', title: 'Translation memory', body: [
-      'Under Word details, "Translation memory" lists how the selected Source word was translated before in this project, most used first, with the number of times (as the desktop\'s Translation Memory panel).',
+      'Under Word details, "Translation memory" lists how the selected Source word was translated before in this project, most used first, with the number of times (as the desktop\'s Translation Memory panel). It updates in real time whenever you confirm or unlink a pair so Auto Select Prediction and Scan learn immediately.',
       'Select (the default): while Link is on, the top matching unlinked suggestion is auto-selected in the active Work Text for you (falling back to the next unlinked word if no suggestion matches). You can also tap any translation chip to mark its words in the Work Text, then tap Confirm to link them.',
       'Replace: highlight the Work Text word or words first (or let the app use the words already linked to the Source word), then tap a translation: those words are replaced by it and linked to the Source word. Other links stay on their words.',
       'A green "+N linked" count comes from linked projects (next topic).',

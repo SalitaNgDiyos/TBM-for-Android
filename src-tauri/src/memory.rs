@@ -65,7 +65,14 @@ fn attr(tag: &str, name: &str) -> Vec<usize> {
     v
 }
 
-/// (first Source word key, Work Text phrase) of each link in one verse.
+fn is_greek_article_key(k: &str) -> bool {
+    k.starts_with("<wg3588>")
+}
+
+/// (Source word key, Work Text phrase) entries of each link in one verse.
+/// Multi-source links (e.g., `τὴν ὁδὸν` -> `paglalakbay` or `Δέσποτα κύριε` ->
+/// `Panginoong Diyos`) index every unique content Source word (skipping the
+/// Greek definite article `<wg3588>` when paired with content words).
 pub fn verse_pairs(source: &str, dest: &str, pairs: &str, version: i32) -> Vec<(String, String)> {
     verse_pairs_forms(source, dest, pairs, version).into_iter().map(|(k, t, _)| (k, t)).collect()
 }
@@ -91,7 +98,23 @@ fn verse_pairs_forms(source: &str, dest: &str, pairs: &str, version: i32) -> Vec
         if a.is_empty() || b.is_empty() {
             continue;
         }
-        out.push((a[0].clone(), b.join(";"), bi.iter().map(|&i| dst[i].text.clone()).collect()));
+        let joined = b.join(";");
+        let forms: Vec<String> = bi.iter().map(|&i| dst[i].text.clone()).collect();
+        let candidates: Vec<String> = if a.len() > 1 {
+            let content: Vec<String> = a.iter().filter(|k| !is_greek_article_key(k)).cloned().collect();
+            if content.is_empty() { a } else { content }
+        } else {
+            a
+        };
+        let mut unique: Vec<String> = Vec::with_capacity(candidates.len());
+        for k in candidates {
+            if !unique.contains(&k) {
+                unique.push(k);
+            }
+        }
+        for (idx, k) in unique.into_iter().enumerate() {
+            out.push((k, joined.clone(), if idx == 0 { forms.clone() } else { Vec::new() }));
+        }
     }
     out
 }
@@ -521,6 +544,25 @@ mod tests {
         idx.update_verse(&c, "1,1,1").unwrap();
         assert_eq!(idx.pairs, 0);
         assert!(idx.lookup("<wg2316>").get("diyos").is_none());
+    }
+
+    #[test]
+    fn multi_source_word_links_index_all_content_source_words() {
+        // Article + noun ("ὁ θεός", pieces 4 and 6) -> "Diyos" (piece 6):
+        // indexes under θεός (<wg2316>) without polluting the article ὁ (<wg3588>).
+        let p = verse_pairs(SRC, DST, "<par a="4,6" b="6"/>", 1);
+        assert_eq!(p, vec![("<wg2316><wtn-nsm l="θεός">".to_string(), "diyos".to_string())]);
+
+        // Two content Source words ("εἶπεν θεός", pieces 2 and 6) -> "sinabi" (piece 2):
+        // indexes under BOTH Source words.
+        let p2 = verse_pairs(SRC, DST, "<par a="2,6" b="2"/>", 1);
+        assert_eq!(
+            p2,
+            vec![
+                ("<wg2036><wtv-2aai-3s l="λέγω">".to_string(), "sinabi".to_string()),
+                ("<wg2316><wtn-nsm l="θεός">".to_string(), "sinabi".to_string()),
+            ]
+        );
     }
 
     #[test]

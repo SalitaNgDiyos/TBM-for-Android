@@ -550,17 +550,17 @@ mod tests {
     fn multi_source_word_links_index_all_content_source_words() {
         // Article + noun ("ὁ θεός", pieces 4 and 6) -> "Diyos" (piece 6):
         // indexes under θεός (<wg2316>) without polluting the article ὁ (<wg3588>).
-        let p = verse_pairs(SRC, DST, "<par a="4,6" b="6"/>", 1);
-        assert_eq!(p, vec![("<wg2316><wtn-nsm l="θεός">".to_string(), "diyos".to_string())]);
+        let p = verse_pairs(SRC, DST, r#"<par a="4,6" b="6"/>"#, 1);
+        assert_eq!(p, vec![(r#"<wg2316><wtn-nsm l="θεός">"#.to_string(), "diyos".to_string())]);
 
         // Two content Source words ("εἶπεν θεός", pieces 2 and 6) -> "sinabi" (piece 2):
         // indexes under BOTH Source words.
-        let p2 = verse_pairs(SRC, DST, "<par a="2,6" b="2"/>", 1);
+        let p2 = verse_pairs(SRC, DST, r#"<par a="2,6" b="2"/>"#, 1);
         assert_eq!(
             p2,
             vec![
-                ("<wg2036><wtv-2aai-3s l="λέγω">".to_string(), "sinabi".to_string()),
-                ("<wg2316><wtn-nsm l="θεός">".to_string(), "sinabi".to_string()),
+                (r#"<wg2036><wtv-2aai-3s l="λέγω">"#.to_string(), "sinabi".to_string()),
+                (r#"<wg2316><wtn-nsm l="θεός">"#.to_string(), "sinabi".to_string()),
             ]
         );
     }

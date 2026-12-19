@@ -958,6 +958,9 @@ fn save_verse_pairs(state: State<AppState>, pare_id: String, pairs: String, stat
         None => conn.execute(&format!("UPDATE pares SET {} = ?1 WHERE pare_id = ?2", pcol), params![pairs, pare_id]),
     }
     .map_err(|e| e.to_string())?;
+    if let Ok(path) = current_path(&state) {
+        memory::refresh_verse(&path, &conn, &pare_id);
+    }
     Ok(())
 }
 

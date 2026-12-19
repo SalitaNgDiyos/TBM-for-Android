@@ -180,6 +180,59 @@ impl Index {
         Ok(())
     }
 
+    /// Incrementally updates a single verse row inside the in-memory TM index
+    /// (called immediately after Confirm / Unlink so TM, ASP, and Scan reflect
+    /// the change on the very next word without rescanning all verses).
+    pub fn update_verse(&mut self, conn: &Connection, pare_id: &str) -> Result<(), String> {
+        let ctx = read_context(conn);
+        let version = ctx.tokenizer_version;
+        let has_work2 = ctx.work2_enabled
+            && conn.prepare("SELECT pare_pares2 FROM pares LIMIT 0").is_ok()
+            && conn.prepare("SELECT pare_texto_consulta1 FROM pares LIMIT 0").is_ok();
+        let sql = if has_work2 {
+            "SELECT coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,''), coalesce(pare_texto_consulta1,''), coalesce(pare_pares2,'') FROM pares WHERE pare_id = ?1"
+        } else {
+            "SELECT coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,''), '', '' FROM pares WHERE pare_id = ?1"
+        };
+        let row = conn.query_row(sql, [pare_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        });
+        let Ok((s, d, p, d2, p2)) = row else {
+            if let Some((_, old)) = self.rows.remove(pare_id) {
+                self.add(&old, -1);
+            }
+            return Ok(());
+        };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&s, &d, &p, &d2, &p2).hash(&mut h);
+        let hash = h.finish();
+        if self.rows.get(pare_id).map(|r| r.0) == Some(hash) {
+            return Ok(());
+        }
+        if let Some((_, old)) = self.rows.remove(pare_id) {
+            self.add(&old, -1);
+        }
+        let mut full = verse_pairs_forms(&s, &d, &p, version);
+        if has_work2 && !p2.is_empty() {
+            full.extend(verse_pairs_forms(&s, &d2, &p2, version));
+        }
+        for (_, _, ws) in &full {
+            for w in ws {
+                *self.forms.entry(w.to_lowercase()).or_default().entry(w.clone()).or_insert(0) += 1;
+            }
+        }
+        let list: Vec<(String, String)> = full.into_iter().map(|(k, t, _)| (k, t)).collect();
+        self.add(&list, 1);
+        self.rows.insert(pare_id.to_string(), (hash, list));
+        Ok(())
+    }
+
     /// Translations of a Source word (desktop: the stored key equals the
     /// lookup key or starts with it followed by another tag).
     pub fn lookup(&self, key: &str) -> HashMap<String, u32> {
@@ -266,6 +319,20 @@ pub fn index_for(path: &Path) -> Result<Arc<Index>, String> {
     let arc = Arc::new(idx);
     map.insert(path.to_path_buf(), Cached { stamp: now, index: arc.clone() });
     Ok(arc)
+}
+
+/// Immediately refreshes one verse in the cached TM index for `path`
+/// after `save_verse_pairs` writes to SQLite, updating its stamp so the
+/// next lookup sees the new/removed link without rescanning all verses.
+pub fn refresh_verse(path: &Path, conn: &Connection, pare_id: &str) {
+    let Ok(mut map) = cache().lock() else { return };
+    if let Some(c) = map.remove(path) {
+        if let Ok(mut idx) = Arc::try_unwrap(c.index) {
+            if idx.update_verse(conn, pare_id).is_ok() {
+                map.insert(path.to_path_buf(), Cached { stamp: stamp(path), index: Arc::new(idx) });
+            }
+        }
+    }
 }
 
 /// Forgets a file (a linked project removed from the list).
@@ -422,6 +489,38 @@ mod tests {
         let hits = idx.lookup("<wg2316>");
         assert_eq!(hits.get("diyos"), Some(&1));
         assert_eq!(hits.get("god"), Some(&1));
+    }
+
+    #[test]
+    fn update_verse_updates_tm_in_real_time() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE info (id TEXT, valor TEXT);
+             CREATE TABLE pares (pare_id TEXT, pare_texto_origem TEXT, pare_texto_destino TEXT, pare_pares TEXT);",
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO pares VALUES ('1,1,1', ?1, ?2, '')",
+            [SRC, DST],
+        )
+        .unwrap();
+        let mut idx = Index::default();
+        idx.update(&c).unwrap();
+        assert_eq!(idx.pairs, 0);
+
+        c.execute(
+            "UPDATE pares SET pare_pares = ?1 WHERE pare_id = '1,1,1'",
+            [r#"<par a="6" b="6"/>"#],
+        )
+        .unwrap();
+        idx.update_verse(&c, "1,1,1").unwrap();
+        assert_eq!(idx.pairs, 1);
+        assert_eq!(idx.lookup("<wg2316>").get("diyos"), Some(&1));
+
+        c.execute("UPDATE pares SET pare_pares = '' WHERE pare_id = '1,1,1'", []).unwrap();
+        idx.update_verse(&c, "1,1,1").unwrap();
+        assert_eq!(idx.pairs, 0);
+        assert!(idx.lookup("<wg2316>").get("diyos").is_none());
     }
 
     #[test]

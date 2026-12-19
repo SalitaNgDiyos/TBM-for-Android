@@ -851,4 +851,33 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'ay'), idx(dst, 'magpatuloy'), idx(dst, 'kayo')]);
 }
 
-console.log('predict tests passed (40 cases)');
+// 41. Genesis 18:6 regression: adjacent root match "nagmadali" (dist 1) must beat
+//     distant 2nd-person multi-word TM hit "Magmadali ka" (dist 15) on 3rd-person ἔσπευσεν (V-AAI-3S)
+{
+  const src = T.parseVerse('Καὶ<WG2532><WTCONJ> ἔσπευσεν<WG4692><WTV-AAI-3S> Ἀβραὰμ<WG11><WTN-PRI>', 1);
+  const dst = T.parseVerse(
+    'At nagmadali si Abraham papunta sa tolda kay Sarra, at sinabi niya sa kanya, "Magmadali ka, at magmasa ka ng tatlong takal ng pinong harina."',
+    1
+  );
+  const pairs = [{ a: [0], b: [idx(dst, 'At', 0)] }];
+  const alts = [
+    { translation: 'Hasten', words: ['Hasten'], occurrences: 3, linked: 0 },
+    { translation: 'hasted', words: ['hasted'], occurrences: 2, linked: 0 },
+    { translation: 'nagmamadali', words: ['nagmamadali'], occurrences: 2, linked: 2 },
+    { translation: 'she hasted', words: ['she', 'hasted'], occurrences: 2, linked: 0 },
+    { translation: 'Magmadali ka', words: ['Magmadali', 'ka'], occurrences: 1, linked: 1 },
+    { translation: 'bilisan', words: ['bilisan'], occurrences: 1, linked: 1 },
+    { translation: 'nagmamadali siya', words: ['nagmamadali', 'siya'], occurrences: 1, linked: 1 },
+  ];
+  const srcIdx = src.findIndex(t => t.kind === 'word' && t.text === 'ἔσπευσεν');
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'At', 0), { srcSyn: src, srcIdx, syn: src[srcIdx] });
+  assert.strictEqual(res.source, 'memory');
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'nagmadali')]);
+
+  // Also works even without srcCtx purely by word-slot proximity (dist 1 vs dist 15)
+  const resNoCtx = P.predictWorkLink(alts, dst, pairs, idx(dst, 'At', 0));
+  assert.strictEqual(resNoCtx.source, 'memory');
+  assert.deepStrictEqual(resNoCtx.idxs, [idx(dst, 'nagmadali')]);
+}
+
+console.log('predict tests passed (41 cases)');

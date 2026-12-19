@@ -88,6 +88,26 @@
 
   const ASPECT_ENCLITICS = new Set(['na', 'pa']);
 
+  // Enclitic pronoun -> grammatical person ('1' | '2' | '3') for finite-verb
+  // person-mismatch detection (2S and 2P share '2' to preserve honorific 2S -> 2P).
+  const PRONOUN_PERSON = {
+    ako: '1', ko: '1', tayo: '1', natin: '1', kami: '1', namin: '1',
+    ikaw: '2', ka: '2', mo: '2', kayo: '2', niyo: '2',
+    siya: '3', niya: '3', sila: '3', nila: '3',
+  };
+
+  function hasVerbPersonMismatch(idxs, srcInfo, dstSyn) {
+    if (!srcInfo || !srcInfo.isFiniteVerb || !srcInfo.personNum || !idxs || idxs.length < 2) {
+      return false;
+    }
+    const srcPerson = srcInfo.personNum[0];
+    for (const j of idxs) {
+      const p = PRONOUN_PERSON[normWord(dstSyn[j].text)];
+      if (p && p !== srcPerson) return true;
+    }
+    return false;
+  }
+
   // AMB Filipino Strong's-keyed multi-word syntagm & house lexicon rules
   // (Sections 4.2, 4.3, 4.5, 4.6, 4.7, 4.8, 5.1, 5.2).
   // Entries are ordered from most specific multi-word phrases to single words.
@@ -1140,19 +1160,50 @@
     const after = typeof lastDstIdx === 'number' ? lastDstIdx : -1;
     const srcInfo = parseSourceContext(srcCtx);
 
+    const dstRootsMap = new Map();
+
+    // Precompute Tier 4 content/root match so a distant multi-word TM hit
+    // (or a finite-verb person-mismatched phrase like 2nd-person "Magmadali ka"
+    // on 3rd-person ἔσπευσεν) cannot blindly override an adjacent root match ("nagmadali").
+    const t4 = pickClosestAcrossAlts(list, ws, after, 1, words =>
+      expandAdjacentTmWords(
+        findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap, srcInfo),
+        words, dstSyn, linked, ws, dstRootsMap
+      ),
+      true
+    );
+
+    const shouldPreferRootOverPhrase = (phraseMatch, rootMatch) => {
+      if (!phraseMatch || !rootMatch) return false;
+      const phraseBadPerson = hasVerbPersonMismatch(phraseMatch.idxs, srcInfo, dstSyn);
+      const rootBadPerson = hasVerbPersonMismatch(rootMatch.idxs, srcInfo, dstSyn);
+      if (phraseBadPerson && !rootBadPerson) return true;
+      if (!phraseBadPerson && rootBadPerson) return false;
+      if (isSupersetIdxs(phraseMatch.idxs, rootMatch.idxs)) return false;
+      return isCloserByProximity(rootMatch.idxs[0], phraseMatch.idxs[0], ws, after);
+    };
+
     // 1. Multi-word full exact unlinked match from TM, closest to last linked AWT word
     const t1Multi = pickClosestAcrossAlts(list, ws, after, 2, words =>
       findUnlinkedWords(words, dstSyn, linked, after, srcInfo)
     );
-    if (t1Multi) return finalizeMemoryMatch(t1Multi, srcInfo, dstSyn, linked, after, ws, false, false);
-
-    const dstRootsMap = new Map();
+    if (t1Multi) {
+      if (shouldPreferRootOverPhrase(t1Multi, t4)) {
+        return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
+      }
+      return finalizeMemoryMatch(t1Multi, srcInfo, dstSyn, linked, after, ws, false, false);
+    }
 
     // 2. Full multi-word contiguous root-word match (e.g., "ng hari" -> "ng haring")
     const t2 = pickClosestAcrossAlts(list, ws, after, 2, words =>
       findRootPhraseRun(words, dstSyn, linked, after, dstRootsMap, srcInfo)
     );
-    if (t2) return finalizeMemoryMatch(t2, srcInfo, dstSyn, linked, after, ws, false, true);
+    if (t2) {
+      if (shouldPreferRootOverPhrase(t2, t4)) {
+        return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
+      }
+      return finalizeMemoryMatch(t2, srcInfo, dstSyn, linked, after, ws, false, true);
+    }
 
     // 3. Multi-word (>= 2) partial exact unlinked sub-run containing a content word,
     //    expanded left/right to adjacent unlinked words from the same TM entry
@@ -1172,13 +1223,7 @@
     const t1Single = pickClosestAcrossAlts(list, ws, after, 1, words =>
       words.length === 1 ? findUnlinkedWords(words, dstSyn, linked, after, srcInfo) : []
     );
-    const t4 = pickClosestAcrossAlts(list, ws, after, 1, words =>
-      expandAdjacentTmWords(
-        findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap, srcInfo),
-        words, dstSyn, linked, ws, dstRootsMap
-      ),
-      true
-    );
+
 
     const t1IsFunc = t1Single && t1Single.idxs.every(j => isFunctionWord(dstSyn[j].text));
     if (t1Single && t4) {

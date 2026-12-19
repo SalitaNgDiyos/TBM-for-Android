@@ -484,7 +484,7 @@
     const text = syn.text || '';
     const strongs = (raw.match(/<W[GH]\d+[a-z]?>/gi) || [])
       .map(t => t.slice(2, -1).toLowerCase());
-    const morphMatch = /<WT([^>]+)>/i.exec(raw);
+    const morphMatch = /<WT([^\s>]+)/i.exec(raw);
     const morph = morphMatch ? morphMatch[1].toUpperCase() : '';
     // Matches both Robinson (V-FDI-2P, V-2AAI-2S) and LXX Packard (VFDI2P, V-FMI2P)
     const verbMatch = /^V-?[A-Z0-9-]+?([123][SP])$/.exec(morph);

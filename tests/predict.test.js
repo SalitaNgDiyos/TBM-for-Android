@@ -483,13 +483,16 @@ const idx = (syn, w, occurrence = 0) => {
   const s4 = P.scanNextWorkMatch(alts, dst, pairs, s3.idxs);
   assert.deepStrictEqual(s4.idxs, [idx(dst, 'At', 0)]);
 
-  // When no TM match exists, scans unlinked words from first word to last
+  // When no TM match exists, scans BOTH linked and unlinked words from first word to last
   const u1 = P.scanNextWorkMatch([], dst, pairs, []);
   assert.strictEqual(u1.source, 'next');
   assert.deepStrictEqual(u1.idxs, [idx(dst, 'At', 0)]);
   const u2 = P.scanNextWorkMatch([], dst, pairs, u1.idxs);
   assert.strictEqual(u2.source, 'next');
-  assert.deepStrictEqual(u2.idxs, [idx(dst, 'Ko', 0)]);
+  assert.deepStrictEqual(u2.idxs, [idx(dst, 'pagpapalain', 0)]);
+  const u3 = P.scanNextWorkMatch([], dst, pairs, u2.idxs);
+  assert.strictEqual(u3.source, 'next');
+  assert.deepStrictEqual(u3.idxs, [idx(dst, 'Ko', 0)]);
 }
 
 // 26. Genesis 17:23 case-insensitive left/right adjacent TM expansion:
@@ -557,4 +560,20 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(s2.idxs, [idx(dst, 'kanilang')]);
 }
 
-console.log('predict tests passed (27 cases)');
+// 28. Scan button selects BOTH linked and unlinked TM matches from first word to last
+{
+  const dst = T.parseVerse('At ang lalake ay tinuli niya at ang babae.', 1);
+  const pairs = [
+    { a: [0], b: [idx(dst, 'ang', 0)] }, // already linked!
+  ];
+  const alts = [{ translation: 'ang', words: ['ang'], occurrences: 500, linked: 400 }];
+
+  const s1 = P.scanNextWorkMatch(alts, dst, pairs, []);
+  assert.deepStrictEqual(s1.idxs, [idx(dst, 'ang', 0)]); // linked word is included
+  const s2 = P.scanNextWorkMatch(alts, dst, pairs, s1.idxs);
+  assert.deepStrictEqual(s2.idxs, [idx(dst, 'ang', 1)]); // unlinked word next
+  const s3 = P.scanNextWorkMatch(alts, dst, pairs, s2.idxs);
+  assert.deepStrictEqual(s3.idxs, [idx(dst, 'ang', 0)]); // wraps back to linked word
+}
+
+console.log('predict tests passed (28 cases)');

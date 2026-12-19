@@ -743,15 +743,17 @@
   }
 
   // Scan from the first word of the verse to the last (wrapping around) for the
-  // next matching unlinked AWT word(s) strictly after `currentMarkIdxs`.
-  // Falls back to stepping through unlinked non-italic words if no other TM match exists.
+  // next matching AWT word(s) — BOTH linked and unlinked — strictly after
+  // `currentMarkIdxs`, so users can review or reconfirm already-linked words.
+  // Falls back to stepping through all non-italic words first-to-last if no other TM match exists.
   function scanNextWorkMatch(alts, dstSyn, pairs, currentMarkIdxs) {
-    const linked = linkedWorkSet(pairs);
+    // Empty set so linked AWT words are included alongside unlinked ones.
+    const includeAll = new Set();
     const cur = (currentMarkIdxs || []).slice().sort((a, b) => a - b);
     const curKey = cur.join(',');
     const curStart = cur.length ? cur[0] : -1;
 
-    const matches = collectAllTmMatches(alts, dstSyn, linked);
+    const matches = collectAllTmMatches(alts, dstSyn, includeAll);
     if (matches.length) {
       const afterCur = matches.find(m => m.idxs[0] > curStart && m.idxs.join(',') !== curKey);
       if (afterCur) return afterCur;
@@ -759,8 +761,8 @@
       if (wrapped) return wrapped;
     }
 
-    // No other TM match available: step through unlinked non-italic words first-to-last
-    const next = nextUnlinkedWork(dstSyn, linked, curStart);
+    // No other TM match available: step through all non-italic words first-to-last
+    const next = nextUnlinkedWork(dstSyn, includeAll, curStart);
     if (next >= 0) return { idxs: [next], source: 'next', alt: null, partial: false, rootMatch: false };
     return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };
   }

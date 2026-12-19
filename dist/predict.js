@@ -39,8 +39,8 @@
     // Tagalog pronouns & demonstratives
     'ako', 'ikaw', 'ka', 'siya', 'kami', 'tayo', 'kayo', 'sila',
     'ko', 'mo', 'niya', 'namin', 'natin', 'ninyo', 'nila',
-    'akin', 'aking', 'iyo', 'iyong', 'kanya', 'kanyang', 'amin', 'aming',
-    'atin', 'ating', 'inyo', 'inyong', 'kanila', 'kanilang',
+    // Possessive/oblique pronouns (kanila/kanilang, kanya/kanyang, akin/aking, etc.)
+    // are intentionally excluded so -ng linker root matching works on them.
     'ito', 'iyan', 'iyon', 'dito', 'diyan', 'doon', 'nito', 'niyan', 'niyon',
     // Common English function words / pronouns
     'the', 'and', 'of', 'to', 'in', 'a', 'an', 'is', 'are', 'was', 'were', 'be',
@@ -578,11 +578,11 @@
     const ws = linkableWorkIdxs(dstSyn);
     const after = typeof lastDstIdx === 'number' ? lastDstIdx : -1;
 
-    // 1. Full exact unlinked match from TM, closest in proximity to last linked AWT word
-    const t1 = pickClosestAcrossAlts(list, ws, after, 1, words =>
+    // 1. Multi-word full exact unlinked match from TM, closest to last linked AWT word
+    const t1Multi = pickClosestAcrossAlts(list, ws, after, 2, words =>
       findUnlinkedWords(words, dstSyn, linked, after)
     );
-    if (t1) return { idxs: t1.idxs, source: 'memory', alt: t1.alt, partial: false, rootMatch: false };
+    if (t1Multi) return { idxs: t1Multi.idxs, source: 'memory', alt: t1Multi.alt, partial: false, rootMatch: false };
 
     const dstRootsMap = new Map();
 
@@ -603,8 +603,13 @@
     );
     if (t3) return { idxs: t3.idxs, source: 'memory', alt: t3.alt, partial: t3.wordsLen > t3.idxs.length, rootMatch: false };
 
-    // 4. Root-word / 4+ sequential char match on content words, expanded left/right
-    //    to adjacent unlinked words from the same TM entry (e.g., "ay tinuli Niya" -> "niya tinuli")
+    // 4. Single-word exact match AND root-word / 4+ sequential char match on content words:
+    //    compare by proximity so a nearby content/root match (e.g., "kanilang" from "sa kanila")
+    //    beats a distant single-word exact match (e.g., "kanya" at the end of the verse),
+    //    and content/root matches always precede standalone function words.
+    const t1Single = pickClosestAcrossAlts(list, ws, after, 1, words =>
+      words.length === 1 ? findUnlinkedWords(words, dstSyn, linked, after) : []
+    );
     const t4 = pickClosestAcrossAlts(list, ws, after, 1, words =>
       expandAdjacentTmWords(
         findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap),
@@ -612,7 +617,33 @@
       ),
       true
     );
-    if (t4) return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
+
+    const t1IsFunc = t1Single && t1Single.idxs.every(j => isFunctionWord(dstSyn[j].text));
+    if (t1Single && t4) {
+      // Content/root match always precedes a standalone function word
+      if (t1IsFunc) {
+        return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
+      }
+      // Expanded multi-word match covering the same anchor wins
+      if (t4.idxs.length > t1Single.idxs.length && isSupersetIdxs(t4.idxs, t1Single.idxs)) {
+        return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
+      }
+      // Otherwise prefer whichever is closer in word-slot proximity to the last linked AWT word
+      // (exact match wins on an exact tie or same starting position)
+      if (isCloserByProximity(t4.idxs[0], t1Single.idxs[0], ws, after)) {
+        return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
+      }
+      return { idxs: t1Single.idxs, source: 'memory', alt: t1Single.alt, partial: false, rootMatch: false };
+    }
+    if (t1Single && !t1IsFunc) {
+      return { idxs: t1Single.idxs, source: 'memory', alt: t1Single.alt, partial: false, rootMatch: false };
+    }
+    if (t4) {
+      return { idxs: t4.idxs, source: 'memory', alt: t4.alt, partial: t4.wordsLen > t4.idxs.length, rootMatch: true };
+    }
+    if (t1Single) {
+      return { idxs: t1Single.idxs, source: 'memory', alt: t1Single.alt, partial: false, rootMatch: false };
+    }
 
     // 5. Single-word partial exact match for short (< 4 char) non-function content words,
     //    expanded left/right to adjacent unlinked words from the same TM entry

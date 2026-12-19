@@ -153,17 +153,27 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'harapan'), idx(dst, 'ng')]);
 }
 
-// 10. Full match on lower-ranked TM entry beats partial match on higher-ranked TM entry
+// 10. Multi-word root phrase ("sinabi ang" -> "Nagsabi ang") wins over 1-word exact ("nagsabi");
+//     when no root phrase matches, full exact match beats partial match
 {
   const dst = T.parseVerse('Nagsabi ang hari sa kanya.', 1);
-  const alts = [
+  const altsRoot = [
     { translation: 'sinabi ang', words: ['sinabi', 'ang'], occurrences: 80, linked: 0 },
     { translation: 'nagsabi', words: ['nagsabi'], occurrences: 12, linked: 0 },
   ];
-  const res = P.predictWorkLink(alts, dst, [], -1);
-  assert.strictEqual(res.source, 'memory');
-  assert.strictEqual(res.partial, false);
-  assert.deepStrictEqual(res.idxs, [idx(dst, 'Nagsabi')]);
+  const resRoot = P.predictWorkLink(altsRoot, dst, [], -1);
+  assert.strictEqual(resRoot.source, 'memory');
+  assert.strictEqual(resRoot.rootMatch, true);
+  assert.deepStrictEqual(resRoot.idxs, [idx(dst, 'Nagsabi'), idx(dst, 'ang')]);
+
+  const altsExact = [
+    { translation: 'sumagot ang', words: ['sumagot', 'ang'], occurrences: 80, linked: 0 },
+    { translation: 'nagsabi', words: ['nagsabi'], occurrences: 12, linked: 0 },
+  ];
+  const resExact = P.predictWorkLink(altsExact, dst, [], -1);
+  assert.strictEqual(resExact.source, 'memory');
+  assert.strictEqual(resExact.partial, false);
+  assert.deepStrictEqual(resExact.idxs, [idx(dst, 'Nagsabi')]);
 }
 
 // 11. Distant split words do not merge falsely; partial match prefers longer content word over short particle
@@ -513,4 +523,38 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(scanRes.idxs, [idx(dst, 'niya'), idx(dst, 'tinuli')]);
 }
 
-console.log('predict tests passed (26 cases)');
+// 27. Genesis 17:23 αὐτῶν: after linking "ang dulong balat",
+//     nearby root match "kanilang" (from TM "sa kanila" via -ng linker) beats distant exact "kanya",
+//     and Scan cycles cleanly between "kanilang" and "kanya".
+{
+  const dst = T.parseVerse(
+    'At kinuha ni Abraham si Ismael, saka niya tinuli ang dulong balat ng kanilang ari sa tinakdang panahon sa loob ng araw na iyon, ayon sa sinabi sa kanya ng Diyos.',
+    1
+  );
+  const pairs = [
+    { a: [0], b: [idx(dst, 'ang', 0)] },
+    { a: [1], b: [idx(dst, 'dulong')] },
+    { a: [2], b: [idx(dst, 'balat')] },
+  ];
+  const alts = [
+    { translation: 'sa kanila', words: ['sa', 'kanila'], occurrences: 510, linked: 505 },
+    { translation: 'nila', words: ['nila'], occurrences: 366, linked: 349 },
+    { translation: 'Kanyang', words: ['Kanyang'], occurrences: 317, linked: 307 },
+    { translation: 'sila', words: ['sila'], occurrences: 311, linked: 289 },
+    { translation: 'him', words: ['him'], occurrences: 304, linked: 0 },
+    { translation: 'them', words: ['them'], occurrences: 269, linked: 0 },
+    { translation: 'Kanya', words: ['Kanya'], occurrences: 259, linked: 249 },
+    { translation: 'nito', words: ['nito'], occurrences: 203, linked: 182 },
+  ];
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'balat'));
+  assert.strictEqual(res.source, 'memory');
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'kanilang')]);
+
+  // Scan steps from "kanilang" to "kanya" and wraps back to "kanilang"
+  const s1 = P.scanNextWorkMatch(alts, dst, pairs, [idx(dst, 'kanilang')]);
+  assert.deepStrictEqual(s1.idxs, [idx(dst, 'kanya')]);
+  const s2 = P.scanNextWorkMatch(alts, dst, pairs, s1.idxs);
+  assert.deepStrictEqual(s2.idxs, [idx(dst, 'kanilang')]);
+}
+
+console.log('predict tests passed (27 cases)');

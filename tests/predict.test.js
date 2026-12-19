@@ -895,4 +895,22 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'magmasa'), idx(dst, 'ka', 1)]);
 }
 
-console.log('predict tests passed (42 cases)');
+// 43. Genesis 18:7 regression: Tagalog -ng linker enclitic pronoun ("siyang")
+//     must expand with finite 3S verb ("nagmadali" -> [nagmadali, siyang])
+{
+  const src = T.parseVerse('καὶ<WG2532><WTCONJ l="καί"> ἐτάχυνε<WG5030><WTV-AAI-3S l="ταχύνω"> τοῦ', 1);
+  const dst = T.parseVerse('at ibinigay niya sa alipin, saka nagmadali siyang ihanda iyon.', 1);
+  const pairs = [
+    { a: [0], b: [idx(dst, 'saka')] },
+  ];
+  const alts = [
+    { translation: 'nagmadali', words: ['nagmadali'], occurrences: 1, linked: 1 },
+    { translation: 'he hasted', words: ['he', 'hasted'], occurrences: 1, linked: 0 },
+  ];
+  const srcIdx = src.findIndex(t => t.kind === 'word' && t.text === 'ἐτάχυνε');
+  const res = P.predictWorkLink(alts, dst, pairs, idx(dst, 'saka'), { srcSyn: src, srcIdx, syn: src[srcIdx] });
+  assert.strictEqual(res.source, 'memory');
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'nagmadali'), idx(dst, 'siyang')]);
+}
+
+console.log('predict tests passed (43 cases)');

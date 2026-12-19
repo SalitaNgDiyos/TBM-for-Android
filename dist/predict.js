@@ -78,12 +78,12 @@
   // Finite Greek verb person/number -> Filipino enclitic pronouns (Sections 4.1 & 4.2)
   // 2S includes 2P honorifics (kayo/niyo) without penalty.
   const VERB_ENCLITICS = {
-    '1S': new Set(['ako', 'ko']),
-    '1P': new Set(['tayo', 'natin', 'kami', 'namin']),
-    '2S': new Set(['ka', 'mo', 'kayo', 'niyo']),
-    '2P': new Set(['kayo', 'niyo']),
-    '3S': new Set(['siya', 'niya']),
-    '3P': new Set(['sila', 'nila']),
+    '1S': new Set(['ako', 'akong', 'ko', 'kong']),
+    '1P': new Set(['tayo', 'tayong', 'natin', 'nating', 'kami', 'kaming', 'namin', 'naming']),
+    '2S': new Set(['ka', 'kang', 'mo', 'mong', 'kayo', 'kayong', 'niyo', 'niyong']),
+    '2P': new Set(['kayo', 'kayong', 'niyo', 'niyong']),
+    '3S': new Set(['siya', 'siyang', 'niya', 'niyang']),
+    '3P': new Set(['sila', 'silang', 'nila', 'nilang']),
   };
 
   const ASPECT_ENCLITICS = new Set(['na', 'pa']);
@@ -91,9 +91,13 @@
   // Enclitic pronoun -> grammatical person ('1' | '2' | '3') for finite-verb
   // person-mismatch detection (2S and 2P share '2' to preserve honorific 2S -> 2P).
   const PRONOUN_PERSON = {
-    ako: '1', ko: '1', tayo: '1', natin: '1', kami: '1', namin: '1',
-    ikaw: '2', ka: '2', mo: '2', kayo: '2', niyo: '2',
-    siya: '3', niya: '3', sila: '3', nila: '3',
+    ako: '1', akong: '1', ko: '1', kong: '1',
+    tayo: '1', tayong: '1', natin: '1', nating: '1',
+    kami: '1', kaming: '1', namin: '1', naming: '1',
+    ikaw: '2', ka: '2', kang: '2', mo: '2', mong: '2',
+    kayo: '2', kayong: '2', niyo: '2', niyong: '2',
+    siya: '3', siyang: '3', niya: '3', niyang: '3',
+    sila: '3', silang: '3', nila: '3', nilang: '3',
   };
 
   function hasVerbPersonMismatch(idxs, srcInfo, dstSyn) {

@@ -1414,6 +1414,90 @@
     return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };
   }
 
+  // Trim overlapping edge tokens from `baseIdxs` that are strongly claimed by
+  // a lookahead Source word (`claimedSet`), never removing the last remaining
+  // content word from `baseIdxs`.
+  function trimEdgeOverlap(baseIdxs, claimedSet, dstSyn) {
+    let start = 0;
+    let end = baseIdxs.length;
+    const hasContentRemaining = (lo, hi) => {
+      for (let i = lo; i < hi; i++) {
+        if (!isFunctionWord(dstSyn[baseIdxs[i]].text)) return true;
+      }
+      return false;
+    };
+    // Trim right edge first (most common dangling case: "inihain [sa]" before "sa kanila")
+    while (end - start > 1 && claimedSet.has(baseIdxs[end - 1])) {
+      if (!hasContentRemaining(start, end - 1)) break;
+      end--;
+    }
+    // Trim left edge if a preceding lookahead strongly claimed it
+    while (end - start > 1 && claimedSet.has(baseIdxs[start])) {
+      if (!hasContentRemaining(start + 1, end)) break;
+      start++;
+    }
+    return baseIdxs.slice(start, end);
+  }
+
+  // 3-word lookahead batch ASP predictor:
+  // Evaluates the current Source Text word (`batch[0]`) together with the next
+  // 1-2 unlinked Source Text words (`batch[1]`, `batch[2]`). If a following word
+  // has a strong full match (e.g., `αὐτοῖς` -> full exact TM "sa kanila") that
+  // overlaps a dangling edge word of `batch[0]`'s partial/expanded prediction
+  // (e.g., `παρέθηκεν` -> "niya inihain sa" from "ihain sa mga tao"), trim that
+  // claimed edge word from `batch[0]` so it stays reserved for the next word.
+  function predictWorkLinkBatch(batch, dstSyn, pairs, lastDstIdx) {
+    if (!batch || !batch.length) {
+      return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false, lookahead: [] };
+    }
+    const s0 = batch[0];
+    const base0 = predictWorkLink(s0.alts || [], dstSyn, pairs, lastDstIdx, s0.srcCtx || null);
+    if (batch.length < 2 || !base0.idxs || base0.idxs.length < 2 || base0.source === 'none' || base0.source === 'next') {
+      return { ...base0, lookahead: [base0] };
+    }
+
+    const lookahead = [base0];
+    const claimed = new Set();
+    let curPairs = (pairs || []).slice();
+    let curLast = base0.idxs[0];
+
+    for (let k = 1; k < batch.length; k++) {
+      const sk = batch[k];
+      if (!sk) continue;
+      // Predict sk against the current verse state (without locking base0's edge
+      // words yet) so sk can reveal full exact multi-word phrases like "sa kanila".
+      const pk = predictWorkLink(sk.alts || [], dstSyn, curPairs, curLast, sk.srcCtx || null);
+      lookahead.push(pk);
+
+      const isStrongMemory = pk.source === 'memory' && !pk.partial;
+      const isStrongGrammar = pk.source === 'grammar' && !pk.partial;
+      if ((isStrongMemory || isStrongGrammar) && pk.idxs.length) {
+        const overlapping = base0.idxs.filter(j => pk.idxs.includes(j));
+        if (overlapping.length) {
+          const allOverlapAreFunc = overlapping.every(j => isFunctionWord(dstSyn[j].text));
+          const pkIsStrongerPhrase = isStrongMemory && pk.idxs.length >= 2 && (base0.partial || base0.rootMatch);
+          if (base0.partial || allOverlapAreFunc || pkIsStrongerPhrase) {
+            for (const j of overlapping) claimed.add(j);
+          }
+        }
+        // Reserve pk's words so batch[k+1] stays non-overlapping as well
+        curPairs.push({ a: [-k], b: pk.idxs.slice() });
+        curLast = pk.idxs[pk.idxs.length - 1];
+      }
+    }
+
+    if (!claimed.size) {
+      return { ...base0, lookahead };
+    }
+    const trimmed = trimEdgeOverlap(base0.idxs, claimed, dstSyn);
+    if (!trimmed.length || trimmed.length === base0.idxs.length) {
+      return { ...base0, lookahead };
+    }
+    const resolved = { ...base0, idxs: trimmed, partial: true, lookahead };
+    lookahead[0] = resolved;
+    return resolved;
+  }
+
   const api = {
     extractRoots,
     transliterateGreekName,
@@ -1423,6 +1507,7 @@
     findRootUnlinkedWords,
     nextUnlinkedWork,
     predictWorkLink,
+    predictWorkLinkBatch,
     scanNextWorkMatch,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

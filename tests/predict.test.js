@@ -913,4 +913,56 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'nagmadali'), idx(dst, 'siyang')]);
 }
 
-console.log('predict tests passed (43 cases)');
+// 44. Genesis 18:8 regression: 3-word lookahead batch keeps "sa" reserved for
+//     αὐτοῖς ("sa kanila") so παρέθηκεν selects [niya, inihain] instead of [niya, inihain, sa]
+{
+  const src = T.parseVerse(
+    'καὶ<WG2532><WTCONJ l="καί"> παρέθηκεν<WG3908><WTV-AAI-3S l="παρατίθημι"> αὐτοῖς,<WG846><WTP-DPM l="αὐτός"> καὶ<WG2532><WTCONJ l="καί">',
+    1
+  );
+  const dst = T.parseVerse(
+    'saka niya inihain sa kanila, at kumain sila;',
+    1
+  );
+  const pairs = [{ a: [0], b: [idx(dst, 'saka')] }];
+  const s0 = src.findIndex(t => t.kind === 'word' && t.text === 'παρέθηκεν');
+  const s1 = src.findIndex(t => t.kind === 'word' && t.text === 'αὐτοῖς');
+  const s2 = src.findIndex((t, i) => i > s1 && t.kind === 'word' && t.text === 'καὶ');
+
+  const batch = [
+    {
+      alts: [
+        { translation: 'ihain sa mga tao', words: ['ihain', 'sa', 'mga', 'tao'], occurrences: 1, linked: 1 },
+        { translation: 'inihain', words: ['inihain'], occurrences: 1, linked: 1 },
+        { translation: 'he laid', words: ['he', 'laid'], occurrences: 1, linked: 0 },
+      ],
+      srcCtx: { srcSyn: src, srcIdx: s0, syn: src[s0] },
+    },
+    {
+      alts: [
+        { translation: 'sa kanila', words: ['sa', 'kanila'], occurrences: 510, linked: 505 },
+        { translation: 'kanila', words: ['kanila'], occurrences: 40, linked: 40 },
+      ],
+      srcCtx: { srcSyn: src, srcIdx: s1, syn: src[s1] },
+    },
+    {
+      alts: [
+        { translation: 'at', words: ['at'], occurrences: 8000, linked: 7500 },
+      ],
+      srcCtx: { srcSyn: src, srcIdx: s2, syn: src[s2] },
+    },
+  ];
+
+  // Single-word greedy predictor grabs dangling "sa" from "ihain sa mga tao"
+  const greedy = P.predictWorkLink(batch[0].alts, dst, pairs, idx(dst, 'saka'), batch[0].srcCtx);
+  assert.deepStrictEqual(greedy.idxs, [idx(dst, 'niya'), idx(dst, 'inihain'), idx(dst, 'sa')]);
+
+  // 3-word lookahead batch sees αὐτοῖς wants exact "sa kanila", trims "sa" cleanly
+  const batched = P.predictWorkLinkBatch(batch, dst, pairs, idx(dst, 'saka'));
+  assert.strictEqual(batched.source, 'memory');
+  assert.deepStrictEqual(batched.idxs, [idx(dst, 'niya'), idx(dst, 'inihain')]);
+  assert.deepStrictEqual(batched.lookahead[1].idxs, [idx(dst, 'sa'), idx(dst, 'kanila')]);
+  assert.deepStrictEqual(batched.lookahead[2].idxs, [idx(dst, 'at')]);
+}
+
+console.log('predict tests passed (44 cases)');

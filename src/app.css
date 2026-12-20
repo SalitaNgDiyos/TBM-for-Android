@@ -210,9 +210,9 @@ html[data-theme="sky"] {
 .dock-nav { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .dock-verse { min-width: 62px; text-align: center; }
 .round-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 20px; line-height: 1; padding: 0; }
-.dock-unlink, .dock-scan { border-radius: 22px; padding: 10px 14px; font-size: 13px; font-weight: 600; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
-.dock-unlink.hidden, .dock-scan.hidden { display: none; }
-.dock-scan:disabled { opacity: .45; }
+.dock-unlink, .dock-skip, .dock-scan { border-radius: 22px; padding: 9px 11px; font-size: 13px; font-weight: 600; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+.dock-unlink.hidden, .dock-skip.hidden, .dock-scan.hidden { display: none; }
+.dock-skip:disabled, .dock-scan:disabled { opacity: .45; }
 .dock-confirm.hidden { display: none; }
 .dock-confirm { border-radius: 22px; padding: 11px 18px; }
 .two-btn { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -430,7 +430,7 @@ a.vref.cur { background: var(--accent); color: #fff; border-radius: 4px; padding
 .foot-upd { color: var(--accent); font-weight: 600; }
 
 /* bottom bar: only as wide as Associate and Confirm, centred */
-.dock { left: 50%; right: auto; transform: translateX(-50%); width: auto; justify-content: center; gap: 14px; padding: 0 7px 0 16px; }
+.dock { left: 50%; right: auto; transform: translateX(-50%); width: auto; max-width: calc(100vw - 16px); justify-content: center; gap: 8px; padding: 0 6px 0 12px; }
 .check-row { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: var(--muted); margin: 8px 2px; }
 .check-row input { width: 20px; height: 20px; margin-top: 1px; flex: none; }
 .dig-body .dpar { margin: 0 0 2px; }

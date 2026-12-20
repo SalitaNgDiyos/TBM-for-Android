@@ -344,9 +344,11 @@ function render() {
     : focusIsLinked();
   $('btnConfirm').classList.toggle('hidden', !state.linkMode);
   $('btnConfirm').classList.toggle('invisible', !state.linkMode);
+  $('btnSkip').classList.toggle('hidden', !state.linkMode);
   $('btnScan').classList.toggle('hidden', !state.linkMode);
   $('btnUnlink').classList.toggle('hidden', !canUnlink);
   $('btnConfirm').disabled = !state.sel.size;
+  $('btnSkip').disabled = !state.srcSyn.some(isWord) || state.editing;
   $('btnScan').disabled = !state.sel.size || state.editing;
   const target = state.dual ? 'words of Work Text 1 or 2' : 'Work Text words';
   $('linkState').textContent = !state.linkMode
@@ -712,8 +714,32 @@ async function unlinkSelection() {
   refresh();
 }
 
+function skipSourceWord() {
+  if (!state.linkMode || state.editing || !state.verse) return;
+  const srcWords = [];
+  for (let i = 0; i < state.srcSyn.length; i++) if (isWord(state.srcSyn[i])) srcWords.push(i);
+  if (!srcWords.length) return;
+  const cur = state.sel.size ? Math.max(...state.sel) : -1;
+  let next = srcWords.find(i => i > cur);
+  if (next === undefined) next = srcWords[0];
+  state.phrase = false;
+  state.done = false;
+  state.sel = new Set([next]);
+  state.mark = dstLinkedTo(state.sel);
+  state.mark2 = state.dual ? dstLinkedTo(state.sel, state.pairs2) : new Set();
+  state.autoSel = true;
+  state.workFirst = false;
+  state.autoMark = false;
+  state.autoMarkSource = '';
+  if (window.memResetAuto) window.memResetAuto();
+  refresh();
+  const el = document.querySelector('#sourceWords .tok.selected');
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
 $('btnConfirm').onclick = () => guarded(confirmLink);
 $('btnUnlink').onclick = () => guarded(unlinkSelection);
+$('btnSkip').onclick = () => skipSourceWord();
 $('btnScan').onclick = () => { if (window.memScanNext) window.memScanNext(); };
 $('btnClearSel').onclick = () => {
   state.sel = new Set();

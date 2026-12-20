@@ -258,7 +258,7 @@ html[data-theme="sepia"] .il-gl { color: #2f5f93; }
 .il-s { color: #cc3300; font-size: 0.72em; margin-left: 2px; }
 .il-verse:has(.il-w) { display: block; }
 .il-verse:has(.il-w) .il-num { margin-right: 4px; }
-.chapter-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.chapter-controls { position: sticky; top: -2px; z-index: 10; background: var(--bg); padding: 4px 0 8px; margin: -2px 0 4px; display: flex; gap: 8px; flex-wrap: wrap; }
 .chapter-controls select.hidden { display: none; }
 .chap-flow { font-size: var(--bible-fs, 17px); line-height: 1; padding: 10px 14px; }
 .cnum { font-size: 0.5em; font-weight: 700; color: var(--accent); vertical-align: super; margin-right: 2px; }

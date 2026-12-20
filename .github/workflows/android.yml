@@ -34,50 +34,6 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock') }}
           restore-keys: |
             gradle-${{ runner.os }}-
-      - name: Configure Gradle Maven Central mirror
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.gradle
-          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
-          def patchRepos = { repos ->
-              repos.all { repo ->
-                  if (repo.metaClass.respondsTo(repo, "getUrl") && repo.metaClass.respondsTo(repo, "setUrl")) {
-                      def u = repo.url?.toString() ?: ""
-                      if (u.contains("repo.maven.apache.org/maven2") || u.contains("repo1.maven.org/maven2")) {
-                          repo.setUrl(mirrorUrl)
-                      }
-                  }
-              }
-              try {
-                  def existing = repos.findByName("GoogleMavenCentralMirror")
-                  if (existing != null) {
-                      repos.remove(existing)
-                      repos.addFirst(existing)
-                  } else {
-                      def m = repos.maven {
-                          name = "GoogleMavenCentralMirror"
-                          setUrl(mirrorUrl)
-                      }
-                      repos.remove(m)
-                      repos.addFirst(m)
-                  }
-              } catch (Throwable e) {
-                  println("[maven-mirror] skipped adding mirror: " + e.message)
-              }
-          }
-          gradle.beforeSettings { settings ->
-              patchRepos(settings.pluginManagement.repositories)
-              patchRepos(settings.dependencyResolutionManagement.repositories)
-          }
-          gradle.settingsEvaluated { settings ->
-              patchRepos(settings.pluginManagement.repositories)
-              patchRepos(settings.dependencyResolutionManagement.repositories)
-          }
-          gradle.allprojects { proj ->
-              patchRepos(proj.buildscript.repositories)
-              patchRepos(proj.repositories)
-          }
-          EOF
       - run: npm install --no-audit --no-fund
       - name: Build web frontend
         run: npm run build:web
@@ -87,6 +43,31 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npx tauri android init --ci
+      - name: Point Gradle repositories to Google Maven Central mirror
+        run: |
+          rm -f ~/.gradle/init.d/maven-mirror.gradle
+          python3 - <<'PY'
+          from pathlib import Path
+          mirror = 'maven { setUrl("https://maven-central.storage-download.googleapis.com/maven2") }'
+          root = Path("src-tauri/gen/android")
+          for p in list(root.rglob("*.gradle")) + list(root.rglob("*.gradle.kts")):
+              txt = p.read_text()
+              if "mavenCentral()" in txt and "maven-central.storage-download.googleapis.com" not in txt:
+                  p.write_text(txt.replace("mavenCentral()", f"{mirror}\n        mavenCentral()"))
+                  print("Patched:", p)
+          bs = root / "buildSrc"
+          if bs.is_dir() and not (bs / "settings.gradle.kts").exists() and not (bs / "settings.gradle").exists():
+              (bs / "settings.gradle.kts").write_text(
+                  "pluginManagement {\n"
+                  "    repositories {\n"
+                  f"        {mirror}\n"
+                  "        gradlePluginPortal()\n"
+                  "        google()\n"
+                  "    }\n"
+                  "}\n"
+              )
+              print("Created:", bs / "settings.gradle.kts")
+          PY
       - name: Configure Android icons, MainActivity & manifest
         run: |
           RES=src-tauri/gen/android/app/src/main/res

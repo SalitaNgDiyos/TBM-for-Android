@@ -495,6 +495,8 @@
     const isFiniteVerb = !!verbMatch;
     const personNum = verbMatch ? verbMatch[1] : '';
     const isProperNoun = /^N-PRI\b/.test(morph) || isUppercaseGreekStart(text);
+    const nomNounMatch = /^N(?:[123]|-)?N([SP])[MFN]/.exec(morph);
+    const isNominativeNoun = !!nomNounMatch;
     const isPrep = /^PREP\b/.test(morph);
     const isDeity = strongs.includes('g2316') || strongs.includes('g2962') || strongs.includes('g1203');
 
@@ -518,6 +520,29 @@
       }
     }
 
+    // Check whether an unlinked Greek definite article (G3588 / T-N*) sits
+    // immediately before this nominative noun (allowing one intervening
+    // postpositive particle like δὲ/γὰρ/μὲν/οὖν/τε, e.g. "Ὁ δὲ Κύριος").
+    let hasUnlinkedGreekArticle = false;
+    if (isNominativeNoun && srcSyn.length && srcIdx > 0) {
+      const POSTPOS = new Set(['g1161', 'g1063', 'g3303', 'g3767', 'g5037']);
+      let checked = 0;
+      for (let i = srcIdx - 1; i >= 0 && checked < 2; i--) {
+        const prev = srcSyn[i];
+        if (!prev || prev.kind !== 'word') continue;
+        checked++;
+        const pr = prev.raw || '';
+        const pStrongs = (pr.match(/<W[GH]\d+[a-z]?>/gi) || []).map(t => t.slice(2, -1).toLowerCase());
+        const isArt = pStrongs.includes('g3588') || /<WT(?:T-?|RA)N[SP]/i.test(pr);
+        if (isArt) {
+          if (!linkedSrc || !linkedSrc.has(i)) hasUnlinkedGreekArticle = true;
+          break;
+        }
+        if (pStrongs.some(g => POSTPOS.has(g))) continue;
+        break;
+      }
+    }
+
     return {
       text,
       raw,
@@ -526,9 +551,11 @@
       isFiniteVerb,
       personNum,
       isProperNoun,
+      isNominativeNoun,
       isPrep,
       isDeity,
       hasOvertGreekSubject,
+      hasUnlinkedGreekArticle,
     };
   }
 
@@ -718,6 +745,29 @@
       break;
     }
 
+    return idxs;
+  }
+
+  // For Greek nominative nouns (N-N* / NN*), include an immediately preceding
+  // unlinked Tagalog "ang" (or "ang mga" before plural nouns) unless an
+  // unlinked Greek definite article sits directly before the noun.
+  function expandNominativeArticle(idxs, srcInfo, dstSyn, linked, ws) {
+    if (!srcInfo || !srcInfo.isNominativeNoun || srcInfo.hasUnlinkedGreekArticle) return idxs;
+    if (!idxs || !idxs.length) return idxs;
+    const low = j => normWord(dstSyn[j].text);
+    if (low(idxs[0]) === 'ang') return idxs;
+    const firstPos = ws.indexOf(idxs[0]);
+    if (firstPos < 1) return idxs;
+    const prev1 = ws[firstPos - 1];
+    if (!linked.has(prev1) && low(prev1) === 'ang') {
+      return [prev1, ...idxs];
+    }
+    if (firstPos >= 2 && !linked.has(prev1) && low(prev1) === 'mga') {
+      const prev2 = ws[firstPos - 2];
+      if (!linked.has(prev2) && low(prev2) === 'ang') {
+        return [prev2, prev1, ...idxs];
+      }
+    }
     return idxs;
   }
 
@@ -1155,7 +1205,8 @@
       words.length === 1 ? findUnlinkedWords(words, dstSyn, linked, after, srcInfo) : []
     );
     if (gSingle) {
-      const expanded = expandVerbPronoun(gSingle.idxs, srcInfo, dstSyn, linked, ws);
+      let expanded = expandVerbPronoun(gSingle.idxs, srcInfo, dstSyn, linked, ws);
+      expanded = expandNominativeArticle(expanded, srcInfo, dstSyn, linked, ws);
       return { idxs: expanded, source: 'grammar', alt: gSingle.alt, partial: false, rootMatch: false };
     }
 
@@ -1164,7 +1215,8 @@
       findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap, srcInfo)
     );
     if (gRoot) {
-      const expanded = expandVerbPronoun(gRoot.idxs, srcInfo, dstSyn, linked, ws);
+      let expanded = expandVerbPronoun(gRoot.idxs, srcInfo, dstSyn, linked, ws);
+      expanded = expandNominativeArticle(expanded, srcInfo, dstSyn, linked, ws);
       return { idxs: expanded, source: 'grammar', alt: gRoot.alt, partial: false, rootMatch: true };
     }
 
@@ -1176,6 +1228,7 @@
     if (srcInfo) {
       idxs = upgradeToAmbSyntagm(idxs, srcInfo, dstSyn, linked, after, ws);
       idxs = expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws);
+      idxs = expandNominativeArticle(idxs, srcInfo, dstSyn, linked, ws);
     }
     return { idxs, source: 'memory', alt: match.alt, partial, rootMatch };
   }
@@ -1303,7 +1356,8 @@
     //    (expanded with adjacent matching enclitic pronoun for finite Greek verbs)
     const next = nextUnlinkedWork(dstSyn, linked, after);
     if (next >= 0) {
-      const idxs = expandVerbPronoun([next], srcInfo, dstSyn, linked, ws);
+      let idxs = expandVerbPronoun([next], srcInfo, dstSyn, linked, ws);
+      idxs = expandNominativeArticle(idxs, srcInfo, dstSyn, linked, ws);
       return { idxs, source: 'next', alt: null, partial: false, rootMatch: false };
     }
     return { idxs: [], source: 'none', alt: null, partial: false, rootMatch: false };
@@ -1361,7 +1415,8 @@
         }
         if (ok) {
           const idxs = ws.slice(k, k + words.length);
-          const expanded = expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws);
+          let expanded = expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws);
+          expanded = expandNominativeArticle(expanded, srcInfo, dstSyn, linked, ws);
           addMatch(expanded, a, false, false);
         }
       }
@@ -1404,6 +1459,7 @@
         if (hit) {
           let exp = expandAdjacentTmWords([j], words, dstSyn, linked, ws, dstRootsMap);
           exp = expandVerbPronoun(exp, srcInfo, dstSyn, linked, ws);
+          exp = expandNominativeArticle(exp, srcInfo, dstSyn, linked, ws);
           addMatch(exp, a, words.length > exp.length, true);
         }
       }

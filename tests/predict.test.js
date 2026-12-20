@@ -717,7 +717,7 @@ const idx = (syn, w, occurrence = 0) => {
 
   assert.deepStrictEqual(
     P.predictWorkLink([], dst, [], -1, { srcSyn: srcApost, srcIdx: 0, syn: srcApost[0] }).idxs,
-    [idx(dst, 'mensahero')]
+    [idx(dst, 'Ang'), idx(dst, 'mensahero')]
   );
   assert.deepStrictEqual(
     P.predictWorkLink([], dst, [], -1, { srcSyn: srcEccl, srcIdx: 0, syn: srcEccl[0] }).idxs,
@@ -725,7 +725,7 @@ const idx = (syn, w, occurrence = 0) => {
   );
   assert.deepStrictEqual(
     P.predictWorkLink([], dst, [], -1, { srcSyn: srcMath, srcIdx: 0, syn: srcMath[0] }).idxs,
-    [idx(dst, 'estudyante')]
+    [idx(dst, 'ang', 1), idx(dst, 'mga'), idx(dst, 'estudyante')]
   );
   assert.deepStrictEqual(
     P.predictWorkLink([], dst, [], -1, { srcSyn: srcSynag, srcIdx: 0, syn: srcSynag[0] }).idxs,
@@ -761,10 +761,10 @@ const idx = (syn, w, occurrence = 0) => {
 
   const s1 = P.scanNextWorkMatch([], dst, [], [], ctx);
   assert.strictEqual(s1.source, 'grammar');
-  assert.deepStrictEqual(s1.idxs, [idx(dst, 'lupa')]);
+  assert.deepStrictEqual(s1.idxs, [idx(dst, 'Ang'), idx(dst, 'lupa')]);
 
   const s2 = P.scanNextWorkMatch([], dst, [], s1.idxs, ctx);
-  assert.deepStrictEqual(s2.idxs, [idx(dst, 'lupain')]);
+  assert.deepStrictEqual(s2.idxs, [idx(dst, 'ang', 1), idx(dst, 'lupain')]);
 
   const s3 = P.scanNextWorkMatch([], dst, [], s2.idxs, ctx);
   assert.deepStrictEqual(s3.idxs, [idx(dst, 'daigdig')]);
@@ -1012,4 +1012,45 @@ const idx = (syn, w, occurrence = 0) => {
   ]);
 }
 
-console.log('predict tests passed (46 cases)');
+// 47. Nominative-noun "ang" inclusion:
+//     - Anarthrous nominative noun (θεός <WTN-NSM>) includes preceding unlinked "ang"
+//     - Plural nominative noun includes preceding unlinked "ang mga"
+//     - Unlinked Greek definite article (ὁ <WG3588>) right before noun skips "ang"
+//     - Linked Greek definite article allows "ang" inclusion
+//     - Non-nominative noun (genitive N-GSM) does NOT include "ang"
+{
+  // (a) Anarthrous nominative noun -> includes "ang"
+  const src1 = T.parseVerse('ὤφθη<WG3700><WTV-API-3S> αὐτῷ<WG846> Θεὸς<WG2316><WTN-NSM>', 1);
+  const dst1 = T.parseVerse('At nagpakita sa kanya ang Diyos.', 1);
+  const theosPos = src1.findIndex(s => s.kind === 'word' && s.text === 'Θεὸς');
+  const alts1 = [{ translation: 'Diyos', words: ['Diyos'], occurrences: 5, linked: 5 }];
+  const r1 = P.predictWorkLink(alts1, dst1, [{ a: [0], b: [idx(dst1, 'nagpakita')] }], idx(dst1, 'nagpakita'), { srcSyn: src1, srcIdx: theosPos, syn: src1[theosPos] });
+  assert.deepStrictEqual(r1.idxs, [idx(dst1, 'ang'), idx(dst1, 'Diyos')]);
+
+  // (b) Plural nominative noun -> includes "ang mga"
+  const src2 = T.parseVerse('υἱοὶ<WG5207><WTN-NPM> ἀνθρώπων', 1);
+  const dst2 = T.parseVerse('ang mga anak ng mga tao', 1);
+  const alts2 = [{ translation: 'anak', words: ['anak'], occurrences: 3, linked: 3 }];
+  const r2 = P.predictWorkLink(alts2, dst2, [], -1, { srcSyn: src2, srcIdx: 0, syn: src2[0] });
+  assert.deepStrictEqual(r2.idxs, [idx(dst2, 'ang'), idx(dst2, 'mga', 0), idx(dst2, 'anak')]);
+
+  // (c) Unlinked preceding Greek article ὁ <WG3588> -> skips "ang"
+  const src3 = T.parseVerse('ὁ<WG3588><WTT-NSM> δὲ<WG1161> Κύριος<WG2962><WTN-NSM> εἶπεν', 1);
+  const dst3 = T.parseVerse('At nagsalita ang Panginoon', 1);
+  const artPos = src3.findIndex(s => s.kind === 'word' && s.text === 'ὁ');
+  const kyriosPos = src3.findIndex(s => s.kind === 'word' && s.text === 'Κύριος');
+  const alts3 = [{ translation: 'Panginoon', words: ['Panginoon'], occurrences: 5, linked: 5 }];
+  const r3Unlinked = P.predictWorkLink(alts3, dst3, [], -1, { srcSyn: src3, srcIdx: kyriosPos, syn: src3[kyriosPos] });
+  assert.deepStrictEqual(r3Unlinked.idxs, [idx(dst3, 'Panginoon')]);
+
+  // (d) Linked preceding Greek article ὁ -> includes unlinked "ang"
+  const r3Linked = P.predictWorkLink(alts3, dst3, [{ a: [artPos], b: [idx(dst3, 'At')] }], idx(dst3, 'At'), { srcSyn: src3, srcIdx: kyriosPos, syn: src3[kyriosPos] });
+  assert.deepStrictEqual(r3Linked.idxs, [idx(dst3, 'ang'), idx(dst3, 'Panginoon')]);
+
+  // (e) Genitive noun (N-GSM) -> does NOT include "ang"
+  const src4 = T.parseVerse('Θεοῦ<WG2316><WTN-GSM>', 1);
+  const r4 = P.predictWorkLink(alts1, dst1, [], -1, { srcSyn: src4, srcIdx: 0, syn: src4[0] });
+  assert.deepStrictEqual(r4.idxs, [idx(dst1, 'Diyos')]);
+}
+
+console.log('predict tests passed (47 cases)');

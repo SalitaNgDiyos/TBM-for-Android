@@ -369,10 +369,22 @@ function memAddLinked(path, name, source) {
 }
 window.__tbmLinkedPicked = (path, name, uri) => memAddLinked(path, name, uri);
 
+function memUpdateAspStatus() {
+  const el = $('aspEngineStatus');
+  if (!el || !window.TbmPredict || !window.TbmPredict.getAspEngineInfo) return;
+  const info = window.TbmPredict.getAspEngineInfo();
+  el.textContent = info.custom
+    ? `ASP engine: custom imported rules active (${info.strongsRules} Strong's rules, ${info.nameOverrides} name overrides, ${info.functionWords} function words).`
+    : `ASP engine: built-in defaults (${info.strongsRules} Strong's rules, ${info.nameOverrides} name overrides, ${info.functionWords} function words).`;
+  const rst = $('btnAspReset');
+  if (rst) rst.disabled = !info.custom;
+}
+
 $('btnLinkedMem').onclick = () => {
   if (!state.project) { toast('Open a project first'); return; }
   $('moreModal').classList.add('hidden');
   $('linkedModal').classList.remove('hidden');
+  memUpdateAspStatus();
   guarded(async () => { await memLoadLinked(); await memDrawLinked(); });
 };
 $('btnCloseLinked').onclick = () => $('linkedModal').classList.add('hidden');
@@ -385,3 +397,58 @@ $('btnLinkedAdd').onclick = () => {
     if (files.length) await memAddLinked(files[0][1], files[0][0], files[0][1]);
   });
 };
+
+$('btnTmExport').onclick = () => guarded(async () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  const includeLinked = !!($('chkTmIncludeLinked') && $('chkTmIncludeLinked').checked);
+  const aspJson = window.TbmPredict && window.TbmPredict.exportAspEngine
+    ? JSON.stringify(window.TbmPredict.exportAspEngine())
+    : '';
+  const [outPath, filename, pairs] = await invoke('tm_bundle_export', {
+    linked: memLinkedPaths(),
+    includeLinked,
+    aspJson,
+  });
+  await saveToDevice(outPath, filename, `TM + ASP (${pairs.toLocaleString()} links)`);
+});
+
+$('btnTmImport').onclick = () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  const inp = $('tmImportFile');
+  if (!inp) return;
+  inp.value = '';
+  inp.click();
+};
+
+$('tmImportFile').onchange = () => guarded(async () => {
+  const inp = $('tmImportFile');
+  const file = inp && inp.files && inp.files[0];
+  if (!file) return;
+  const content = await file.text();
+  const res = await invoke('tm_bundle_import', { name: file.name || 'imported.tbmtm.json', content });
+  if (res.pairs > 0 && !mem.linked.some(l => l.path === res.path)) {
+    mem.linked.push({ name: res.name, source: res.path, path: res.path });
+    await memSaveLinked();
+    await memDrawLinked();
+  }
+  let aspApplied = false;
+  if (res.has_asp && res.asp && window.TbmPredict && window.TbmPredict.importAspEngine) {
+    aspApplied = window.TbmPredict.importAspEngine(res.asp);
+  }
+  memUpdateAspStatus();
+  if (window.memResetAuto) window.memResetAuto();
+  if (state.verse) memShow();
+  const parts = [];
+  if (res.pairs > 0) parts.push(`${res.pairs.toLocaleString()} TM links attached`);
+  if (aspApplied) parts.push('ASP engine loaded');
+  toast(`Imported ${res.name}${parts.length ? ': ' + parts.join(' & ') : ''}`, 5000);
+});
+
+$('btnAspReset').onclick = () => guarded(async () => {
+  if (!window.TbmPredict || !window.TbmPredict.resetAspEngine) return;
+  window.TbmPredict.resetAspEngine();
+  memUpdateAspStatus();
+  if (window.memResetAuto) window.memResetAuto();
+  if (state.verse) memShow();
+  toast('ASP engine reset to built-in defaults', 3500);
+});

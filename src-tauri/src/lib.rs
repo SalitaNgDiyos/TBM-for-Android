@@ -511,6 +511,93 @@ fn memory_suggestions(state: State<AppState>, key: String, linked: Vec<String>) 
     Ok(Suggestions { alternatives: memory::alternatives(&own, &others, &key.to_lowercase()), own_pairs: own.pairs })
 }
 
+#[derive(Serialize)]
+struct TmImportResult {
+    path: String,
+    name: String,
+    pairs: u32,
+    has_asp: bool,
+    asp: Option<serde_json::Value>,
+}
+
+#[tauri::command(async)]
+fn tm_bundle_export(
+    app: AppHandle,
+    state: State<AppState>,
+    linked: Vec<String>,
+    include_linked: bool,
+    asp_json: String,
+) -> Result<(String, String, u32), String> {
+    let cur = current_path(&state)?;
+    let own = memory::index_for(&cur)?;
+    let others: Vec<std::sync::Arc<memory::Index>> = if include_linked {
+        linked.iter().filter_map(|p| memory::index_for(Path::new(p)).ok()).collect()
+    } else {
+        Vec::new()
+    };
+    let snap = memory::Index::export_snapshot(&own, &others);
+    let pairs = snap.pairs;
+    let stem = cur
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("project")
+        .chars()
+        .filter(|c| c.is_alphanumeric() || "._-".contains(*c))
+        .collect::<String>();
+    let safe_stem = if stem.is_empty() { "project".to_string() } else { stem };
+    let asp: Option<serde_json::Value> = if asp_json.trim().is_empty() {
+        None
+    } else {
+        Some(serde_json::from_str(&asp_json).map_err(|e| format!("Invalid ASP engine JSON: {}", e))?)
+    };
+    let bundle = memory::TmAspBundle {
+        format: "tbm-tm-asp-v1".to_string(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        project: safe_stem.clone(),
+        exported_at: now_stamp(),
+        tm: snap,
+        asp,
+    };
+    let filename = format!("{}-tm-asp.tbmtm.json", safe_stem);
+    let dir = app_dir(&app, "exports")?;
+    let out_path = dir.join(&filename);
+    let body = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
+    fs::write(&out_path, body).map_err(|e| format!("Cannot write TM bundle: {}", e))?;
+    Ok((out_path.to_string_lossy().to_string(), filename, pairs))
+}
+
+#[tauri::command(async)]
+fn tm_bundle_import(app: AppHandle, name: String, content: String) -> Result<TmImportResult, String> {
+    let bundle: memory::TmAspBundle =
+        serde_json::from_str(&content).map_err(|e| format!("Not a valid .tbmtm.json bundle: {}", e))?;
+    if !bundle.format.starts_with("tbm-tm-asp") && bundle.tm.counts.is_empty() && bundle.asp.is_none() {
+        return Err("This JSON file does not contain TBM Translation Memory or ASP engine data.".into());
+    }
+    let safe: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " ._-".contains(*c))
+        .collect();
+    let stem = safe
+        .trim()
+        .trim_end_matches(".json")
+        .trim_end_matches(".tbmtm")
+        .trim();
+    let safe_stem = if stem.is_empty() { "imported-tm" } else { stem };
+    let dir = app_dir(&app, "tm_bundles")?;
+    let dest = dir.join(format!("{}-{}.tbmtm.json", now_stamp(), safe_stem));
+    let normalized = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
+    fs::write(&dest, normalized).map_err(|e| format!("Cannot save imported TM bundle: {}", e))?;
+    let idx = memory::index_for(&dest)?;
+    let has_asp = bundle.asp.is_some();
+    Ok(TmImportResult {
+        path: dest.to_string_lossy().to_string(),
+        name: if safe.trim().is_empty() { format!("{}.tbmtm.json", safe_stem) } else { safe.trim().to_string() },
+        pairs: idx.pairs,
+        has_asp,
+        asp: bundle.asp,
+    })
+}
+
 // ---- theWord commentaries in the Dig tab ----
 
 #[derive(Serialize)]
@@ -2608,6 +2695,8 @@ pub fn run() {
             linked_memory_save,
             linked_memory_check,
             memory_suggestions,
+            tm_bundle_export,
+            tm_bundle_import,
             cmt_open,
             cmt_load,
             cmt_entries,

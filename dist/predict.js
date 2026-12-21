@@ -242,6 +242,136 @@
     ιεροσολυμα: ['jerusalem'],
   };
 
+  // ---- Portable ASP Engine Snapshot / Import / Reset -----------------------
+  const ASP_ENGINE_STORAGE_KEY = 'tbm.asp.engine';
+  const ASP_RULES = {
+    nominativeAng: true,
+    verbPronounExpansion: true,
+    lookaheadBatch: true,
+  };
+  let aspIsCustom = false;
+
+  function snapshotAspEngine() {
+    const verbEnclitics = {};
+    for (const [k, set] of Object.entries(VERB_ENCLITICS)) verbEnclitics[k] = [...set];
+    const strongsRules = {};
+    for (const [k, arr] of Object.entries(AMB_STRONGS_RULES)) strongsRules[k] = arr.slice();
+    const nameOverrides = {};
+    for (const [k, arr] of Object.entries(GREEK_NAME_OVERRIDES)) nameOverrides[k] = arr.slice();
+    return {
+      format: 'tbm-asp-engine-v1',
+      rules: { ...ASP_RULES },
+      tagalogPrefixes: TAGALOG_PREFIXES.slice(),
+      tagalogSuffixes: TAGALOG_SUFFIXES.slice(),
+      functionWords: [...FUNCTION_WORDS],
+      drEquiv: { ...DR_EQUIV },
+      deityPronouns: [...DEITY_PRONOUNS],
+      verbEnclitics,
+      aspectEnclitics: [...ASPECT_ENCLITICS],
+      pronounPerson: { ...PRONOUN_PERSON },
+      ambStrongsRules: strongsRules,
+      greekNameOverrides: nameOverrides,
+    };
+  }
+
+  const DEFAULT_ASP_SNAPSHOT = snapshotAspEngine();
+
+  function replaceArray(target, list) {
+    if (!Array.isArray(list)) return;
+    target.length = 0;
+    for (const item of list) {
+      if (typeof item === 'string' && item) target.push(item);
+    }
+  }
+
+  function replaceSet(target, list) {
+    if (!Array.isArray(list)) return;
+    target.clear();
+    for (const item of list) {
+      if (typeof item === 'string' && item) target.add(item);
+    }
+  }
+
+  function replaceStringMap(target, obj) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+    for (const k of Object.keys(target)) delete target[k];
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'string') target[k] = v;
+    }
+  }
+
+  function replaceStringListMap(target, obj) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+    for (const k of Object.keys(target)) delete target[k];
+    for (const [k, v] of Object.entries(obj)) {
+      if (Array.isArray(v)) target[k] = v.filter(x => typeof x === 'string' && x);
+    }
+  }
+
+  function replaceSetMap(target, obj) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+    for (const k of Object.keys(target)) delete target[k];
+    for (const [k, v] of Object.entries(obj)) {
+      if (Array.isArray(v)) target[k] = new Set(v.filter(x => typeof x === 'string' && x));
+    }
+  }
+
+  function applyAspEngineData(data, persist, isDefaultReset) {
+    if (!data || typeof data !== 'object') return false;
+    if (data.rules && typeof data.rules === 'object') {
+      for (const k of Object.keys(ASP_RULES)) {
+        if (typeof data.rules[k] === 'boolean') ASP_RULES[k] = data.rules[k];
+      }
+    }
+    replaceArray(TAGALOG_PREFIXES, data.tagalogPrefixes);
+    replaceArray(TAGALOG_SUFFIXES, data.tagalogSuffixes);
+    replaceSet(FUNCTION_WORDS, data.functionWords);
+    replaceStringMap(DR_EQUIV, data.drEquiv);
+    replaceSet(DEITY_PRONOUNS, data.deityPronouns);
+    replaceSetMap(VERB_ENCLITICS, data.verbEnclitics);
+    replaceSet(ASPECT_ENCLITICS, data.aspectEnclitics);
+    replaceStringMap(PRONOUN_PERSON, data.pronounPerson);
+    replaceStringListMap(AMB_STRONGS_RULES, data.ambStrongsRules);
+    replaceStringListMap(GREEK_NAME_OVERRIDES, data.greekNameOverrides);
+    aspIsCustom = !isDefaultReset;
+    if (persist && typeof localStorage !== 'undefined') {
+      try {
+        if (isDefaultReset) localStorage.removeItem(ASP_ENGINE_STORAGE_KEY);
+        else localStorage.setItem(ASP_ENGINE_STORAGE_KEY, JSON.stringify(snapshotAspEngine()));
+      } catch (_) {}
+    }
+    return true;
+  }
+
+  function exportAspEngine() {
+    return snapshotAspEngine();
+  }
+
+  function importAspEngine(data) {
+    return applyAspEngineData(data, true, false);
+  }
+
+  function resetAspEngine() {
+    return applyAspEngineData(DEFAULT_ASP_SNAPSHOT, true, true);
+  }
+
+  function getAspEngineInfo() {
+    return {
+      custom: aspIsCustom,
+      strongsRules: Object.keys(AMB_STRONGS_RULES).length,
+      nameOverrides: Object.keys(GREEK_NAME_OVERRIDES).length,
+      functionWords: FUNCTION_WORDS.size,
+      rules: { ...ASP_RULES },
+    };
+  }
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const saved = localStorage.getItem(ASP_ENGINE_STORAGE_KEY);
+      if (saved) applyAspEngineData(JSON.parse(saved), false, false);
+    } catch (_) {}
+  }
+
   function isFunctionWord(w) {
     const clean = (w || '').toLowerCase().replace(/^['’\-]+|['’\-]+$/g, '');
     return !clean || FUNCTION_WORDS.has(clean);
@@ -694,6 +824,7 @@
   // aspectual enclitics ("nagsilang pa siya", "nagsilang na [po] siya") as well as
   // left-adjacent enclitic pronouns ("niya isinilang", "siya namatay").
   function expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws) {
+    if (!ASP_RULES.verbPronounExpansion) return idxs;
     if (!srcInfo || !srcInfo.isFiniteVerb || srcInfo.hasOvertGreekSubject) return idxs;
     if (!idxs || !idxs.length) return idxs;
     const enclitics = VERB_ENCLITICS[srcInfo.personNum];
@@ -752,6 +883,7 @@
   // unlinked Tagalog "ang" (or "ang mga" before plural nouns) unless an
   // unlinked Greek definite article sits directly before the noun.
   function expandNominativeArticle(idxs, srcInfo, dstSyn, linked, ws) {
+    if (!ASP_RULES.nominativeAng) return idxs;
     if (!srcInfo || !srcInfo.isNominativeNoun || srcInfo.hasUnlinkedGreekArticle) return idxs;
     if (!idxs || !idxs.length) return idxs;
     const low = j => normWord(dstSyn[j].text);
@@ -1532,7 +1664,7 @@
     }
     const s0 = batch[0];
     const base0 = predictWorkLink(s0.alts || [], dstSyn, pairs, lastDstIdx, s0.srcCtx || null);
-    if (batch.length < 2 || !base0.idxs || base0.idxs.length < 2 || base0.source === 'none' || base0.source === 'next') {
+    if (!ASP_RULES.lookaheadBatch || batch.length < 2 || !base0.idxs || base0.idxs.length < 2 || base0.source === 'none' || base0.source === 'next') {
       return { ...base0, lookahead: [base0] };
     }
 
@@ -1589,6 +1721,10 @@
     predictWorkLink,
     predictWorkLinkBatch,
     scanNextWorkMatch,
+    exportAspEngine,
+    importAspEngine,
+    resetAspEngine,
+    getAspEngineInfo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TbmPredict = api;

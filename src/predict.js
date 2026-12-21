@@ -823,6 +823,21 @@
   // "kukuha [po] ako", "kumain [po] kayo", "magpatuloy [po] kayo") and handles
   // aspectual enclitics ("nagsilang pa siya", "nagsilang na [po] siya") as well as
   // left-adjacent enclitic pronouns ("niya isinilang", "siya namatay").
+  const CLAUSE_BREAK_WORDS = new Set([
+    'at', 'o', 'pero', 'ngunit', 'subalit', 'dahil', 'sapagkat', 'upang',
+    'kung', 'kundi', 'habang', 'samantalang', 'kaya', 'kayat', "kaya't",
+  ]);
+
+  function hasClausePunctBetween(dstSyn, aIdx, bIdx) {
+    const lo = Math.min(aIdx, bIdx);
+    const hi = Math.max(aIdx, bIdx);
+    for (let k = lo + 1; k < hi; k++) {
+      const t = dstSyn[k] && dstSyn[k].text;
+      if (t && /[.,;:?!“”"()]/.test(t)) return true;
+    }
+    return false;
+  }
+
   function expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws) {
     if (!ASP_RULES.verbPronounExpansion) return idxs;
     if (!srcInfo || !srcInfo.isFiniteVerb || srcInfo.hasOvertGreekSubject) return idxs;
@@ -838,42 +853,69 @@
     const lastPos = ws.indexOf(idxs[idxs.length - 1]);
     if (firstPos < 0 || lastPos < 0) return idxs;
 
-    // 1. Right-adjacent enclitic pronoun, optionally crossing aspectual na/pa
-    //    and skipping plain-text honorific "po" (never adding "po" to the link).
-    const aspectIdxs = [];
-    for (let step = 1; step <= 3 && lastPos + step < ws.length; step++) {
-      const cand = ws[lastPos + step];
-      if (linked.has(cand)) break;
-      const w = low(cand);
-      if (enclitics.has(w)) {
-        return [...idxs, ...aspectIdxs, cand].sort((a, b) => a - b);
-      }
-      if (w === 'po') continue;
-      if (ASPECT_ENCLITICS.has(w) && aspectIdxs.length === 0) {
-        aspectIdxs.push(cand);
-        continue;
-      }
-      break;
-    }
+    let rightBlocked = false;
+    let leftBlocked = false;
+    const rightSkipped = [];
+    const leftSkipped = [];
 
-    // 2. Left-adjacent enclitic pronoun:
-    //    - "[pronoun] [Verb]" (e.g., "niya isinilang", "siya namatay")
-    //    - "[pronoun] ay [Verb]" (Tagalog ay-inversion, e.g., "siya ay nakatayo sa tabi")
-    //    - skips plain-text honorific "po" (never adding "po" to the link)
-    const leftExtra = [];
-    for (let step = 1; step <= 3 && firstPos - step >= 0; step++) {
-      const cand = ws[firstPos - step];
-      if (linked.has(cand)) break;
-      const w = low(cand);
-      if (enclitics.has(w)) {
-        return [...leftExtra, cand, ...idxs].sort((a, b) => a - b);
+    // Closest-distance priority: step 1 = adjacent (0 skipped),
+    // step 2 = 1 word skipped, step 3 = 2 words skipped, step 4 = 3 words skipped.
+    for (let step = 1; step <= 4; step++) {
+      // Right side at distance `step`
+      if (!rightBlocked && lastPos + step < ws.length) {
+        const prevIdx = ws[lastPos + step - 1];
+        const cand = ws[lastPos + step];
+        if (hasClausePunctBetween(dstSyn, prevIdx, cand)) {
+          rightBlocked = true;
+        } else {
+          const w = low(cand);
+          if (!linked.has(cand) && enclitics.has(w)) {
+            const extras = [];
+            if (rightSkipped.length && rightSkipped.every(j => {
+              const sw = low(j);
+              return sw === 'po' || (!linked.has(j) && ASPECT_ENCLITICS.has(sw));
+            })) {
+              for (const j of rightSkipped) {
+                if (!linked.has(j) && ASPECT_ENCLITICS.has(low(j)) && extras.length === 0) extras.push(j);
+              }
+            }
+            return [...idxs, ...extras, cand].sort((a, b) => a - b);
+          }
+          if (CLAUSE_BREAK_WORDS.has(w)) {
+            rightBlocked = true;
+          } else {
+            rightSkipped.push(cand);
+          }
+        }
       }
-      if (w === 'po') continue;
-      if (w === 'ay' && leftExtra.length === 0) {
-        leftExtra.push(cand);
-        continue;
+
+      // Left side at distance `step`
+      if (!leftBlocked && firstPos - step >= 0) {
+        const prevIdx = ws[firstPos - step + 1];
+        const cand = ws[firstPos - step];
+        if (hasClausePunctBetween(dstSyn, cand, prevIdx)) {
+          leftBlocked = true;
+        } else {
+          const w = low(cand);
+          if (!linked.has(cand) && enclitics.has(w)) {
+            const extras = [];
+            if (leftSkipped.length && leftSkipped.every(j => {
+              const sw = low(j);
+              return sw === 'po' || (!linked.has(j) && sw === 'ay');
+            })) {
+              for (const j of leftSkipped) {
+                if (!linked.has(j) && low(j) === 'ay' && extras.length === 0) extras.push(j);
+              }
+            }
+            return [...extras, cand, ...idxs].sort((a, b) => a - b);
+          }
+          if (CLAUSE_BREAK_WORDS.has(w)) {
+            leftBlocked = true;
+          } else {
+            leftSkipped.push(cand);
+          }
+        }
       }
-      break;
     }
 
     return idxs;

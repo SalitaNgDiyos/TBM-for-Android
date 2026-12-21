@@ -1089,4 +1089,49 @@ const idx = (syn, w, occurrence = 0) => {
   assert.strictEqual(P.exportAspEngine().ambStrongsRules.g99999, undefined);
 }
 
-console.log('predict tests passed (48 cases)');
+// 49. Finite verb pronoun expansion: 1, 2, to 3 skipped words left & right in priority order
+{
+  // (a) Genesis 18:30: 1 word skipped on left ("Hinding-hindi Ko ito lilipulin" -> Ko + lilipulin, skipping ito)
+  const src1 = T.parseVerse('ἀπολέσω<WG622><WTV-AAS-1S>', 1);
+  const dst1 = T.parseVerse('"Hinding-hindi Ko ito lilipulin alang-alang sa 30."', 1);
+  const alts1 = [{ translation: 'lilipulin', words: ['lilipulin'], occurrences: 5, linked: 5 }];
+  const r1 = P.predictWorkLink(alts1, dst1, [], -1, { srcSyn: src1, srcIdx: 0, syn: src1[0] });
+  assert.deepStrictEqual(r1.idxs, [idx(dst1, 'Ko'), idx(dst1, 'lilipulin')]);
+
+  // (b) 2 words skipped on left ("Hindi Ko na ito lilipulin" -> Ko + lilipulin)
+  const dst2 = T.parseVerse('Hindi Ko na ito lilipulin.', 1);
+  const r2 = P.predictWorkLink(alts1, dst2, [], -1, { srcSyn: src1, srcIdx: 0, syn: src1[0] });
+  assert.deepStrictEqual(r2.idxs, [idx(dst2, 'Ko'), idx(dst2, 'lilipulin')]);
+
+  // (c) 3 words skipped on left ("Hindi Ko po sana ito lilipulin" -> Ko + lilipulin)
+  const dst3 = T.parseVerse('Hindi Ko po sana ito lilipulin.', 1);
+  const r3 = P.predictWorkLink(alts1, dst3, [], -1, { srcSyn: src1, srcIdx: 0, syn: src1[0] });
+  assert.deepStrictEqual(r3.idxs, [idx(dst3, 'Ko'), idx(dst3, 'lilipulin')]);
+
+  // (d) 4 words skipped on left exceeds 3-word skip limit -> verb only
+  const dst4 = T.parseVerse('Hindi Ko po talaga sana ito lilipulin.', 1);
+  const r4 = P.predictWorkLink(alts1, dst4, [], -1, { srcSyn: src1, srcIdx: 0, syn: src1[0] });
+  assert.deepStrictEqual(r4.idxs, [idx(dst4, 'lilipulin')]);
+
+  // (e) Closest-distance priority: 1-word-skipped left ("Ko ito lilipulin") beats 3-word-skipped right
+  const dst5 = T.parseVerse('Ko ito lilipulin muna bago ako umalis.', 1);
+  const r5 = P.predictWorkLink(alts1, dst5, [], -1, { srcSyn: src1, srcIdx: 0, syn: src1[0] });
+  assert.deepStrictEqual(r5.idxs, [idx(dst5, 'Ko'), idx(dst5, 'lilipulin')]);
+
+  // (f) 2 words skipped on right ("lilipulin muna ito ko" -> lilipulin + ko)
+  const dst6 = T.parseVerse('lilipulin muna ito ko.', 1);
+  const r6 = P.predictWorkLink(alts1, dst6, [], -1, { srcSyn: src1, srcIdx: 0, syn: src1[0] });
+  assert.deepStrictEqual(r6.idxs, [idx(dst6, 'lilipulin'), idx(dst6, 'ko')]);
+
+  // (g) Clause punctuation boundary stops scan ("Sinabi Ko, lilipulin" -> verb only)
+  const dst7 = T.parseVerse('Sinabi Ko, lilipulin.', 1);
+  const r7 = P.predictWorkLink(alts1, dst7, [], -1, { srcSyn: src1, srcIdx: 0, syn: src1[0] });
+  assert.deepStrictEqual(r7.idxs, [idx(dst7, 'lilipulin')]);
+
+  // (h) Clause conjunction boundary stops scan ("umalis ako at lilipulin" -> verb only)
+  const dst8 = T.parseVerse('umalis ako at lilipulin.', 1);
+  const r8 = P.predictWorkLink(alts1, dst8, [], -1, { srcSyn: src1, srcIdx: 0, syn: src1[0] });
+  assert.deepStrictEqual(r8.idxs, [idx(dst8, 'lilipulin')]);
+}
+
+console.log('predict tests passed (49 cases)');

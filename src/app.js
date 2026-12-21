@@ -350,6 +350,7 @@ function render() {
   $('btnConfirm').disabled = !state.sel.size;
   $('btnSkip').disabled = !state.srcSyn.some(isWord) || state.editing;
   $('btnScan').disabled = !state.sel.size || state.editing;
+  syncDockVisibility();
   const target = state.dual ? 'words of Work Text 1 or 2' : 'Work Text words';
   $('linkState').textContent = !state.linkMode
     ? 'Tap a word to see its links'
@@ -714,11 +715,20 @@ async function unlinkSelection() {
   refresh();
 }
 
-function skipSourceWord() {
+function skipSourceWord(unlinkedOnly = false) {
   if (!state.linkMode || state.editing || !state.verse) return;
+  const linkedSrc = unlinkedOnly ? linkedSets(state.pairs).sa : null;
   const srcWords = [];
-  for (let i = 0; i < state.srcSyn.length; i++) if (isWord(state.srcSyn[i])) srcWords.push(i);
-  if (!srcWords.length) return;
+  for (let i = 0; i < state.srcSyn.length; i++) {
+    const s = state.srcSyn[i];
+    if (!isWord(s)) continue;
+    if (unlinkedOnly && (s.italic || linkedSrc.has(i))) continue;
+    srcWords.push(i);
+  }
+  if (!srcWords.length) {
+    if (unlinkedOnly) toast('No unlinked Source words left');
+    return;
+  }
   const cur = state.sel.size ? Math.max(...state.sel) : -1;
   let next = srcWords.find(i => i > cur);
   if (next === undefined) next = srcWords[0];
@@ -739,8 +749,11 @@ function skipSourceWord() {
 
 $('btnConfirm').onclick = () => guarded(confirmLink);
 $('btnUnlink').onclick = () => guarded(unlinkSelection);
-$('btnSkip').onclick = () => skipSourceWord();
-$('btnScan').onclick = () => { if (window.memScanNext) window.memScanNext(); };
+attachTap($('btnSkip'), 0, () => skipSourceWord(false), () => skipSourceWord(true));
+attachTap($('btnScan'), 0,
+  () => { if (window.memScanNext) window.memScanNext(); },
+  () => { if (window.memScanNextUnlinked) window.memScanNextUnlinked(); }
+);
 $('btnClearSel').onclick = () => {
   state.sel = new Set();
   state.mark = new Set();
@@ -1162,12 +1175,18 @@ function renderInterlinear(container, lines, layout) {
   }
 }
 
+function syncDockVisibility() {
+  const onWork = !$('tabWork').classList.contains('hidden');
+  const editing = !!(state.editing || state.editing2);
+  $('dock').classList.toggle('hidden', !onWork || !state.project || editing);
+}
+
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   ['Work', 'Dig', 'Chapter', 'Notes'].forEach(p => {
     $('tab' + p).classList.toggle('hidden', p.toLowerCase() !== name);
   });
-  $('dock').classList.toggle('hidden', name !== 'work' || !state.project);
+  syncDockVisibility();
   $('detailsDock').classList.toggle('hidden', !(detailsInDock() && name === 'work' && state.project));
   if (name === 'chapter') guarded(refreshChapterView);
   if (name === 'dig' && window.digShow) guarded(window.digShow);
@@ -1644,6 +1663,7 @@ $('btnEditToggle').onclick = () => {
   state.editing = !state.editing;
   $('editBox').classList.toggle('hidden', !state.editing);
   $('workWords').classList.toggle('hidden', state.editing);
+  syncDockVisibility();
   if (state.editing) {
     $('txtWorkEdit').value = state.verse.work_text;
     editUndoOpen('a');
@@ -1655,6 +1675,7 @@ $('btnCancelEdit').onclick = () => {
   state.editing = false;
   $('editBox').classList.add('hidden');
   $('workWords').classList.remove('hidden');
+  syncDockVisibility();
 };
 
 $('btnSaveEdit').onclick = () => guarded(async () => {
@@ -1692,12 +1713,14 @@ function closeEdit2() {
   state.editing2 = false;
   $('editBox2').classList.add('hidden');
   $('work2Words').classList.remove('hidden');
+  syncDockVisibility();
 }
 $('btnEdit2Toggle').onclick = () => {
   if (!state.verse || !state.dual) return;
   state.editing2 = !state.editing2;
   $('editBox2').classList.toggle('hidden', !state.editing2);
   $('work2Words').classList.toggle('hidden', state.editing2);
+  syncDockVisibility();
   if (state.editing2) {
     $('txtWork2Edit').value = state.verse.ref1;
     editUndoOpen('b');
@@ -3137,6 +3160,7 @@ async function openCorrectionInEditMode(corr) {
   state.editing = true;
   $('editBox').classList.remove('hidden');
   $('workWords').classList.add('hidden');
+  syncDockVisibility();
   const ta = $('txtWorkEdit');
   ta.value = state.verse.work_text || '';
   if (typeof editUndoOpen === 'function') editUndoOpen('a');

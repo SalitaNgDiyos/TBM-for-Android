@@ -39,7 +39,32 @@ window.memScanNext = function () {
   const i = memSourceIdx();
   if (i >= 0) mem.autoKey = memAutoKeyFor(i);
   render();
-  const el = document.querySelector('#workText .w[data-i="' + pred.idxs[0] + '"]');
+  const el = document.querySelector('#workWords .tok.marked');
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+};
+
+window.memScanNextUnlinked = function () {
+  if (!state.linkMode || state.editing || !state.verse) return;
+  const linkedDst = linkedSets(state.pairs).sb;
+  const unlinked = [];
+  for (let j = 0; j < state.dstSyn.length; j++) {
+    const s = state.dstSyn[j];
+    if (isWord(s) && !s.italic && !linkedDst.has(j)) unlinked.push(j);
+  }
+  if (!unlinked.length) {
+    toast('No unlinked Work Text words left');
+    return;
+  }
+  const cur = state.mark.size ? Math.max(...state.mark) : -1;
+  let next = unlinked.find(j => j > cur);
+  if (next === undefined) next = unlinked[0];
+  state.mark = new Set([next]);
+  state.autoMark = true;
+  state.autoMarkSource = 'next';
+  const i = memSourceIdx();
+  if (i >= 0) mem.autoKey = memAutoKeyFor(i);
+  render();
+  const el = document.querySelector('#workWords .tok.marked');
   if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 };
 

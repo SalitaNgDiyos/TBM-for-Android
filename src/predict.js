@@ -1260,9 +1260,11 @@
       return false;
     };
 
-    const tryConsume = j => {
+    const tryConsume = (j, allowFunctionWord) => {
       if (linked.has(j)) return false;
       const dw = low(j);
+      const isFunc = isFunctionWord(dw);
+      if (isFunc && !allowFunctionWord) return false;
       // 1. Exact case-insensitive match against any unused TM word (includes particles/pronouns like "niya")
       for (let x = 0; x < tmWords.length; x++) {
         if (!used[x] && tmWords[x] === dw) {
@@ -1271,7 +1273,7 @@
         }
       }
       // 2. Tagalog -ng/-g linker pair (works even for 3-letter words like "isa" <-> "isang")
-      if (!isFunctionWord(dw)) {
+      if (!isFunc) {
         for (let x = 0; x < tmWords.length; x++) {
           if (!used[x] && isTagalogLinkerPair(tmWords[x], dw)) {
             used[x] = true;
@@ -1280,7 +1282,7 @@
         }
       }
       // 3. Root / 4+ sequential char match for non-function content words
-      if (!isFunctionWord(dw)) {
+      if (!isFunc) {
         const dRoots = rootsOfDst(j);
         let picked = -1;
         let bestS = 0;
@@ -1305,31 +1307,39 @@
     let expanded = true;
     while (expanded) {
       expanded = false;
-      // Expand left: adjacent word, or stepping past 1-2 already-linked words within the same clause
+      // Expand left: adjacent word, or stepping past 1-2 intervening words within the same clause.
+      // Stepping past an unlinked word only absorbs content words (e.g. "isa" in "isa pang beses"),
+      // never jumping over an unlinked word to grab a stray function word/pronoun (e.g. "Sinabi na niya").
+      let allInterveningLinked = true;
       for (let step = 1; step <= 3 && leftPos - step >= 0; step++) {
         const prevIdx = ws[leftPos - step + 1];
         const candIdx = ws[leftPos - step];
         if (hasClausePunctBetween(dstSyn, candIdx, prevIdx)) break;
-        if (linked.has(candIdx)) continue;
-        if (tryConsume(candIdx)) {
+        const allowFunc = step === 1 || allInterveningLinked;
+        if (!linked.has(candIdx) && tryConsume(candIdx, allowFunc)) {
           result.add(candIdx);
           leftPos -= step;
           expanded = true;
+          break;
         }
-        break;
+        if (CLAUSE_BREAK_WORDS.has(low(candIdx))) break;
+        if (!linked.has(candIdx)) allInterveningLinked = false;
       }
-      // Expand right: adjacent word, or stepping past 1-2 already-linked words within the same clause
+      // Expand right: same rule as left
+      allInterveningLinked = true;
       for (let step = 1; step <= 3 && rightPos + step < ws.length; step++) {
         const prevIdx = ws[rightPos + step - 1];
         const candIdx = ws[rightPos + step];
         if (hasClausePunctBetween(dstSyn, prevIdx, candIdx)) break;
-        if (linked.has(candIdx)) continue;
-        if (tryConsume(candIdx)) {
+        const allowFunc = step === 1 || allInterveningLinked;
+        if (!linked.has(candIdx) && tryConsume(candIdx, allowFunc)) {
           result.add(candIdx);
           rightPos += step;
           expanded = true;
+          break;
         }
-        break;
+        if (CLAUSE_BREAK_WORDS.has(low(candIdx))) break;
+        if (!linked.has(candIdx)) allInterveningLinked = false;
       }
     }
     return [...result].sort((a, b) => a - b);

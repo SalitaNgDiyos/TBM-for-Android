@@ -437,19 +437,28 @@ $('btnTmExport').onclick = () => guarded(async () => {
   await saveToDevice(outPath, filename, `TM + ASP (${pairs.toLocaleString()} links)`);
 });
 
-$('btnTmExportDict').onclick = () => guarded(async () => {
+async function memExportTheWordDict(includeLinked) {
   if (!state.project) { toast('Open a project first'); return; }
-  const includeLinked = !!($('chkTmIncludeLinked') && $('chkTmIncludeLinked').checked);
   const [outPath, filename, topics, links] = await invoke('tm_export_theword_dict', {
     linked: memLinkedPaths(),
-    includeLinked,
+    includeLinked: !!includeLinked,
   });
   await saveToDevice(
     outPath,
     filename,
     `theWord Dictionary (${topics.toLocaleString()} Greek words, ${links.toLocaleString()} links)`,
   );
-});
+}
+
+$('btnTmExportDict').onclick = () => guarded(() =>
+  memExportTheWordDict($('chkTmIncludeLinked') && $('chkTmIncludeLinked').checked)
+);
+
+if ($('btnExpDictGo')) {
+  $('btnExpDictGo').onclick = () => guarded(() =>
+    memExportTheWordDict($('chkExpDictLinked') && $('chkExpDictLinked').checked)
+  );
+}
 
 $('btnTmImport').onclick = () => {
   if (!state.project) { toast('Open a project first'); return; }

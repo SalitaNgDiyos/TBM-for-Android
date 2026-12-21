@@ -1156,6 +1156,19 @@ const idx = (syn, w, occurrence = 0) => {
   const pairs3 = [{ a: [0], b: [idx(dst3, 'pang')] }];
   const r3 = P.predictWorkLink(alts1, dst3, pairs3, idx(dst3, 'pang'));
   assert.deepStrictEqual(r3.idxs, [idx(dst3, 'beses')]);
+
+  // (d) Works even when "pang" is UNLINKED (e.g., before linking ἔτι, or during Scan)
+  const r4 = P.predictWorkLink(alts1, dst1, [], -1, { srcSyn: src1, srcIdx: hapaxPos, syn: src1[hapaxPos] });
+  assert.deepStrictEqual(r4.idxs, [idx(dst1, 'isa'), idx(dst1, 'beses')]);
+
+  // (e) scanNextWorkMatch also expands [isa, beses] across "pang"
+  const rScan = P.scanNextWorkMatch(alts1, dst1, pairs1, [], { srcSyn: src1, srcIdx: hapaxPos, syn: src1[hapaxPos] });
+  assert.deepStrictEqual(rScan.idxs, [idx(dst1, 'isa'), idx(dst1, 'beses')]);
+
+  // (f) Clause conjunction stops stepping past an intervening word
+  const dst4 = T.parseVerse('isa at beses', 1);
+  const r5 = P.predictWorkLink(alts1, dst4, [], -1);
+  assert.deepStrictEqual(r5.idxs, [idx(dst4, 'beses')]);
 }
 
 console.log('predict tests passed (50 cases)');

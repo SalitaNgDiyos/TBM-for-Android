@@ -437,6 +437,20 @@ $('btnTmExport').onclick = () => guarded(async () => {
   await saveToDevice(outPath, filename, `TM + ASP (${pairs.toLocaleString()} links)`);
 });
 
+$('btnTmExportDict').onclick = () => guarded(async () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  const includeLinked = !!($('chkTmIncludeLinked') && $('chkTmIncludeLinked').checked);
+  const [outPath, filename, topics, links] = await invoke('tm_export_theword_dict', {
+    linked: memLinkedPaths(),
+    includeLinked,
+  });
+  await saveToDevice(
+    outPath,
+    filename,
+    `theWord Dictionary (${topics.toLocaleString()} Greek words, ${links.toLocaleString()} links)`,
+  );
+});
+
 $('btnTmImport').onclick = () => {
   if (!state.project) { toast('Open a project first'); return; }
   const inp = $('tmImportFile');

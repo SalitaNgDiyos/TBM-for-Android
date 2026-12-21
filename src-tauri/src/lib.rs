@@ -598,6 +598,37 @@ fn tm_bundle_import(app: AppHandle, name: String, content: String) -> Result<TmI
     })
 }
 
+#[tauri::command(async)]
+fn tm_export_theword_dict(
+    app: AppHandle,
+    state: State<AppState>,
+    linked: Vec<String>,
+    include_linked: bool,
+) -> Result<(String, String, u32, u32), String> {
+    let cur = current_path(&state)?;
+    let linked_paths: Vec<PathBuf> = if include_linked {
+        linked.iter().map(PathBuf::from).collect()
+    } else {
+        Vec::new()
+    };
+    let stem = cur
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("project")
+        .chars()
+        .filter(|c| c.is_alphanumeric() || "._-".contains(*c))
+        .collect::<String>();
+    let safe_stem = if stem.is_empty() { "project".to_string() } else { stem };
+    let filename = format!("{}-grc-awt-analytical.dct.twm", safe_stem);
+    let dir = app_dir(&app, "exports")?;
+    let out_path = dir.join(&filename);
+    let module_id = format!("tbm_grc_awt_{}", safe_stem.to_lowercase());
+    let stamp = now_stamp();
+    let date_stamp = stamp.get(0..10).unwrap_or(&stamp);
+    let (topics, links) = memory::export_greek_awt_dictionary(&cur, &linked_paths, &out_path, &module_id, date_stamp)?;
+    Ok((out_path.to_string_lossy().to_string(), filename, topics, links))
+}
+
 // ---- theWord commentaries in the Dig tab ----
 
 #[derive(Serialize)]
@@ -2697,6 +2728,7 @@ pub fn run() {
             memory_suggestions,
             tm_bundle_export,
             tm_bundle_import,
+            tm_export_theword_dict,
             cmt_open,
             cmt_load,
             cmt_entries,

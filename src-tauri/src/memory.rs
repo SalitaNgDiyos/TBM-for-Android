@@ -12,10 +12,10 @@
 //! Strong's and morphology tags (`<wg2316><wtn-nsm l="θεός">`), a Work Text
 //! word by its text, all lower case; phrases join their words with ';'.
 use crate::publish::{parse_verse, Kind, Syn};
-use crate::tbm::read_context;
-use rusqlite::{Connection, OpenFlags};
+use crate::tbm::{parse_ref, read_context, text_titles, tree_book_name};
+use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -532,6 +532,356 @@ pub fn join_list(items: &[(String, String, String)]) -> String {
     items.iter().map(|(n, p, s)| format!("{}\t{}\t{}", n.replace(['\t', '\n'], " "), p, s)).collect::<Vec<_>>().join("\n")
 }
 
+// ---- theWord Greek-AWT Analytical Dictionary (.dct.twm) Exporter -----------
+
+fn rtf_escape_unicode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 16);
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '\n' => out.push_str("\\line "),
+            '\r' => {}
+            c if (c as u32) < 128 => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                for &u in c.encode_utf16(&mut buf) {
+                    let signed = u as i16;
+                    out.push_str(&format!("\\u{}?", signed));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct DictTransStats {
+    count: u32,
+    forms: HashMap<String, u32>,
+    refs: Vec<(i32, i32, i32)>,
+}
+
+#[derive(Default)]
+struct DictWordEntry {
+    total: u32,
+    strongs: BTreeSet<String>,
+    morphs: BTreeSet<String>,
+    translations: HashMap<String, DictTransStats>,
+}
+
+fn collect_dict_from_project(
+    path: &Path,
+    entries: &mut BTreeMap<String, DictWordEntry>,
+) -> Result<(String, u32), String> {
+    if is_json_bundle(path) {
+        return Ok((String::new(), 0));
+    }
+    let conn = open_read_only(path)?;
+    let ctx = read_context(&conn);
+    let titles = text_titles(&conn);
+    let awt_title = if ctx.active_work == 2 && !titles.ref1.trim().is_empty() {
+        titles.ref1.trim().to_string()
+    } else if !titles.work.trim().is_empty() {
+        titles.work.trim().to_string()
+    } else {
+        String::new()
+    };
+
+    let use_work2 = ctx.active_work == 2
+        && conn.prepare("SELECT pare_pares2 FROM pares LIMIT 0").is_ok()
+        && conn.prepare("SELECT pare_texto_consulta1 FROM pares LIMIT 0").is_ok();
+    let sql = if use_work2 {
+        "SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_consulta1,''), coalesce(pare_pares2,'') FROM pares"
+    } else {
+        "SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,'') FROM pares"
+    };
+
+    let mut stmt = conn.prepare(sql).map_err(|e| format!("Cannot read verses for dictionary export: {}", e))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut link_count: u32 = 0;
+    for row in rows {
+        let (pare_id, source, dest, pairs) = row.map_err(|e| e.to_string())?;
+        if !pairs.contains("<par") {
+            continue;
+        }
+        let vref = parse_ref(&pare_id);
+        let src = parse_verse(&source, ctx.tokenizer_version);
+        let dst = parse_verse(&dest, ctx.tokenizer_version);
+        let (sw, dw) = (plain_words(&src), plain_words(&dst));
+
+        let mut rest = pairs.as_str();
+        while let Some(pos) = rest.find("<par ") {
+            let tail = &rest[pos..];
+            let end = tail.find('>').map(|e| e + 1).unwrap_or(tail.len());
+            let tag = &tail[..end];
+            rest = &tail[end..];
+
+            let ai: Vec<usize> = attr(tag, "a").into_iter().filter(|&i| i < src.len() && sw[i]).collect();
+            let bi: Vec<usize> = attr(tag, "b").into_iter().filter(|&i| i < dst.len() && dw[i]).collect();
+            if ai.is_empty() || bi.is_empty() {
+                continue;
+            }
+            let phrase_display = bi.iter().map(|&i| dst[i].text.as_str()).collect::<Vec<_>>().join(" ");
+            let phrase_low = phrase_display.to_lowercase();
+            if phrase_low.trim().is_empty() {
+                continue;
+            }
+
+            let candidates: Vec<usize> = if ai.len() > 1 {
+                let content: Vec<usize> = ai
+                    .iter()
+                    .copied()
+                    .filter(|&i| !is_greek_article_key(&meta_key(&src[i])))
+                    .collect();
+                if content.is_empty() { ai } else { content }
+            } else {
+                ai
+            };
+
+            let mut seen_words: Vec<String> = Vec::with_capacity(candidates.len());
+            for si in candidates {
+                let syn = &src[si];
+                let word = syn.text.trim().to_string();
+                if word.is_empty() || seen_words.contains(&word) {
+                    continue;
+                }
+                seen_words.push(word.clone());
+
+                let entry = entries.entry(word).or_default();
+                entry.total = entry.total.saturating_add(1);
+                for st in &syn.strong {
+                    let clean = st.trim().to_uppercase();
+                    if !clean.is_empty() {
+                        entry.strongs.insert(clean);
+                    }
+                }
+                for m in &syn.morph {
+                    let code = m.split_whitespace().next().unwrap_or("").trim();
+                    if !code.is_empty() {
+                        entry.morphs.insert(code.to_string());
+                    }
+                }
+                let tstat = entry.translations.entry(phrase_low.clone()).or_default();
+                tstat.count = tstat.count.saturating_add(1);
+                *tstat.forms.entry(phrase_display.clone()).or_insert(0) += 1;
+                if let Some(r) = vref {
+                    if !tstat.refs.contains(&r) {
+                        tstat.refs.push(r);
+                    }
+                }
+                link_count = link_count.saturating_add(1);
+            }
+        }
+    }
+    Ok((awt_title, link_count))
+}
+
+fn format_analytical_entry_rtf(greek_word: &str, entry: &DictWordEntry) -> String {
+    const MAX_REFS_PER_TRANS: usize = 20;
+    let mut rtf = String::from(
+        "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Segoe UI;}{\\f1 Gentium Plus;}}{\\colortbl;\\red0\\green0\\blue0;\\red128\\green0\\blue0;\\red0\\green82\\blue155;\\red0\\green112\\blue60;\\red110\\green110\\blue110;}\\pard\\sa100\\f0\\fs20 ",
+    );
+    rtf.push_str(&format!(
+        "{{\\f1\\fs26\\b\\cf2 {}}} {{\\cf5\\fs18 ({} occurrence{})}}\\par ",
+        rtf_escape_unicode(greek_word),
+        entry.total,
+        if entry.total == 1 { "" } else { "s" }
+    ));
+
+    if !entry.strongs.is_empty() || !entry.morphs.is_empty() {
+        rtf.push_str("\\pard\\sa80\\f0\\fs19 ");
+        if !entry.strongs.is_empty() {
+            rtf.push_str("{\\b Strong's: }");
+            for (idx, st) in entry.strongs.iter().enumerate() {
+                if idx > 0 {
+                    rtf.push_str(", ");
+                }
+                let esc = rtf_escape_unicode(st);
+                rtf.push_str(&format!(
+                    "{{\\field{{\\*\\fldinst HYPERLINK \"tw://[strong]?t={}\"}}{{\\fldrslt \\cf3\\ul {}}}}}",
+                    esc, esc
+                ));
+            }
+        }
+        if !entry.morphs.is_empty() {
+            if !entry.strongs.is_empty() {
+                rtf.push_str("   ");
+            }
+            rtf.push_str("{\\b Morph: }");
+            for (idx, m) in entry.morphs.iter().enumerate() {
+                if idx > 0 {
+                    rtf.push_str(", ");
+                }
+                let esc = rtf_escape_unicode(m);
+                rtf.push_str(&format!(
+                    "{{\\field{{\\*\\fldinst HYPERLINK \"tw://[morph]?t={}\"}}{{\\fldrslt \\cf4 {}}}}}",
+                    esc, esc
+                ));
+            }
+        }
+        rtf.push_str("\\par ");
+    }
+
+    let mut ranked: Vec<(&String, &DictTransStats)> = entry.translations.iter().collect();
+    ranked.sort_by(|a, b| b.1.count.cmp(&a.1.count).then_with(|| a.0.cmp(b.0)));
+
+    rtf.push_str("\\pard\\sa60\\f0\\fs20 {\\b Translations:}\\par ");
+    for (idx, (_low, stat)) in ranked.iter().enumerate() {
+        let best_form = stat
+            .forms
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+            .map(|(f, _)| f.as_str())
+            .unwrap_or("");
+        let pct = if entry.total > 0 {
+            (stat.count as f64 * 100.0 / entry.total as f64).round() as u32
+        } else {
+            0
+        };
+        rtf.push_str(&format!(
+            "\\pard\\li240\\sa40\\f0\\fs20 {}. {{\\b {}}} {{\\cf5\\fs18 ({} \\u215? / {}%)}}",
+            idx + 1,
+            rtf_escape_unicode(best_form),
+            stat.count,
+            pct
+        ));
+        if !stat.refs.is_empty() {
+            rtf.push_str(" \\emdash  {\\fs18 ");
+            let shown = stat.refs.len().min(MAX_REFS_PER_TRANS);
+            for (ri, &(b, c, v)) in stat.refs.iter().take(shown).enumerate() {
+                if ri > 0 {
+                    rtf.push_str(", ");
+                }
+                let label = format!("{} {}:{}", tree_book_name(b), c, v);
+                rtf.push_str(&format!(
+                    "{{\\field{{\\*\\fldinst HYPERLINK \"tw://bible.*?id={}.{}.{}\"}}{{\\fldrslt \\cf3 {}}}}}",
+                    b,
+                    c,
+                    v,
+                    rtf_escape_unicode(&label)
+                ));
+            }
+            if stat.refs.len() > shown {
+                rtf.push_str(&format!(" {{\\cf5 (+{} more)}}", stat.refs.len() - shown));
+            }
+            rtf.push('}');
+        }
+        rtf.push_str("\\par ");
+    }
+    rtf.push('}');
+    rtf
+}
+
+/// Exports the active project's Translation Memory (optionally merged with
+/// linked `.tbm`/`.bib` projects) as a theWord SQLite Analytical Dictionary
+/// (`.dct.twm`) with Greek words as topics (`topics.subject`).
+pub fn export_greek_awt_dictionary(
+    project_path: &Path,
+    linked_paths: &[PathBuf],
+    out_path: &Path,
+    module_id: &str,
+    date_stamp: &str,
+) -> Result<(u32, u32), String> {
+    let mut entries: BTreeMap<String, DictWordEntry> = BTreeMap::new();
+    let (awt_title, mut total_links) = collect_dict_from_project(project_path, &mut entries)?;
+    for lp in linked_paths {
+        if let Ok((_t, n)) = collect_dict_from_project(lp, &mut entries) {
+            total_links = total_links.saturating_add(n);
+        }
+    }
+    if entries.is_empty() {
+        return Err("No linked Greek-to-Work Text pairs found to export.".into());
+    }
+
+    if out_path.exists() {
+        let _ = std::fs::remove_file(out_path);
+    }
+    let mut out = Connection::open(out_path).map_err(|e| format!("Cannot create .dct.twm file: {}", e))?;
+    out.execute_batch(
+        "CREATE TABLE config (name TEXT PRIMARY KEY, value TEXT);
+         CREATE TABLE topics (id INTEGER PRIMARY KEY, pid INTEGER DEFAULT 0, subject TEXT, rel_order INTEGER, content_type TEXT);
+         CREATE TABLE content (topic_id INTEGER PRIMARY KEY, data BLOB, data2 BLOB);
+         CREATE INDEX idx_topics_subject ON topics(subject);",
+    )
+    .map_err(|e| format!("Cannot initialize .dct.twm schema: {}", e))?;
+
+    let awt_label = if awt_title.is_empty() { "AWT".to_string() } else { awt_title };
+    let full_title = format!("Greek-{} Analytical Dictionary", awt_label);
+    let abbrev_raw: String = awt_label
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .take(8)
+        .collect();
+    let abbrev = if abbrev_raw.is_empty() {
+        "GRC-AWT".to_string()
+    } else {
+        format!("GRC-{}", abbrev_raw.to_uppercase())
+    };
+    let about_rtf = format!(
+        "{{\\rtf1\\ansi\\deff0\\f0\\fs20 Exported from The Bible Maker for Android Translation Memory ({} Greek word topics, {} total links).}}",
+        entries.len(),
+        total_links
+    );
+
+    let cfg: [(&str, String); 17] = [
+        ("type", "1".to_string()),
+        ("schema.version", "1".to_string()),
+        ("compressed", "0".to_string()),
+        ("content.type", "rtf".to_string()),
+        ("title", full_title.clone()),
+        ("title.english", full_title),
+        ("abbrev", abbrev),
+        ("id", module_id.to_string()),
+        ("lang", "grc".to_string()),
+        ("strong", "0".to_string()),
+        ("lemma", "1".to_string()),
+        ("preserve.fonts", "0".to_string()),
+        ("requires", "4.0.0.0".to_string()),
+        ("version.major", "1".to_string()),
+        ("version.minor", "0".to_string()),
+        ("version.date", date_stamp.to_string()),
+        ("about", about_rtf),
+    ];
+
+    let tx = out.transaction().map_err(|e| e.to_string())?;
+    {
+        let mut ins_cfg = tx
+            .prepare("INSERT INTO config (name, value) VALUES (?1, ?2)")
+            .map_err(|e| e.to_string())?;
+        for (k, v) in &cfg {
+            ins_cfg.execute(params![k, v]).map_err(|e| e.to_string())?;
+        }
+
+        let mut ins_topic = tx
+            .prepare("INSERT INTO topics (id, pid, subject, rel_order, content_type) VALUES (?1, 0, ?2, ?1, 'rtf')")
+            .map_err(|e| e.to_string())?;
+        let mut ins_content = tx
+            .prepare("INSERT INTO content (topic_id, data, data2) VALUES (?1, ?2, NULL)")
+            .map_err(|e| e.to_string())?;
+
+        for (i, (greek_word, entry)) in entries.iter().enumerate() {
+            let tid = (i + 1) as i64;
+            let rtf = format_analytical_entry_rtf(greek_word, entry);
+            ins_topic.execute(params![tid, greek_word]).map_err(|e| e.to_string())?;
+            ins_content.execute(params![tid, rtf.as_bytes()]).map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok((entries.len() as u32, total_links))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,6 +1039,59 @@ mod tests {
         assert_eq!(alts.len(), 1);
         assert_eq!(alts[0].translation, "Diyos");
         assert_eq!(alts[0].linked, 1);
+    }
+
+    #[test]
+    fn tm_export_greek_awt_dictionary_creates_valid_twm() {
+        let dir = std::env::temp_dir().join(format!("tbm_dict_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let proj = dir.join("sample.tbm");
+        let out_twm = dir.join("sample-grc-awt-analytical.dct.twm");
+        let _ = std::fs::remove_file(&proj);
+        let _ = std::fs::remove_file(&out_twm);
+
+        {
+            let c = Connection::open(&proj).unwrap();
+            c.execute_batch(
+                "CREATE TABLE info (id TEXT, valor TEXT);
+                 CREATE TABLE pares (pare_id TEXT, pare_texto_origem TEXT, pare_texto_destino TEXT, pare_pares TEXT, pare_texto_consulta1 TEXT, pare_pares2 TEXT);
+                 INSERT INTO info (id, valor) VALUES ('destination2.enabled', '1');
+                 INSERT INTO info (id, valor) VALUES ('destination.active', '2');
+                 INSERT INTO info (id, valor) VALUES ('short.title.ref1', 'AMB OT');
+                 INSERT INTO pares VALUES ('1,1,1', 'Θεὸς<WG2316><WTN-NSM>', 'God', '', 'Diyos', '<par a="0" b="0">');
+                 INSERT INTO pares VALUES ('1,18,30', 'ἀπολέσω<WG622><WTV-AAS-1S>', 'destroy', '', 'Ko lilipulin', '<par a="0" b="0,2">');",
+            ).unwrap();
+        }
+
+        let (topics, links) = export_greek_awt_dictionary(&proj, &[], &out_twm, "tbm_test_grc_awt", "2026-12-21").unwrap();
+        assert_eq!(topics, 2);
+        assert_eq!(links, 2);
+
+        let d = Connection::open(&out_twm).unwrap();
+        let dtype: String = d.query_row("SELECT value FROM config WHERE name='type'", [], |r| r.get(0)).unwrap();
+        let strong: String = d.query_row("SELECT value FROM config WHERE name='strong'", [], |r| r.get(0)).unwrap();
+        let lemma: String = d.query_row("SELECT value FROM config WHERE name='lemma'", [], |r| r.get(0)).unwrap();
+        assert_eq!((dtype.as_str(), strong.as_str(), lemma.as_str()), ("1", "0", "1"));
+
+        let mut st = d.prepare("SELECT subject FROM topics ORDER BY subject").unwrap();
+        let subjects: Vec<String> = st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert!(subjects.contains(&"Θεὸς".to_string()));
+        assert!(subjects.contains(&"ἀπολέσω".to_string()));
+
+        let data: Vec<u8> = d
+            .query_row(
+                "SELECT c.data FROM content c JOIN topics t ON t.id = c.topic_id WHERE t.subject = 'Θεὸς'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let rtf = String::from_utf8(data).unwrap();
+        assert!(rtf.contains("tw://[strong]?t=G2316"));
+        assert!(rtf.contains("tw://[morph]?t=N-NSM"));
+        assert!(rtf.contains("Diyos"));
+        assert!(rtf.contains("tw://bible.*?id=1.1.1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

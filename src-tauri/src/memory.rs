@@ -1053,13 +1053,13 @@ mod tests {
         {
             let c = Connection::open(&proj).unwrap();
             c.execute_batch(
-                "CREATE TABLE info (id TEXT, valor TEXT);
+                r#"CREATE TABLE info (id TEXT, valor TEXT);
                  CREATE TABLE pares (pare_id TEXT, pare_texto_origem TEXT, pare_texto_destino TEXT, pare_pares TEXT, pare_texto_consulta1 TEXT, pare_pares2 TEXT);
                  INSERT INTO info (id, valor) VALUES ('destination2.enabled', '1');
                  INSERT INTO info (id, valor) VALUES ('destination.active', '2');
                  INSERT INTO info (id, valor) VALUES ('short.title.ref1', 'AMB OT');
-                 INSERT INTO pares VALUES ('1,1,1', 'Θεὸς<WG2316><WTN-NSM>', 'God', '', 'Diyos', '<par a="0" b="0">');
-                 INSERT INTO pares VALUES ('1,18,30', 'ἀπολέσω<WG622><WTV-AAS-1S>', 'destroy', '', 'Ko lilipulin', '<par a="0" b="0,2">');",
+                 INSERT INTO pares VALUES ('1,1,1', 'Θεὸς<WG2316><WTN-NSM>', 'God', '', 'Diyos', '<par a="0" b="0"/>');
+                 INSERT INTO pares VALUES ('1,18,30', 'ἀπολέσω<WG622><WTV-AAS-1S>', 'destroy', '', 'Ko lilipulin', '<par a="0" b="0,2"/>');"#,
             ).unwrap();
         }
 

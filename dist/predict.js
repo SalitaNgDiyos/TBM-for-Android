@@ -1253,6 +1253,13 @@
       if (picked >= 0) used[picked] = true;
     }
 
+    const isTagalogLinkerPair = (a, b) => {
+      if (!a || !b || a === b) return false;
+      if (a.length >= 3 && (a + 'ng' === b || (a.endsWith('n') && a + 'g' === b))) return true;
+      if (b.length >= 3 && (b + 'ng' === a || (b.endsWith('n') && b + 'g' === a))) return true;
+      return false;
+    };
+
     const tryConsume = j => {
       if (linked.has(j)) return false;
       const dw = low(j);
@@ -1263,7 +1270,16 @@
           return true;
         }
       }
-      // 2. Root / 4+ sequential char match for non-function content words
+      // 2. Tagalog -ng/-g linker pair (works even for 3-letter words like "isa" <-> "isang")
+      if (!isFunctionWord(dw)) {
+        for (let x = 0; x < tmWords.length; x++) {
+          if (!used[x] && isTagalogLinkerPair(tmWords[x], dw)) {
+            used[x] = true;
+            return true;
+          }
+        }
+      }
+      // 3. Root / 4+ sequential char match for non-function content words
       if (!isFunctionWord(dw)) {
         const dRoots = rootsOfDst(j);
         let picked = -1;
@@ -1285,19 +1301,38 @@
     let rightPos = ws.indexOf(anchorIdxs[anchorIdxs.length - 1]);
     if (leftPos < 0 || rightPos < 0) return anchorIdxs;
 
+    const result = new Set(anchorIdxs);
     let expanded = true;
     while (expanded) {
       expanded = false;
-      if (leftPos > 0 && tryConsume(ws[leftPos - 1])) {
-        leftPos--;
-        expanded = true;
+      // Expand left: adjacent word, or stepping past 1-2 already-linked words within the same clause
+      for (let step = 1; step <= 3 && leftPos - step >= 0; step++) {
+        const prevIdx = ws[leftPos - step + 1];
+        const candIdx = ws[leftPos - step];
+        if (hasClausePunctBetween(dstSyn, candIdx, prevIdx)) break;
+        if (linked.has(candIdx)) continue;
+        if (tryConsume(candIdx)) {
+          result.add(candIdx);
+          leftPos -= step;
+          expanded = true;
+        }
+        break;
       }
-      if (rightPos + 1 < ws.length && tryConsume(ws[rightPos + 1])) {
-        rightPos++;
-        expanded = true;
+      // Expand right: adjacent word, or stepping past 1-2 already-linked words within the same clause
+      for (let step = 1; step <= 3 && rightPos + step < ws.length; step++) {
+        const prevIdx = ws[rightPos + step - 1];
+        const candIdx = ws[rightPos + step];
+        if (hasClausePunctBetween(dstSyn, prevIdx, candIdx)) break;
+        if (linked.has(candIdx)) continue;
+        if (tryConsume(candIdx)) {
+          result.add(candIdx);
+          rightPos += step;
+          expanded = true;
+        }
+        break;
       }
     }
-    return ws.slice(leftPos, rightPos + 1);
+    return [...result].sort((a, b) => a - b);
   }
 
   function isSupersetIdxs(a, b) {

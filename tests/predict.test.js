@@ -1134,4 +1134,28 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(r8.idxs, [idx(dst8, 'lilipulin')]);
 }
 
-console.log('predict tests passed (49 cases)');
+// 50. Genesis 18:32: expandAdjacentTmWords Tagalog -ng linker (isa <-> isang) & skipping intervening linked word (pang)
+{
+  // (a) "nang isa pang beses" with "pang" already linked and TM chip "isang beses" -> [isa, beses]
+  const src1 = T.parseVerse('ἔτι<WG2089> ἅπαξ<WG530>', 1);
+  const dst1 = T.parseVerse('kung magsalita po ako nang isa pang beses:', 1);
+  const alts1 = [{ translation: 'isang beses', words: ['isang', 'beses'], occurrences: 4, linked: 4 }];
+  const pairs1 = [{ a: [0], b: [idx(dst1, 'pang')] }];
+  const hapaxPos = src1.findIndex(s => s.kind === 'word' && s.text === 'ἅπαξ');
+  const r1 = P.predictWorkLink(alts1, dst1, pairs1, idx(dst1, 'pang'), { srcSyn: src1, srcIdx: hapaxPos, syn: src1[hapaxPos] });
+  assert.deepStrictEqual(r1.idxs, [idx(dst1, 'isa'), idx(dst1, 'beses')]);
+
+  // (b) Stepping past 2 linked words on the right within the same clause
+  const dst2 = T.parseVerse('isang pa po beses', 1);
+  const pairs2 = [{ a: [0], b: [idx(dst2, 'pa'), idx(dst2, 'po')] }];
+  const r2 = P.predictWorkLink(alts1, dst2, pairs2, -1);
+  assert.deepStrictEqual(r2.idxs, [idx(dst2, 'isang'), idx(dst2, 'beses')]);
+
+  // (c) Clause punctuation stops stepping past a linked word
+  const dst3 = T.parseVerse('isa, pang beses', 1);
+  const pairs3 = [{ a: [0], b: [idx(dst3, 'pang')] }];
+  const r3 = P.predictWorkLink(alts1, dst3, pairs3, idx(dst3, 'pang'));
+  assert.deepStrictEqual(r3.idxs, [idx(dst3, 'beses')]);
+}
+
+console.log('predict tests passed (50 cases)');

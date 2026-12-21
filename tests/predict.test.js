@@ -1053,4 +1053,40 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(r4.idxs, [idx(dst1, 'Diyos')]);
 }
 
-console.log('predict tests passed (47 cases)');
+// 48. Exportable & importable ASP engine snapshot, custom rule toggle, and reset
+{
+  const snap = P.exportAspEngine();
+  assert.strictEqual(snap.format, 'tbm-asp-engine-v1');
+  assert.strictEqual(snap.rules.nominativeAng, true);
+  assert.ok(snap.ambStrongsRules && snap.ambStrongsRules.g5207);
+  assert.ok(snap.greekNameOverrides && snap.greekNameOverrides['αβρααμ']);
+
+  // Import customized ASP engine: disable nominativeAng and add a custom Strong's rule
+  const custom = JSON.parse(JSON.stringify(snap));
+  custom.rules.nominativeAng = false;
+  custom.ambStrongsRules.g99999 = ['espesyal na salita'];
+  assert.strictEqual(P.importAspEngine(custom), true);
+  assert.strictEqual(P.getAspEngineInfo().custom, true);
+
+  // With nominativeAng disabled, anarthrous nominative noun should NOT include "ang"
+  const srcNom = T.parseVerse('Θεὸς<WG2316><WTN-NSM>', 1);
+  const dstNom = T.parseVerse('ang Diyos ay mabuti', 1);
+  const altsNom = [{ translation: 'Diyos', words: ['Diyos'], occurrences: 5, linked: 5 }];
+  const rOff = P.predictWorkLink(altsNom, dstNom, [], -1, { srcSyn: srcNom, srcIdx: 0, syn: srcNom[0] });
+  assert.deepStrictEqual(rOff.idxs, [idx(dstNom, 'Diyos')]);
+
+  // Custom Strong's rule should fire
+  const srcCustom = T.parseVerse('λόγος<WG99999><WTN-NSM>', 1);
+  const dstCustom = T.parseVerse('ito ang espesyal na salita niya', 1);
+  const rCustom = P.predictWorkLink([], dstCustom, [], -1, { srcSyn: srcCustom, srcIdx: 0, syn: srcCustom[0] });
+  assert.deepStrictEqual(rCustom.idxs, [idx(dstCustom, 'espesyal'), idx(dstCustom, 'na'), idx(dstCustom, 'salita')]);
+
+  // Reset restores defaults: nominativeAng active again & custom Strong's rule cleared
+  P.resetAspEngine();
+  assert.strictEqual(P.getAspEngineInfo().custom, false);
+  const rOn = P.predictWorkLink(altsNom, dstNom, [], -1, { srcSyn: srcNom, srcIdx: 0, syn: srcNom[0] });
+  assert.deepStrictEqual(rOn.idxs, [idx(dstNom, 'ang'), idx(dstNom, 'Diyos')]);
+  assert.strictEqual(P.exportAspEngine().ambStrongsRules.g99999, undefined);
+}
+
+console.log('predict tests passed (48 cases)');

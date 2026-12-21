@@ -14,7 +14,7 @@
 use crate::publish::{parse_verse, Kind, Syn};
 use crate::tbm::read_context;
 use rusqlite::{Connection, OpenFlags};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -281,6 +281,95 @@ impl Index {
     pub fn form(&self, lower: &str) -> Option<(String, u32)> {
         self.forms.get(lower)?.iter().max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0))).map(|(f, c)| (f.clone(), *c))
     }
+
+    /// Exports this index (optionally merged with linked indexes) into a
+    /// portable, deterministic snapshot for `.tbmtm.json`.
+    pub fn export_snapshot(own: &Index, linked: &[Arc<Index>]) -> TmSnapshot {
+        let mut counts: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
+        let mut forms: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
+        let mut pairs: u32 = 0;
+        for src in std::iter::once(own).chain(linked.iter().map(|a| a.as_ref())) {
+            for (k, m) in &src.counts {
+                let dst_m = counts.entry(k.clone()).or_default();
+                for (t, &c) in m {
+                    if c > 0 {
+                        *dst_m.entry(t.clone()).or_insert(0) += c;
+                        pairs = pairs.saturating_add(c);
+                    }
+                }
+            }
+            for (low, fm) in &src.forms {
+                let dst_f = forms.entry(low.clone()).or_default();
+                for (w, &c) in fm {
+                    if c > 0 {
+                        *dst_f.entry(w.clone()).or_insert(0) += c;
+                    }
+                }
+            }
+        }
+        TmSnapshot { counts, forms, pairs }
+    }
+
+    /// Reconstructs an in-memory TM index from a portable `.tbmtm.json` snapshot.
+    pub fn from_snapshot(snap: &TmSnapshot) -> Index {
+        let mut idx = Index::default();
+        for (k, m) in &snap.counts {
+            let entry = idx.counts.entry(k.clone()).or_default();
+            for (t, &c) in m {
+                if c > 0 {
+                    *entry.entry(t.clone()).or_insert(0) += c;
+                    idx.pairs = idx.pairs.saturating_add(c);
+                }
+            }
+        }
+        for (low, fm) in &snap.forms {
+            let entry = idx.forms.entry(low.clone()).or_default();
+            for (w, &c) in fm {
+                if c > 0 {
+                    *entry.entry(w.clone()).or_insert(0) += c;
+                }
+            }
+        }
+        idx
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct TmSnapshot {
+    #[serde(default)]
+    pub counts: BTreeMap<String, BTreeMap<String, u32>>,
+    #[serde(default)]
+    pub forms: BTreeMap<String, BTreeMap<String, u32>>,
+    #[serde(default)]
+    pub pairs: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct TmAspBundle {
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub app_version: String,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub exported_at: String,
+    #[serde(default)]
+    pub tm: TmSnapshot,
+    #[serde(default)]
+    pub asp: Option<serde_json::Value>,
+}
+
+fn is_json_bundle(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("json"))
+        .unwrap_or(false)
+}
+
+pub fn load_bundle_file(path: &Path) -> Result<TmAspBundle, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("Cannot read TM bundle: {}", e))?;
+    serde_json::from_str::<TmAspBundle>(&raw).map_err(|e| format!("Invalid TM+ASP JSON bundle: {}", e))
 }
 
 type Stamp = (i64, u64, i64, u64);
@@ -332,6 +421,12 @@ pub fn index_for(path: &Path) -> Result<Arc<Index>, String> {
         if c.stamp == now {
             return Ok(c.index.clone());
         }
+    }
+    if is_json_bundle(path) {
+        let bundle = load_bundle_file(path)?;
+        let arc = Arc::new(Index::from_snapshot(&bundle.tm));
+        map.insert(path.to_path_buf(), Cached { stamp: now, index: arc.clone() });
+        return Ok(arc);
     }
     let conn = open_read_only(path)?;
     let mut idx = match map.remove(path) {
@@ -569,6 +664,31 @@ mod tests {
     fn list_round_trip() {
         let l = vec![("AMB NT.tbm".to_string(), "/proc/self/fd/9".to_string(), "content://x".to_string())];
         assert_eq!(parse_list(&join_list(&l)), l);
+    }
+
+    #[test]
+    fn tm_bundle_roundtrip_lookup_and_forms() {
+        let mut own = Index::default();
+        own.add(&[("<wg2316><wtn-nsm>".to_string(), "diyos".to_string())], 1);
+        own.forms.entry("diyos".to_string()).or_default().insert("Diyos".to_string(), 1);
+        let snap = Index::export_snapshot(&own, &[]);
+        let bundle = TmAspBundle {
+            format: "tbm-tm-asp-v1".to_string(),
+            app_version: "0.4.58".to_string(),
+            project: "AMB".to_string(),
+            exported_at: "2026-12-21T00:00:00Z".to_string(),
+            tm: snap,
+            asp: Some(serde_json::json!({"version": 1})),
+        };
+        let encoded = serde_json::to_string(&bundle).unwrap();
+        let decoded: TmAspBundle = serde_json::from_str(&encoded).unwrap();
+        let restored = Arc::new(Index::from_snapshot(&decoded.tm));
+        assert_eq!(restored.pairs, 1);
+        let empty = Index::default();
+        let alts = alternatives(&empty, &[restored], "<wg2316>");
+        assert_eq!(alts.len(), 1);
+        assert_eq!(alts[0].translation, "Diyos");
+        assert_eq!(alts[0].linked, 1);
     }
 }
 

@@ -90,6 +90,7 @@
       'Menu → Linked association memory attaches other .tbm or .bib projects on the phone (for example the AMB New Testament while you work on the Old Testament). Their links are added to the translation memory, shown in green.',
       'The files are only read, never changed, and they are read where they are, so links saved in them later show up by themselves. Each row says how many links it remembers; ▲ ▼ change the order, Remove takes it off.',
       'The list is kept in the project for this phone. The PC keeps its own list of files on the computer; the screen tells you which ones it has.',
+      'Portable TM + ASP Engine (.tbmtm.json): in the same screen, tap Export TM + ASP… to save a single portable .tbmtm.json bundle containing this project\'s Translation Memory (optionally merged with linked projects) and all Auto Select Prediction (ASP) engine rules and data tables. Tap Import TM + ASP… to attach an imported bundle\'s Translation Memory as a live removable source (without modifying your .tbm/.bib files) and apply its ASP engine rules live on this device; tap Reset ASP defaults at any time to restore the built-in ASP rules.',
     ], show: { sel: '#btnMenu', text: 'Open the Menu, then Linked association memory.' } },
     { id: 'zoom', title: 'Pinch to zoom', body: [
       'Pinch two fingers on a verse panel to change the Bible text size.',

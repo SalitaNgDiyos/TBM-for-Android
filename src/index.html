@@ -365,6 +365,18 @@
         <button id="btnLinkedRefresh" class="small-btn">Refresh</button>
       </div>
       <p id="linkedPc" class="edit-note"></p>
+      <div class="more-section">
+        <strong>Portable TM + ASP Engine (.tbmtm.json)</strong>
+        <p class="edit-note">Export this project's Translation Memory together with the Auto Select Prediction (ASP) engine rules and data into a single .tbmtm.json file, or import one from another device.</p>
+        <label class="check-row"><input type="checkbox" id="chkTmIncludeLinked" checked /> <span>Include linked projects in export</span></label>
+        <div class="edit-actions">
+          <button id="btnTmExport" class="small-btn">Export TM + ASP…</button>
+          <button id="btnTmImport" class="small-btn">Import TM + ASP…</button>
+          <button id="btnAspReset" class="small-btn">Reset ASP defaults</button>
+        </div>
+        <input id="tmImportFile" type="file" accept=".json,.tbmtm.json,application/json" style="display:none">
+        <p id="aspEngineStatus" class="edit-note"></p>
+      </div>
     </div>
   </div>
 

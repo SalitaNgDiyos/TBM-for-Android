@@ -546,8 +546,8 @@ fn rtf_escape_unicode(s: &str) -> String {
             c if (c as u32) < 128 => out.push(c),
             c => {
                 let mut buf = [0u16; 2];
-                for &u in c.encode_utf16(&mut buf) {
-                    let signed = u as i16;
+                for u in c.encode_utf16(&mut buf) {
+                    let signed = *u as i16;
                     out.push_str(&format!("\\u{}?", signed));
                 }
             }

@@ -366,6 +366,12 @@
       </div>
       <p id="linkedPc" class="edit-note"></p>
       <div class="more-section">
+        <strong>Work Texts included in TM &amp; Analytical Dictionary</strong>
+        <p class="edit-note">Choose which Work Text(s) contribute to Translation Memory chips, ASP predictions, TM exports, and Analytical Dictionary (.dct.twm) exports.</p>
+        <label class="check-row"><input type="checkbox" id="chkTmWork1" checked /> <span id="lblTmWork1">Work Text 1</span></label>
+        <label class="check-row"><input type="checkbox" id="chkTmWork2" checked /> <span id="lblTmWork2">Work Text 2</span></label>
+      </div>
+      <div class="more-section">
         <strong>Portable TM + ASP Engine (.tbmtm.json)</strong>
         <p class="edit-note">Export this project's Translation Memory together with the Auto Select Prediction (ASP) engine rules and data into a single .tbmtm.json file, or import one from another device.</p>
         <label class="check-row"><input type="checkbox" id="chkTmIncludeLinked" checked /> <span>Include linked projects in export</span></label>
@@ -410,6 +416,8 @@
         <strong>Translation Memory Analytical Dictionary</strong>
         <p class="edit-note">Export this project's Translation Memory as a theWord Greek–AWT Analytical Dictionary (.dct.twm) with Greek words as topics.</p>
         <label class="check-row"><input type="checkbox" id="chkExpDictLinked" checked /> <span>Include linked projects</span></label>
+        <label class="check-row"><input type="checkbox" id="chkExpDictWork1" checked /> <span id="lblExpDictWork1">Include Work Text 1</span></label>
+        <label class="check-row"><input type="checkbox" id="chkExpDictWork2" checked /> <span id="lblExpDictWork2">Include Work Text 2</span></label>
         <button id="btnExpDictGo" class="small-btn">Export theWord Dictionary (.dct.twm)…</button>
       </div>
     </div>

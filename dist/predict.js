@@ -1494,9 +1494,11 @@
 
     const dstRootsMap = new Map();
 
-    // Precompute Tier 4 content/root match so a distant multi-word TM hit
-    // (or a finite-verb person-mismatched phrase like 2nd-person "Magmadali ka"
-    // on 3rd-person ἔσπευσεν) cannot blindly override an adjacent root match ("nagmadali").
+    // Precompute single-word exact match (t1Single) and content/root match (t4) so a
+    // distant non-overlapping multi-word TM hit (e.g., "sa kanila" / "sa kanyang"
+    // clauses away, or a finite-verb person-mismatched phrase like 2nd-person
+    // "Magmadali ka" on 3rd-person ἔσπευσεν) cannot blindly override a closer exact
+    // single-word TM match (e.g., adjacent "sila") or closer root match ("nagmadali").
     const t4 = pickClosestAcrossAlts(list, ws, after, 1, words =>
       expandAdjacentTmWords(
         findRootUnlinkedWords(words, dstSyn, linked, after, dstRootsMap, srcInfo),
@@ -1504,15 +1506,44 @@
       ),
       true
     );
+    const t1Single = pickClosestAcrossAlts(list, ws, after, 1, words =>
+      words.length === 1 ? findUnlinkedWords(words, dstSyn, linked, after, srcInfo) : []
+    );
+    const t1IsFunc = t1Single && t1Single.idxs.every(j => isFunctionWord(dstSyn[j].text));
 
-    const shouldPreferRootOverPhrase = (phraseMatch, rootMatch) => {
-      if (!phraseMatch || !rootMatch) return false;
+    const shouldPreferOverPhrase = (phraseMatch, candMatch) => {
+      if (!phraseMatch || !candMatch) return false;
       const phraseBadPerson = hasVerbPersonMismatch(phraseMatch.idxs, srcInfo, dstSyn);
-      const rootBadPerson = hasVerbPersonMismatch(rootMatch.idxs, srcInfo, dstSyn);
-      if (phraseBadPerson && !rootBadPerson) return true;
-      if (!phraseBadPerson && rootBadPerson) return false;
-      if (isSupersetIdxs(phraseMatch.idxs, rootMatch.idxs)) return false;
-      return isCloserByProximity(rootMatch.idxs[0], phraseMatch.idxs[0], ws, after);
+      const candBadPerson = hasVerbPersonMismatch(candMatch.idxs, srcInfo, dstSyn);
+      if (phraseBadPerson && !candBadPerson) return true;
+      if (!phraseBadPerson && candBadPerson) return false;
+      if (isSupersetIdxs(phraseMatch.idxs, candMatch.idxs)) return false;
+      return isCloserByProximity(candMatch.idxs[0], phraseMatch.idxs[0], ws, after);
+    };
+
+    const pickCloserSingleOrRoot = phraseMatch => {
+      const preferT4 = shouldPreferOverPhrase(phraseMatch, t4);
+      const preferT1 = shouldPreferOverPhrase(phraseMatch, t1Single);
+      if (!preferT4 && !preferT1) return null;
+      if (preferT1 && preferT4) {
+        if (t4.idxs.length > t1Single.idxs.length && isSupersetIdxs(t4.idxs, t1Single.idxs)) {
+          return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
+        }
+        if (isCloserByProximity(t4.idxs[0], t1Single.idxs[0], ws, after)) {
+          return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
+        }
+        if (isCloserByProximity(t1Single.idxs[0], t4.idxs[0], ws, after)) {
+          return finalizeMemoryMatch(t1Single, srcInfo, dstSyn, linked, after, ws, false, false);
+        }
+        if (t1IsFunc) {
+          return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
+        }
+        return finalizeMemoryMatch(t1Single, srcInfo, dstSyn, linked, after, ws, false, false);
+      }
+      if (preferT1) {
+        return finalizeMemoryMatch(t1Single, srcInfo, dstSyn, linked, after, ws, false, false);
+      }
+      return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
     };
 
     // 1. Multi-word full exact unlinked match from TM, closest to last linked AWT word
@@ -1520,9 +1551,8 @@
       findUnlinkedWords(words, dstSyn, linked, after, srcInfo)
     );
     if (t1Multi) {
-      if (shouldPreferRootOverPhrase(t1Multi, t4)) {
-        return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
-      }
+      const closer = pickCloserSingleOrRoot(t1Multi);
+      if (closer) return closer;
       return finalizeMemoryMatch(t1Multi, srcInfo, dstSyn, linked, after, ws, false, false);
     }
 
@@ -1531,9 +1561,8 @@
       findRootPhraseRun(words, dstSyn, linked, after, dstRootsMap, srcInfo)
     );
     if (t2) {
-      if (shouldPreferRootOverPhrase(t2, t4)) {
-        return finalizeMemoryMatch(t4, srcInfo, dstSyn, linked, after, ws, t4.wordsLen > t4.idxs.length, true);
-      }
+      const closer = pickCloserSingleOrRoot(t2);
+      if (closer) return closer;
       return finalizeMemoryMatch(t2, srcInfo, dstSyn, linked, after, ws, false, true);
     }
 
@@ -1546,18 +1575,16 @@
       ),
       true
     );
-    if (t3) return finalizeMemoryMatch(t3, srcInfo, dstSyn, linked, after, ws, t3.wordsLen > t3.idxs.length, false);
+    if (t3) {
+      const closer = pickCloserSingleOrRoot(t3);
+      if (closer) return closer;
+      return finalizeMemoryMatch(t3, srcInfo, dstSyn, linked, after, ws, t3.wordsLen > t3.idxs.length, false);
+    }
 
     // 4. Single-word exact match AND root-word / 4+ sequential char match on content words:
     //    compare by proximity so a nearby content/root match (e.g., "kanilang" from "sa kanila")
     //    beats a distant single-word exact match (e.g., "kanya" at the end of the verse),
     //    and content/root matches always precede standalone function words.
-    const t1Single = pickClosestAcrossAlts(list, ws, after, 1, words =>
-      words.length === 1 ? findUnlinkedWords(words, dstSyn, linked, after, srcInfo) : []
-    );
-
-
-    const t1IsFunc = t1Single && t1Single.idxs.every(j => isFunctionWord(dstSyn[j].text));
     if (t1Single && t4) {
       // Expanded multi-word match covering the same anchor wins
       if (t4.idxs.length > t1Single.idxs.length && isSupersetIdxs(t4.idxs, t1Single.idxs)) {

@@ -1270,4 +1270,66 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(r3.idxs, [idx(dst3, 'sa'), idx(dst3, 'kanila')]);
 }
 
-console.log('predict tests passed (52 cases)');
+// 53. Infinitive verbs absorb immediately preceding unlinked "para" on the left (Genesis 19:9)
+{
+  const srcA = T.parseVerse('καὶ<WG2532> ἤγγισαν<WG1448><WTV-AAI-3P> συντρίψαι<WG4937><WTV-AAN> τὴν<WG3588> θύραν<WG2374>', 1);
+  const dstA = T.parseVerse('at lumapit sila para sirain ang pinto.', 1);
+  const altsA = [{ translation: 'sirain', words: ['sirain'], occurrences: 5, linked: 5 }];
+  const posA = srcA.findIndex(s => s.kind === 'word' && s.text === 'συντρίψαι');
+  const rA = P.predictWorkLink(altsA, dstA, [], idx(dstA, 'sila'), { srcSyn: srcA, srcIdx: posA, syn: srcA[posA] });
+  assert.deepStrictEqual(rA.idxs, [idx(dstA, 'para'), idx(dstA, 'sirain')]);
+
+  // LXX Packard infinitive (VAAN) also absorbs "para"
+  const srcB = T.parseVerse('συντρίψαι<WG4937><WTVAAN>', 1);
+  const rB = P.predictWorkLink(altsA, dstA, [], idx(dstA, 'sila'), { srcSyn: srcB, srcIdx: 0, syn: srcB[0] });
+  assert.deepStrictEqual(rB.idxs, [idx(dstA, 'para'), idx(dstA, 'sirain')]);
+
+  // Scan also absorbs "para" for infinitives
+  const rScan = P.scanNextWorkMatch(altsA, dstA, [], [], { srcSyn: srcA, srcIdx: posA, syn: srcA[posA] });
+  assert.deepStrictEqual(rScan.idxs, [idx(dstA, 'para'), idx(dstA, 'sirain')]);
+
+  // Finite verb does NOT absorb "para"
+  const srcC = T.parseVerse('συνέτριψαν<WG4937><WTV-AAI-3P>', 1);
+  const rC = P.predictWorkLink(altsA, dstA, [], idx(dstA, 'sila'), { srcSyn: srcC, srcIdx: 0, syn: srcC[0] });
+  assert.ok(!rC.idxs.includes(idx(dstA, 'para')));
+}
+
+// 54. Tighten raw substring matching: 4-char Tagalog affix overlap ("ahan") must not match unrelated words (Genesis 19:11)
+{
+  const src = T.parseVerse('ἐπάταξαν<WG3960><WTV-AAI-3P>', 1);
+  const dst = T.parseVerse('At ang mga kalalakihang nasa harap ng pintuan ng bahay ay hinampas nila ng pagkabulag, mula sa bata hanggang sa matanda; at nanghina sila sa paghahanap ng pinto.', 1);
+  const alts = [
+    { translation: 'parusahan Niya', words: ['parusahan', 'niya'], occurrences: 1, linked: 1 },
+    { translation: 'pagtaga', words: ['pagtaga'], occurrences: 1, linked: 1 },
+    { translation: 'pinatay', words: ['pinatay'], occurrences: 1, linked: 1 },
+  ];
+  const bahayIdx = idx(dst, 'bahay');
+  const pairs = [{ a: [0], b: dst.map((s, i) => (s.kind === 'word' && i <= bahayIdx ? i : -1)).filter(i => i >= 0) }];
+  const r = P.predictWorkLink(alts, dst, pairs, bahayIdx, { srcSyn: src, srcIdx: 0, syn: src[0] });
+  assert.ok(!r.idxs.includes(idx(dst, 'paghahanap')));
+  assert.strictEqual(r.source, 'next');
+}
+
+// 55. Longer overlapping multi-word TM chip & AMB syntagm extension absorb "na lalake" (Genesis 19:12)
+{
+  const src = T.parseVerse('ἢ<WG2228> υἱοὶ<WG5207><WTN-NPM>', 1);
+  const dst = T.parseVerse('Mayroon ka ba ritong mga manugang na lalake, o mga anak na lalake, o mga anak na babae?', 1);
+  const alts = [
+    { translation: 'anak na Lalake', words: ['anak', 'na', 'lalake'], occurrences: 231, linked: 221 },
+    { translation: 'mga anak', words: ['mga', 'anak'], occurrences: 46, linked: 43 },
+    { translation: 'mga anak na Lalake', words: ['mga', 'anak', 'na', 'lalake'], occurrences: 11, linked: 3 },
+  ];
+  const oIdx = idx(dst, 'o');
+  const pos = src.findIndex(s => s.kind === 'word' && s.text === 'υἱοὶ');
+  const r1 = P.predictWorkLink(alts, dst, [{ a: [0], b: [oIdx] }], oIdx, { srcSyn: src, srcIdx: pos, syn: src[pos] });
+  assert.deepStrictEqual(r1.idxs.map(i => dst[i].text.toLowerCase()), ['mga', 'anak', 'na', 'lalake']);
+
+  // Even without "mga anak na Lalake" in TM, upgradeToAmbSyntagm extends [mga, anak] -> [mga, anak, na, lalake]
+  const altsShort = [
+    { translation: 'mga anak', words: ['mga', 'anak'], occurrences: 46, linked: 43 },
+  ];
+  const r2 = P.predictWorkLink(altsShort, dst, [{ a: [0], b: [oIdx] }], oIdx, { srcSyn: src, srcIdx: pos, syn: src[pos] });
+  assert.deepStrictEqual(r2.idxs.map(i => dst[i].text.toLowerCase()), ['mga', 'anak', 'na', 'lalake']);
+}
+
+console.log('predict tests passed (55 cases)');

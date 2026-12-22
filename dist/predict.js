@@ -247,6 +247,7 @@
   const ASP_RULES = {
     nominativeAng: true,
     pluralMga: true,
+    infinitivePara: true,
     verbPronounExpansion: true,
     lookaheadBatch: true,
   };
@@ -589,7 +590,7 @@
     const cleanTm = normWord(tmWord).replace(/^['’\-]+|['’\-]+$/g, '');
     const cleanDst = normWord(dstWord).replace(/^['’\-]+|['’\-]+$/g, '');
     const subLen = longestCommonSubstrLen(cleanTm, cleanDst);
-    if (subLen >= 4) return 40 + subLen;
+    if (subLen >= 5) return 40 + subLen;
     return 0;
   }
 
@@ -625,6 +626,8 @@
     const verbMatch = /^V-?[A-Z0-9-]+?([123][SP])$/.exec(morph);
     const isFiniteVerb = !!verbMatch;
     const personNum = verbMatch ? verbMatch[1] : '';
+    // Matches both Robinson (V-PAN, V-AAN, V-2AAN, V-PMN, V-APN, V-RAN) and LXX Packard (VPAN, VAAN, VAMN, VAPN, VRPN)
+    const isInfinitive = !isFiniteVerb && /^V-?(?:2?[PAFRLX]|[PAFRLX]2?)[AMPDEQX]N\b/.test(morph);
     const isProperNoun = /^N-PRI\b/.test(morph) || isUppercaseGreekStart(text);
     const nomNounMatch = /^N(?:[123]|-)?N([SP])[MFN]/.exec(morph);
     const isNominativeNoun = !!nomNounMatch;
@@ -687,6 +690,7 @@
       strongs,
       morph,
       isFiniteVerb,
+      isInfinitive,
       personNum,
       isProperNoun,
       isNominativeNoun,
@@ -930,6 +934,23 @@
     return idxs;
   }
 
+  // For Greek infinitive verbs (V-*N / V*N, e.g., συντρίψαι), include an
+  // immediately preceding unlinked Tagalog "para" on the left ("para sirain").
+  function expandInfinitivePara(idxs, srcInfo, dstSyn, linked, ws) {
+    if (!ASP_RULES.infinitivePara) return idxs;
+    if (!srcInfo || !srcInfo.isInfinitive) return idxs;
+    if (!idxs || !idxs.length) return idxs;
+    const low = j => normWord(dstSyn[j].text);
+    if (low(idxs[0]) === 'para') return idxs;
+    const firstPos = ws.indexOf(idxs[0]);
+    if (firstPos < 1) return idxs;
+    const prev1 = ws[firstPos - 1];
+    if (!linked.has(prev1) && low(prev1) === 'para' && !hasClausePunctBetween(dstSyn, prev1, idxs[0])) {
+      return [prev1, ...idxs];
+    }
+    return idxs;
+  }
+
   // For plural Greek nominals (nouns, adjectives, participles, pronouns —
   // excluding finite verbs and articles), include an immediately preceding
   // unlinked Tagalog "mga" on the left (e.g., "sa mga tao", "ng mga anak",
@@ -978,22 +999,24 @@
   // sits inside an unlinked multi-word AMB grammar syntagm ("sa loob ng",
   // "sa gitna ng", "anak na lalake"), upgrade to the full AMB syntagm.
   function upgradeToAmbSyntagm(idxs, srcInfo, dstSyn, linked, after, ws) {
-    if (!srcInfo || !idxs || idxs.length !== 1) return idxs;
+    if (!srcInfo || !idxs || !idxs.length) return idxs;
     const gAlts = buildGrammarAlts(srcInfo).filter(a => a.words.length >= 2);
     if (!gAlts.length) return idxs;
-    const anchor = idxs[0];
     const low = j => normWord(dstSyn[j].text);
     for (const a of gAlts) {
       const words = normWords(a.words);
       for (let k = 0; k + words.length <= ws.length; k++) {
         const slice = ws.slice(k, k + words.length);
-        if (!slice.includes(anchor)) continue;
+        if (!idxs.some(j => slice.includes(j))) continue;
         let ok = true;
         for (let x = 0; x < words.length; x++) {
           const j = slice[x];
           if (linked.has(j) || low(j) !== words[x]) { ok = false; break; }
         }
-        if (ok) return slice;
+        if (ok) {
+          const merged = [...new Set([...idxs, ...slice])].sort((a, b) => a - b);
+          if (merged.length > idxs.length) return merged;
+        }
       }
     }
     return idxs;
@@ -1454,6 +1477,7 @@
     );
     if (gSingle) {
       let expanded = expandVerbPronoun(gSingle.idxs, srcInfo, dstSyn, linked, ws);
+      expanded = expandInfinitivePara(expanded, srcInfo, dstSyn, linked, ws);
       expanded = expandPluralMga(expanded, srcInfo, dstSyn, linked, ws);
       expanded = expandNominativeArticle(expanded, srcInfo, dstSyn, linked, ws);
       return { idxs: expanded, source: 'grammar', alt: gSingle.alt, partial: false, rootMatch: false };
@@ -1465,6 +1489,7 @@
     );
     if (gRoot) {
       let expanded = expandVerbPronoun(gRoot.idxs, srcInfo, dstSyn, linked, ws);
+      expanded = expandInfinitivePara(expanded, srcInfo, dstSyn, linked, ws);
       expanded = expandPluralMga(expanded, srcInfo, dstSyn, linked, ws);
       expanded = expandNominativeArticle(expanded, srcInfo, dstSyn, linked, ws);
       return { idxs: expanded, source: 'grammar', alt: gRoot.alt, partial: false, rootMatch: true };
@@ -1478,6 +1503,7 @@
     if (srcInfo) {
       idxs = upgradeToAmbSyntagm(idxs, srcInfo, dstSyn, linked, after, ws);
       idxs = expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws);
+      idxs = expandInfinitivePara(idxs, srcInfo, dstSyn, linked, ws);
       idxs = expandPluralMga(idxs, srcInfo, dstSyn, linked, ws);
       idxs = expandNominativeArticle(idxs, srcInfo, dstSyn, linked, ws);
     }
@@ -1548,7 +1574,8 @@
 
     // 1. Multi-word full exact unlinked match from TM, closest to last linked AWT word
     const t1Multi = pickClosestAcrossAlts(list, ws, after, 2, words =>
-      findUnlinkedWords(words, dstSyn, linked, after, srcInfo)
+      findUnlinkedWords(words, dstSyn, linked, after, srcInfo),
+      true
     );
     if (t1Multi) {
       const closer = pickCloserSingleOrRoot(t1Multi);
@@ -1558,7 +1585,8 @@
 
     // 2. Full multi-word contiguous root-word match (e.g., "ng hari" -> "ng haring")
     const t2 = pickClosestAcrossAlts(list, ws, after, 2, words =>
-      findRootPhraseRun(words, dstSyn, linked, after, dstRootsMap, srcInfo)
+      findRootPhraseRun(words, dstSyn, linked, after, dstRootsMap, srcInfo),
+      true
     );
     if (t2) {
       const closer = pickCloserSingleOrRoot(t2);
@@ -1635,6 +1663,7 @@
     const next = nextUnlinkedWork(dstSyn, linked, after);
     if (next >= 0) {
       let idxs = expandVerbPronoun([next], srcInfo, dstSyn, linked, ws);
+      idxs = expandInfinitivePara(idxs, srcInfo, dstSyn, linked, ws);
       idxs = expandPluralMga(idxs, srcInfo, dstSyn, linked, ws);
       idxs = expandNominativeArticle(idxs, srcInfo, dstSyn, linked, ws);
       return { idxs, source: 'next', alt: null, partial: false, rootMatch: false };
@@ -1695,6 +1724,7 @@
         if (ok) {
           const idxs = ws.slice(k, k + words.length);
           let expanded = expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws);
+          expanded = expandInfinitivePara(expanded, srcInfo, dstSyn, linked, ws);
           expanded = expandPluralMga(expanded, srcInfo, dstSyn, linked, ws);
           expanded = expandNominativeArticle(expanded, srcInfo, dstSyn, linked, ws);
           addMatch(expanded, a, false, false);
@@ -1739,6 +1769,7 @@
         if (hit) {
           let exp = expandAdjacentTmWords([j], words, dstSyn, linked, ws, dstRootsMap);
           exp = expandVerbPronoun(exp, srcInfo, dstSyn, linked, ws);
+          exp = expandInfinitivePara(exp, srcInfo, dstSyn, linked, ws);
           exp = expandPluralMga(exp, srcInfo, dstSyn, linked, ws);
           exp = expandNominativeArticle(exp, srcInfo, dstSyn, linked, ws);
           addMatch(exp, a, words.length > exp.length, true);

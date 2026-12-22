@@ -1235,4 +1235,39 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(rScan.idxs, [idx(dstA, 'mga'), idx(dstA, 'tao')]);
 }
 
-console.log('predict tests passed (51 cases)');
+// 52. Closer exact single-word TM match beats distant non-overlapping multi-word/root TM matches (Genesis 19:3)
+{
+  const src = T.parseVerse('Καὶ<WG2532> κατεβιάσατο<WG2601> αὐτοὺς<WG846><WTP-APM>', 1);
+  const dst = T.parseVerse('At pinilit niya sila nang husto, kaya lumiko sila kasama niya at pumasok sila sa kanyang bahay; at naghanda siya ng handaan para sa kanila.', 1);
+  const alts = [
+    { translation: 'Niya', words: ['niya'], occurrences: 88, linked: 1022 },
+    { translation: 'sa Kanya', words: ['sa', 'kanya'], occurrences: 35, linked: 816 },
+    { translation: 'siya', words: ['siya'], occurrences: 31, linked: 806 },
+    { translation: 'sa kanila', words: ['sa', 'kanila'], occurrences: 8, linked: 505 },
+    { translation: 'Kanyang', words: ['kanyang'], occurrences: 20, linked: 313 },
+    { translation: 'sila', words: ['sila'], occurrences: 27, linked: 292 },
+  ];
+  const pairs = [
+    { a: [0], b: [idx(dst, 'At')] },
+    { a: [1], b: [idx(dst, 'pinilit'), idx(dst, 'niya'), idx(dst, 'nang'), idx(dst, 'husto')] },
+  ];
+  const pos = src.findIndex(s => s.kind === 'word' && s.text === 'αὐτοὺς');
+  const r1 = P.predictWorkLink(alts, dst, pairs, idx(dst, 'husto'), { srcSyn: src, srcIdx: pos, syn: src[pos] });
+  assert.deepStrictEqual(r1.idxs, [idx(dst, 'sila')]);
+
+  // Overlapping multi-word match ("sa kanila") still beats single-word ("kanila") at the same spot
+  const dst2 = T.parseVerse('Naghanda siya para sa kanila.', 1);
+  const alts2 = [
+    { translation: 'sa kanila', words: ['sa', 'kanila'], occurrences: 8, linked: 505 },
+    { translation: 'kanila', words: ['kanila'], occurrences: 12, linked: 100 },
+  ];
+  const r2 = P.predictWorkLink(alts2, dst2, [], idx(dst2, 'para'));
+  assert.deepStrictEqual(r2.idxs, [idx(dst2, 'sa'), idx(dst2, 'kanila')]);
+
+  // Closer multi-word match ("sa kanila") still beats a farther single-word match ("sila")
+  const dst3 = T.parseVerse('Naghanda siya para sa kanila, at saka sila kumain.', 1);
+  const r3 = P.predictWorkLink(alts, dst3, [], idx(dst3, 'para'));
+  assert.deepStrictEqual(r3.idxs, [idx(dst3, 'sa'), idx(dst3, 'kanila')]);
+}
+
+console.log('predict tests passed (52 cases)');

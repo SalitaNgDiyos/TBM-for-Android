@@ -6,7 +6,68 @@
 // (desktop: Project -> Linked Association Memory). Loaded after app.js.
 'use strict';
 
-const mem = { linked: [], mode: 'select', seq: 0, alts: [], srcIdx: -1, autoKey: '' };
+const TM_WORK1_KEY = 'tbm_tm_work1';
+const TM_WORK2_KEY = 'tbm_tm_work2';
+
+function memReadBoolPref(key, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    if (v === '0' || v === 'false') return false;
+    if (v === '1' || v === 'true') return true;
+  } catch (_) {}
+  return fallback;
+}
+
+const mem = {
+  linked: [],
+  mode: 'select',
+  seq: 0,
+  alts: [],
+  srcIdx: -1,
+  autoKey: '',
+  includeWork1: memReadBoolPref(TM_WORK1_KEY, true),
+  includeWork2: memReadBoolPref(TM_WORK2_KEY, true),
+};
+
+function memWorkFilterArgs() {
+  return { includeWork1: !!mem.includeWork1, includeWork2: !!mem.includeWork2 };
+}
+
+function memSyncWorkFilterUI() {
+  const t = (state.project && state.project.titles) || {};
+  const w1Name = t.work && t.work.trim() ? `Work Text 1 (${t.work.trim()})` : 'Work Text 1';
+  const w2Name = t.ref1 && t.ref1.trim() ? `Work Text 2 (${t.ref1.trim()})` : 'Work Text 2';
+  const hasW2 = !!(state.project && state.project.work2_enabled);
+  const w2Suffix = state.project && !hasW2 ? ' — not enabled in this project' : '';
+
+  const pairs = [
+    ['chkTmWork1', 'lblTmWork1', mem.includeWork1, w1Name],
+    ['chkTmWork2', 'lblTmWork2', mem.includeWork2, w2Name + w2Suffix],
+    ['chkExpDictWork1', 'lblExpDictWork1', mem.includeWork1, 'Include ' + w1Name],
+    ['chkExpDictWork2', 'lblExpDictWork2', mem.includeWork2, 'Include ' + w2Name + w2Suffix],
+  ];
+  for (const [chkId, lblId, val, label] of pairs) {
+    const chk = $(chkId);
+    if (chk) chk.checked = !!val;
+    const lbl = $(lblId);
+    if (lbl) lbl.textContent = label;
+  }
+}
+
+function memSetWorkFilter(which, checked) {
+  if (which === 1) {
+    mem.includeWork1 = !!checked;
+    try { localStorage.setItem(TM_WORK1_KEY, mem.includeWork1 ? '1' : '0'); } catch (_) {}
+  } else {
+    mem.includeWork2 = !!checked;
+    try { localStorage.setItem(TM_WORK2_KEY, mem.includeWork2 ? '1' : '0'); } catch (_) {}
+  }
+  memSyncWorkFilterUI();
+  if (window.memResetAuto) window.memResetAuto();
+  if (state.verse) memShow();
+  const lm = $('linkedModal');
+  if (lm && !lm.classList.contains('hidden')) guarded(() => memDrawLinked());
+}
 
 function memAutoKeyFor(srcIdx) {
   return state.verse ? `${state.verse.pare_id}|${srcIdx}|${state.pairs.length}` : '';
@@ -160,7 +221,7 @@ window.memShow = async function () {
   const syn = state.srcSyn[i];
   if (!state.verse || !syn || !isWord(syn)) { box.classList.add('hidden'); return; }
   let res;
-  try { res = await invoke('memory_suggestions', { key: memKeyOf(syn), linked: memLinkedPaths() }); }
+  try { res = await invoke('memory_suggestions', { key: memKeyOf(syn), linked: memLinkedPaths(), ...memWorkFilterArgs() }); }
   catch (e) {
     if (seq === mem.seq) {
       box.classList.add('hidden');
@@ -182,7 +243,9 @@ function memRender() {
   $('btnMemSelect').classList.toggle('on', mem.mode === 'select');
   $('btnMemReplace').classList.toggle('on', mem.mode === 'replace');
   if (!mem.alts.length) {
-    note.textContent = 'No translation memory for this word yet' + (mem.linked.length ? ' (here or in the linked projects).' : '.');
+    note.textContent = (!mem.includeWork1 && !mem.includeWork2)
+      ? 'Both Work Text 1 and Work Text 2 are excluded from Translation Memory.'
+      : 'No translation memory for this word yet' + (mem.linked.length ? ' (here or in the linked projects).' : '.');
     return;
   }
   const cur = new Set(memTargetIdxs(mem.srcIdx).map(j => (state.dstSyn[j] || {}).text).filter(Boolean).map(t => t.toLowerCase()));
@@ -331,10 +394,11 @@ async function memLoadLinked() {
 }
 
 window.memOnProject = async function () {
+  memSyncWorkFilterUI();
   try { await memLoadLinked(); } catch (_) { mem.linked = []; }
   // Automatically update Assoc./Translation Memory every time a project loads.
   invoke('maint_rebuild_memory')
-    .then(() => invoke('memory_suggestions', { key: '', linked: memLinkedPaths() }))
+    .then(() => invoke('memory_suggestions', { key: '', linked: memLinkedPaths(), ...memWorkFilterArgs() }))
     .then(() => { if (state.verse && window.memShow) guarded(window.memShow); })
     .catch(() => {});
 };
@@ -368,7 +432,7 @@ async function memDrawLinked() {
     row.append(info, tools);
     box.appendChild(row);
     if (!l.path) { st.textContent = 'Cannot be opened on this phone now; remove it and add it again.'; st.className = 'err'; continue; }
-    invoke('linked_memory_check', { path: l.path }).then(r => {
+    invoke('linked_memory_check', { path: l.path, ...memWorkFilterArgs() }).then(r => {
       st.textContent = r.ok ? `${r.pairs.toLocaleString()} link${r.pairs === 1 ? '' : 's'} remembered` : r.error;
       st.className = r.ok ? 'ok' : 'err';
     }).catch(e => { st.textContent = String(e); st.className = 'err'; });
@@ -383,7 +447,7 @@ function memAddLinked(path, name, source) {
   return guarded(async () => {
     const src = source || path;
     if (mem.linked.some(l => l.source === src)) { toast('This project is already in the list.'); return; }
-    const r = await invoke('linked_memory_check', { path });
+    const r = await invoke('linked_memory_check', { path, ...memWorkFilterArgs() });
     if (!r.ok) { toast(`Could not link "${name}": ${r.error}`, 6000); return; }
     mem.linked.push({ name, source: src, path });
     await memSaveLinked();
@@ -409,6 +473,7 @@ $('btnLinkedMem').onclick = () => {
   if (!state.project) { toast('Open a project first'); return; }
   $('moreModal').classList.add('hidden');
   $('linkedModal').classList.remove('hidden');
+  memSyncWorkFilterUI();
   memUpdateAspStatus();
   guarded(async () => { await memLoadLinked(); await memDrawLinked(); });
 };
@@ -433,15 +498,21 @@ $('btnTmExport').onclick = () => guarded(async () => {
     linked: memLinkedPaths(),
     includeLinked,
     aspJson,
+    ...memWorkFilterArgs(),
   });
   await saveToDevice(outPath, filename, `TM + ASP (${pairs.toLocaleString()} links)`);
 });
 
 async function memExportTheWordDict(includeLinked) {
   if (!state.project) { toast('Open a project first'); return; }
+  if (!mem.includeWork1 && !mem.includeWork2) {
+    toast('Include at least Work Text 1 or Work Text 2 before exporting', 5000);
+    return;
+  }
   const [outPath, filename, topics, links] = await invoke('tm_export_theword_dict', {
     linked: memLinkedPaths(),
     includeLinked: !!includeLinked,
+    ...memWorkFilterArgs(),
   });
   await saveToDevice(
     outPath,
@@ -500,3 +571,10 @@ $('btnAspReset').onclick = () => guarded(async () => {
   if (state.verse) memShow();
   toast('ASP engine reset to built-in defaults', 3500);
 });
+
+// Sync Work Text 1 / Work Text 2 TM & Analytical Dictionary filter toggles
+if ($('chkTmWork1')) $('chkTmWork1').onchange = e => memSetWorkFilter(1, e.target.checked);
+if ($('chkTmWork2')) $('chkTmWork2').onchange = e => memSetWorkFilter(2, e.target.checked);
+if ($('chkExpDictWork1')) $('chkExpDictWork1').onchange = e => memSetWorkFilter(1, e.target.checked);
+if ($('chkExpDictWork2')) $('chkExpDictWork2').onchange = e => memSetWorkFilter(2, e.target.checked);
+memSyncWorkFilterUI();

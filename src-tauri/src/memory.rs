@@ -119,6 +119,27 @@ fn verse_pairs_forms(source: &str, dest: &str, pairs: &str, version: i32) -> Vec
     out
 }
 
+/// Which Work Text columns contribute to Translation Memory and Analytical Dictionary exports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WorkFilter {
+    pub include_work1: bool,
+    pub include_work2: bool,
+}
+
+impl WorkFilter {
+    pub const ALL: Self = Self { include_work1: true, include_work2: true };
+
+    pub fn new(include_work1: bool, include_work2: bool) -> Self {
+        Self { include_work1, include_work2 }
+    }
+}
+
+impl Default for WorkFilter {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
 /// The memory of one project file.
 #[derive(Default)]
 pub struct Index {
@@ -144,11 +165,18 @@ impl Index {
 
     /// Reads the verses again, re-parsing only those that changed.
     pub fn update(&mut self, conn: &Connection) -> Result<(), String> {
+        self.update_filtered(conn, WorkFilter::ALL)
+    }
+
+    /// Reads the verses again using the selected Work Text filter.
+    pub fn update_filtered(&mut self, conn: &Connection, filter: WorkFilter) -> Result<(), String> {
         let ctx = read_context(conn);
         let version = ctx.tokenizer_version;
         let has_work2 = ctx.work2_enabled
             && conn.prepare("SELECT pare_pares2 FROM pares LIMIT 0").is_ok()
             && conn.prepare("SELECT pare_texto_consulta1 FROM pares LIMIT 0").is_ok();
+        let use_w1 = filter.include_work1;
+        let use_w2 = filter.include_work2 && has_work2;
         let sql = if has_work2 {
             "SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,''), coalesce(pare_texto_consulta1,''), coalesce(pare_pares2,'') FROM pares"
         } else {
@@ -172,7 +200,7 @@ impl Index {
         let mut seen: HashMap<String, ()> = HashMap::new();
         for (id, s, d, p, d2, p2) in rows.flatten() {
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (&s, &d, &p, &d2, &p2).hash(&mut h);
+            (use_w1, use_w2, &s, &d, &p, &d2, &p2).hash(&mut h);
             let hash = h.finish();
             seen.insert(id.clone(), ());
             if self.rows.get(&id).map(|r| r.0) == Some(hash) {
@@ -181,8 +209,12 @@ impl Index {
             if let Some((_, old)) = self.rows.remove(&id) {
                 self.add(&old, -1);
             }
-            let mut full = verse_pairs_forms(&s, &d, &p, version);
-            if has_work2 && !p2.is_empty() {
+            let mut full = if use_w1 {
+                verse_pairs_forms(&s, &d, &p, version)
+            } else {
+                Vec::new()
+            };
+            if use_w2 && !p2.is_empty() {
                 full.extend(verse_pairs_forms(&s, &d2, &p2, version));
             }
             for (_, _, ws) in &full {
@@ -207,11 +239,17 @@ impl Index {
     /// (called immediately after Confirm / Unlink so TM, ASP, and Scan reflect
     /// the change on the very next word without rescanning all verses).
     pub fn update_verse(&mut self, conn: &Connection, pare_id: &str) -> Result<(), String> {
+        self.update_verse_filtered(conn, pare_id, WorkFilter::ALL)
+    }
+
+    pub fn update_verse_filtered(&mut self, conn: &Connection, pare_id: &str, filter: WorkFilter) -> Result<(), String> {
         let ctx = read_context(conn);
         let version = ctx.tokenizer_version;
         let has_work2 = ctx.work2_enabled
             && conn.prepare("SELECT pare_pares2 FROM pares LIMIT 0").is_ok()
             && conn.prepare("SELECT pare_texto_consulta1 FROM pares LIMIT 0").is_ok();
+        let use_w1 = filter.include_work1;
+        let use_w2 = filter.include_work2 && has_work2;
         let sql = if has_work2 {
             "SELECT coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,''), coalesce(pare_texto_consulta1,''), coalesce(pare_pares2,'') FROM pares WHERE pare_id = ?1"
         } else {
@@ -233,7 +271,7 @@ impl Index {
             return Ok(());
         };
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (&s, &d, &p, &d2, &p2).hash(&mut h);
+        (use_w1, use_w2, &s, &d, &p, &d2, &p2).hash(&mut h);
         let hash = h.finish();
         if self.rows.get(pare_id).map(|r| r.0) == Some(hash) {
             return Ok(());
@@ -241,8 +279,12 @@ impl Index {
         if let Some((_, old)) = self.rows.remove(pare_id) {
             self.add(&old, -1);
         }
-        let mut full = verse_pairs_forms(&s, &d, &p, version);
-        if has_work2 && !p2.is_empty() {
+        let mut full = if use_w1 {
+            verse_pairs_forms(&s, &d, &p, version)
+        } else {
+            Vec::new()
+        };
+        if use_w2 && !p2.is_empty() {
             full.extend(verse_pairs_forms(&s, &d2, &p2, version));
         }
         for (_, _, ws) in &full {
@@ -397,8 +439,8 @@ struct Cached {
     index: Arc<Index>,
 }
 
-fn cache() -> &'static Mutex<HashMap<PathBuf, Cached>> {
-    static C: OnceLock<Mutex<HashMap<PathBuf, Cached>>> = OnceLock::new();
+fn cache() -> &'static Mutex<HashMap<(PathBuf, WorkFilter), Cached>> {
+    static C: OnceLock<Mutex<HashMap<(PathBuf, WorkFilter), Cached>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -415,9 +457,18 @@ fn open_read_only(path: &Path) -> Result<Connection, String> {
 /// The memory of a project file, kept up to date with the file (desktop:
 /// a linked project saved elsewhere shows its new links at the next lookup).
 pub fn index_for(path: &Path) -> Result<Arc<Index>, String> {
+    index_for_filtered(path, WorkFilter::ALL)
+}
+
+/// The memory of a project file filtered by which Work Text(s) are included.
+pub fn index_for_filtered(path: &Path, filter: WorkFilter) -> Result<Arc<Index>, String> {
+    if !filter.include_work1 && !filter.include_work2 {
+        return Ok(Arc::new(Index::default()));
+    }
     let now = stamp(path);
+    let key = (path.to_path_buf(), filter);
     let mut map = cache().lock().map_err(|_| "lock poisoned".to_string())?;
-    if let Some(c) = map.get(path) {
+    if let Some(c) = map.get(&key) {
         if c.stamp == now {
             return Ok(c.index.clone());
         }
@@ -425,29 +476,36 @@ pub fn index_for(path: &Path) -> Result<Arc<Index>, String> {
     if is_json_bundle(path) {
         let bundle = load_bundle_file(path)?;
         let arc = Arc::new(Index::from_snapshot(&bundle.tm));
-        map.insert(path.to_path_buf(), Cached { stamp: now, index: arc.clone() });
+        map.insert(key, Cached { stamp: now, index: arc.clone() });
         return Ok(arc);
     }
     let conn = open_read_only(path)?;
-    let mut idx = match map.remove(path) {
+    let mut idx = match map.remove(&key) {
         Some(c) => Arc::try_unwrap(c.index).unwrap_or_default(),
         None => Index::default(),
     };
-    idx.update(&conn)?;
+    idx.update_filtered(&conn, filter)?;
     let arc = Arc::new(idx);
-    map.insert(path.to_path_buf(), Cached { stamp: now, index: arc.clone() });
+    map.insert(key, Cached { stamp: now, index: arc.clone() });
     Ok(arc)
 }
 
-/// Immediately refreshes one verse in the cached TM index for `path`
-/// after `save_verse_pairs` writes to SQLite, updating its stamp so the
+/// Immediately refreshes one verse in all cached TM index variants for `path`
+/// after `save_verse_pairs` writes to SQLite, updating their stamp so the
 /// next lookup sees the new/removed link without rescanning all verses.
 pub fn refresh_verse(path: &Path, conn: &Connection, pare_id: &str) {
     let Ok(mut map) = cache().lock() else { return };
-    if let Some(c) = map.remove(path) {
-        if let Ok(mut idx) = Arc::try_unwrap(c.index) {
-            if idx.update_verse(conn, pare_id).is_ok() {
-                map.insert(path.to_path_buf(), Cached { stamp: stamp(path), index: Arc::new(idx) });
+    let keys: Vec<(PathBuf, WorkFilter)> = map
+        .keys()
+        .filter(|(p, _)| p.as_path() == path)
+        .cloned()
+        .collect();
+    for key in keys {
+        if let Some(c) = map.remove(&key) {
+            if let Ok(mut idx) = Arc::try_unwrap(c.index) {
+                if idx.update_verse_filtered(conn, pare_id, key.1).is_ok() {
+                    map.insert(key, Cached { stamp: stamp(path), index: Arc::new(idx) });
+                }
             }
         }
     }
@@ -456,7 +514,7 @@ pub fn refresh_verse(path: &Path, conn: &Connection, pare_id: &str) {
 /// Forgets a file (a linked project removed from the list).
 pub fn forget(path: &Path) {
     if let Ok(mut m) = cache().lock() {
-        m.remove(path);
+        m.retain(|(p, _), _| p.as_path() != path);
     }
 }
 
@@ -571,8 +629,91 @@ struct DictWordEntry {
     translations: HashMap<String, DictTransStats>,
 }
 
+fn collect_pairs_into_dict(
+    vref: Option<(i32, i32, i32)>,
+    src: &[Syn],
+    sw: &[bool],
+    dest: &str,
+    pairs: &str,
+    tokenizer_version: i32,
+    entries: &mut BTreeMap<String, DictWordEntry>,
+) -> u32 {
+    if !pairs.contains("<par") {
+        return 0;
+    }
+    let dst = parse_verse(dest, tokenizer_version);
+    let dw = plain_words(&dst);
+    let mut link_count: u32 = 0;
+
+    let mut rest = pairs;
+    while let Some(pos) = rest.find("<par ") {
+        let tail = &rest[pos..];
+        let end = tail.find('>').map(|e| e + 1).unwrap_or(tail.len());
+        let tag = &tail[..end];
+        rest = &tail[end..];
+
+        let ai: Vec<usize> = attr(tag, "a").into_iter().filter(|&i| i < src.len() && sw[i]).collect();
+        let bi: Vec<usize> = attr(tag, "b").into_iter().filter(|&i| i < dst.len() && dw[i]).collect();
+        if ai.is_empty() || bi.is_empty() {
+            continue;
+        }
+        let phrase_display = bi.iter().map(|&i| dst[i].text.as_str()).collect::<Vec<_>>().join(" ");
+        let phrase_low = phrase_display.to_lowercase();
+        if phrase_low.trim().is_empty() {
+            continue;
+        }
+
+        let candidates: Vec<usize> = if ai.len() > 1 {
+            let content: Vec<usize> = ai
+                .iter()
+                .copied()
+                .filter(|&i| !is_greek_article_key(&meta_key(&src[i])))
+                .collect();
+            if content.is_empty() { ai } else { content }
+        } else {
+            ai
+        };
+
+        let mut seen_words: Vec<String> = Vec::with_capacity(candidates.len());
+        for si in candidates {
+            let syn = &src[si];
+            let word = syn.text.trim().to_string();
+            if word.is_empty() || seen_words.contains(&word) {
+                continue;
+            }
+            seen_words.push(word.clone());
+
+            let entry = entries.entry(word).or_default();
+            entry.total = entry.total.saturating_add(1);
+            for st in &syn.strong {
+                let clean = st.trim().to_uppercase();
+                if !clean.is_empty() {
+                    entry.strongs.insert(clean);
+                }
+            }
+            for m in &syn.morph {
+                let code = m.split_whitespace().next().unwrap_or("").trim();
+                if !code.is_empty() {
+                    entry.morphs.insert(code.to_string());
+                }
+            }
+            let tstat = entry.translations.entry(phrase_low.clone()).or_default();
+            tstat.count = tstat.count.saturating_add(1);
+            *tstat.forms.entry(phrase_display.clone()).or_insert(0) += 1;
+            if let Some(r) = vref {
+                if !tstat.refs.contains(&r) {
+                    tstat.refs.push(r);
+                }
+            }
+            link_count = link_count.saturating_add(1);
+        }
+    }
+    link_count
+}
+
 fn collect_dict_from_project(
     path: &Path,
+    filter: WorkFilter,
     entries: &mut BTreeMap<String, DictWordEntry>,
 ) -> Result<(String, u32), String> {
     if is_json_bundle(path) {
@@ -581,21 +722,36 @@ fn collect_dict_from_project(
     let conn = open_read_only(path)?;
     let ctx = read_context(&conn);
     let titles = text_titles(&conn);
-    let awt_title = if ctx.active_work == 2 && !titles.ref1.trim().is_empty() {
-        titles.ref1.trim().to_string()
-    } else if !titles.work.trim().is_empty() {
-        titles.work.trim().to_string()
-    } else {
-        String::new()
-    };
-
-    let use_work2 = ctx.active_work == 2
+    let has_work2 = ctx.work2_enabled
         && conn.prepare("SELECT pare_pares2 FROM pares LIMIT 0").is_ok()
         && conn.prepare("SELECT pare_texto_consulta1 FROM pares LIMIT 0").is_ok();
-    let sql = if use_work2 {
-        "SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_consulta1,''), coalesce(pare_pares2,'') FROM pares"
+    let use_w1 = filter.include_work1;
+    let use_w2 = filter.include_work2 && has_work2;
+    if !use_w1 && !use_w2 {
+        return Ok((String::new(), 0));
+    }
+
+    let t1 = titles.work.trim();
+    let t2 = titles.ref1.trim();
+    let awt_title = match (use_w1, use_w2) {
+        (true, true) => {
+            if !t1.is_empty() && !t2.is_empty() {
+                format!("{} + {}", t1, t2)
+            } else if !t2.is_empty() {
+                t2.to_string()
+            } else {
+                t1.to_string()
+            }
+        }
+        (false, true) => t2.to_string(),
+        (true, false) => t1.to_string(),
+        (false, false) => String::new(),
+    };
+
+    let sql = if has_work2 {
+        "SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,''), coalesce(pare_texto_consulta1,''), coalesce(pare_pares2,'') FROM pares"
     } else {
-        "SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,'') FROM pares"
+        "SELECT pare_id, coalesce(pare_texto_origem,''), coalesce(pare_texto_destino,''), coalesce(pare_pares,''), '', '' FROM pares"
     };
 
     let mut stmt = conn.prepare(sql).map_err(|e| format!("Cannot read verses for dictionary export: {}", e))?;
@@ -606,83 +762,44 @@ fn collect_dict_from_project(
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
             ))
         })
         .map_err(|e| e.to_string())?;
 
     let mut link_count: u32 = 0;
     for row in rows {
-        let (pare_id, source, dest, pairs) = row.map_err(|e| e.to_string())?;
-        if !pairs.contains("<par") {
+        let (pare_id, source, dest1, pairs1, dest2, pairs2) = row.map_err(|e| e.to_string())?;
+        let has1 = use_w1 && pairs1.contains("<par");
+        let has2 = use_w2 && pairs2.contains("<par");
+        if !has1 && !has2 {
             continue;
         }
         let vref = parse_ref(&pare_id);
         let src = parse_verse(&source, ctx.tokenizer_version);
-        let dst = parse_verse(&dest, ctx.tokenizer_version);
-        let (sw, dw) = (plain_words(&src), plain_words(&dst));
-
-        let mut rest = pairs.as_str();
-        while let Some(pos) = rest.find("<par ") {
-            let tail = &rest[pos..];
-            let end = tail.find('>').map(|e| e + 1).unwrap_or(tail.len());
-            let tag = &tail[..end];
-            rest = &tail[end..];
-
-            let ai: Vec<usize> = attr(tag, "a").into_iter().filter(|&i| i < src.len() && sw[i]).collect();
-            let bi: Vec<usize> = attr(tag, "b").into_iter().filter(|&i| i < dst.len() && dw[i]).collect();
-            if ai.is_empty() || bi.is_empty() {
-                continue;
-            }
-            let phrase_display = bi.iter().map(|&i| dst[i].text.as_str()).collect::<Vec<_>>().join(" ");
-            let phrase_low = phrase_display.to_lowercase();
-            if phrase_low.trim().is_empty() {
-                continue;
-            }
-
-            let candidates: Vec<usize> = if ai.len() > 1 {
-                let content: Vec<usize> = ai
-                    .iter()
-                    .copied()
-                    .filter(|&i| !is_greek_article_key(&meta_key(&src[i])))
-                    .collect();
-                if content.is_empty() { ai } else { content }
-            } else {
-                ai
-            };
-
-            let mut seen_words: Vec<String> = Vec::with_capacity(candidates.len());
-            for si in candidates {
-                let syn = &src[si];
-                let word = syn.text.trim().to_string();
-                if word.is_empty() || seen_words.contains(&word) {
-                    continue;
-                }
-                seen_words.push(word.clone());
-
-                let entry = entries.entry(word).or_default();
-                entry.total = entry.total.saturating_add(1);
-                for st in &syn.strong {
-                    let clean = st.trim().to_uppercase();
-                    if !clean.is_empty() {
-                        entry.strongs.insert(clean);
-                    }
-                }
-                for m in &syn.morph {
-                    let code = m.split_whitespace().next().unwrap_or("").trim();
-                    if !code.is_empty() {
-                        entry.morphs.insert(code.to_string());
-                    }
-                }
-                let tstat = entry.translations.entry(phrase_low.clone()).or_default();
-                tstat.count = tstat.count.saturating_add(1);
-                *tstat.forms.entry(phrase_display.clone()).or_insert(0) += 1;
-                if let Some(r) = vref {
-                    if !tstat.refs.contains(&r) {
-                        tstat.refs.push(r);
-                    }
-                }
-                link_count = link_count.saturating_add(1);
-            }
+        let sw = plain_words(&src);
+        if has1 {
+            link_count = link_count.saturating_add(collect_pairs_into_dict(
+                vref,
+                &src,
+                &sw,
+                &dest1,
+                &pairs1,
+                ctx.tokenizer_version,
+                entries,
+            ));
+        }
+        if has2 {
+            link_count = link_count.saturating_add(collect_pairs_into_dict(
+                vref,
+                &src,
+                &sw,
+                &dest2,
+                &pairs2,
+                ctx.tokenizer_version,
+                entries,
+            ));
         }
     }
     Ok((awt_title, link_count))
@@ -794,10 +911,24 @@ pub fn export_greek_awt_dictionary(
     module_id: &str,
     date_stamp: &str,
 ) -> Result<(u32, u32), String> {
+    export_greek_awt_dictionary_filtered(project_path, linked_paths, out_path, module_id, date_stamp, WorkFilter::ALL)
+}
+
+pub fn export_greek_awt_dictionary_filtered(
+    project_path: &Path,
+    linked_paths: &[PathBuf],
+    out_path: &Path,
+    module_id: &str,
+    date_stamp: &str,
+    filter: WorkFilter,
+) -> Result<(u32, u32), String> {
+    if !filter.include_work1 && !filter.include_work2 {
+        return Err("Include at least Work Text 1 or Work Text 2 in Translation Memory settings before exporting.".into());
+    }
     let mut entries: BTreeMap<String, DictWordEntry> = BTreeMap::new();
-    let (awt_title, mut total_links) = collect_dict_from_project(project_path, &mut entries)?;
+    let (awt_title, mut total_links) = collect_dict_from_project(project_path, filter, &mut entries)?;
     for lp in linked_paths {
-        if let Ok((_t, n)) = collect_dict_from_project(lp, &mut entries) {
+        if let Ok((_t, n)) = collect_dict_from_project(lp, filter, &mut entries) {
             total_links = total_links.saturating_add(n);
         }
     }
@@ -1091,6 +1222,92 @@ mod tests {
         assert!(rtf.contains("Diyos"));
         assert!(rtf.contains("tw://bible.*?id=1.1.1"));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn work_filter_controls_tm_and_analytical_dictionary() {
+        let dir = std::env::temp_dir().join(format!("tbm_work_filter_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let proj = dir.join("dual.tbm");
+        let c = Connection::open(&proj).unwrap();
+        c.execute_batch(
+            "CREATE TABLE info (id TEXT, valor TEXT);
+             CREATE TABLE pares (pare_id TEXT, pare_texto_origem TEXT, pare_texto_destino TEXT, pare_pares TEXT, pare_texto_consulta1 TEXT, pare_pares2 TEXT);",
+        )
+        .unwrap();
+        c.execute("INSERT INTO info VALUES (?1, '1')", [crate::tbm::KEY_DEST2_ENABLED]).unwrap();
+        c.execute("INSERT INTO info VALUES ('short.title.destino', 'English WT1')", []).unwrap();
+        c.execute("INSERT INTO info VALUES ('short.title.referencia1', 'Tagalog WT2')", []).unwrap();
+        c.execute(
+            r#"INSERT INTO pares VALUES ('1,1,1', ?1, 'And God said', '<par a="6" b="2"/>', ?2, '<par a="6" b="6"/>')"#,
+            [SRC, DST],
+        )
+        .unwrap();
+        drop(c);
+
+        let idx_w1 = index_for_filtered(&proj, WorkFilter::new(true, false)).unwrap();
+        assert_eq!(idx_w1.lookup("<wg2316>").get("god"), Some(&1));
+        assert!(idx_w1.lookup("<wg2316>").get("diyos").is_none());
+
+        let idx_w2 = index_for_filtered(&proj, WorkFilter::new(false, true)).unwrap();
+        assert_eq!(idx_w2.lookup("<wg2316>").get("diyos"), Some(&1));
+        assert!(idx_w2.lookup("<wg2316>").get("god").is_none());
+
+        let idx_none = index_for_filtered(&proj, WorkFilter::new(false, false)).unwrap();
+        assert_eq!(idx_none.pairs, 0);
+
+        let out_w2 = dir.join("wt2_only.dct.twm");
+        let (topics, links) = export_greek_awt_dictionary_filtered(
+            &proj,
+            &[],
+            &out_w2,
+            "tbm_wt2_test",
+            "2026-12-22",
+            WorkFilter::new(false, true),
+        )
+        .unwrap();
+        assert_eq!((topics, links), (1, 1));
+        let d2 = Connection::open(&out_w2).unwrap();
+        let data2: Vec<u8> = d2
+            .query_row("SELECT data FROM content LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        let rtf2 = String::from_utf8(data2).unwrap();
+        assert!(rtf2.contains("Diyos"));
+        assert!(!rtf2.contains("God"));
+
+        let out_w1 = dir.join("wt1_only.dct.twm");
+        let (topics1, links1) = export_greek_awt_dictionary_filtered(
+            &proj,
+            &[],
+            &out_w1,
+            "tbm_wt1_test",
+            "2026-12-22",
+            WorkFilter::new(true, false),
+        )
+        .unwrap();
+        assert_eq!((topics1, links1), (1, 1));
+        let d1 = Connection::open(&out_w1).unwrap();
+        let data1: Vec<u8> = d1
+            .query_row("SELECT data FROM content LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        let rtf1 = String::from_utf8(data1).unwrap();
+        assert!(rtf1.contains("God"));
+        assert!(!rtf1.contains("Diyos"));
+
+        let out_none = dir.join("none.dct.twm");
+        assert!(export_greek_awt_dictionary_filtered(
+            &proj,
+            &[],
+            &out_none,
+            "tbm_none_test",
+            "2026-12-22",
+            WorkFilter::new(false, false),
+        )
+        .is_err());
+
+        forget(&proj);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

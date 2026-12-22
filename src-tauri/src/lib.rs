@@ -483,14 +483,20 @@ struct LinkedCheck {
 
 /// Reads a project to be linked and tells how many links it remembers.
 #[tauri::command(async)]
-fn linked_memory_check(state: State<AppState>, path: String) -> Result<LinkedCheck, String> {
+fn linked_memory_check(
+    state: State<AppState>,
+    path: String,
+    include_work1: Option<bool>,
+    include_work2: Option<bool>,
+) -> Result<LinkedCheck, String> {
     let p = PathBuf::from(&path);
     if let Ok(cur) = current_path(&state) {
         if fs::canonicalize(&cur).ok() == fs::canonicalize(&p).ok() && fs::canonicalize(&p).is_ok() {
             return Ok(LinkedCheck { ok: false, pairs: 0, error: "This is the project that is open; it cannot be linked to itself.".into() });
         }
     }
-    Ok(match memory::index_for(&p) {
+    let filter = memory::WorkFilter::new(include_work1.unwrap_or(true), include_work2.unwrap_or(true));
+    Ok(match memory::index_for_filtered(&p, filter) {
         Ok(i) => LinkedCheck { ok: true, pairs: i.pairs, error: String::new() },
         Err(e) => LinkedCheck { ok: false, pairs: 0, error: e },
     })
@@ -505,9 +511,19 @@ struct Suggestions {
 /// Past translations of a Source word (`key`: desktop GetSuggestionKey(plStrong)),
 /// from this project and the linked projects (`linked`: readable paths).
 #[tauri::command(async)]
-fn memory_suggestions(state: State<AppState>, key: String, linked: Vec<String>) -> Result<Suggestions, String> {
-    let own = memory::index_for(&current_path(&state)?)?;
-    let others: Vec<std::sync::Arc<memory::Index>> = linked.iter().filter_map(|p| memory::index_for(Path::new(p)).ok()).collect();
+fn memory_suggestions(
+    state: State<AppState>,
+    key: String,
+    linked: Vec<String>,
+    include_work1: Option<bool>,
+    include_work2: Option<bool>,
+) -> Result<Suggestions, String> {
+    let filter = memory::WorkFilter::new(include_work1.unwrap_or(true), include_work2.unwrap_or(true));
+    let own = memory::index_for_filtered(&current_path(&state)?, filter)?;
+    let others: Vec<std::sync::Arc<memory::Index>> = linked
+        .iter()
+        .filter_map(|p| memory::index_for_filtered(Path::new(p), filter).ok())
+        .collect();
     Ok(Suggestions { alternatives: memory::alternatives(&own, &others, &key.to_lowercase()), own_pairs: own.pairs })
 }
 
@@ -527,11 +543,14 @@ fn tm_bundle_export(
     linked: Vec<String>,
     include_linked: bool,
     asp_json: String,
+    include_work1: Option<bool>,
+    include_work2: Option<bool>,
 ) -> Result<(String, String, u32), String> {
     let cur = current_path(&state)?;
-    let own = memory::index_for(&cur)?;
+    let filter = memory::WorkFilter::new(include_work1.unwrap_or(true), include_work2.unwrap_or(true));
+    let own = memory::index_for_filtered(&cur, filter)?;
     let others: Vec<std::sync::Arc<memory::Index>> = if include_linked {
-        linked.iter().filter_map(|p| memory::index_for(Path::new(p)).ok()).collect()
+        linked.iter().filter_map(|p| memory::index_for_filtered(Path::new(p), filter).ok()).collect()
     } else {
         Vec::new()
     };
@@ -604,8 +623,11 @@ fn tm_export_theword_dict(
     state: State<AppState>,
     linked: Vec<String>,
     include_linked: bool,
+    include_work1: Option<bool>,
+    include_work2: Option<bool>,
 ) -> Result<(String, String, u32, u32), String> {
     let cur = current_path(&state)?;
+    let filter = memory::WorkFilter::new(include_work1.unwrap_or(true), include_work2.unwrap_or(true));
     let linked_paths: Vec<PathBuf> = if include_linked {
         linked.iter().map(PathBuf::from).collect()
     } else {
@@ -625,7 +647,8 @@ fn tm_export_theword_dict(
     let module_id = format!("tbm_grc_awt_{}", safe_stem.to_lowercase());
     let stamp = now_stamp();
     let date_stamp = stamp.get(0..10).unwrap_or(&stamp);
-    let (topics, links) = memory::export_greek_awt_dictionary(&cur, &linked_paths, &out_path, &module_id, date_stamp)?;
+    let (topics, links) =
+        memory::export_greek_awt_dictionary_filtered(&cur, &linked_paths, &out_path, &module_id, date_stamp, filter)?;
     Ok((out_path.to_string_lossy().to_string(), filename, topics, links))
 }
 

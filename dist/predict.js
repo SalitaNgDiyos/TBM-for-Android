@@ -246,6 +246,7 @@
   const ASP_ENGINE_STORAGE_KEY = 'tbm.asp.engine';
   const ASP_RULES = {
     nominativeAng: true,
+    pluralMga: true,
     verbPronounExpansion: true,
     lookaheadBatch: true,
   };
@@ -627,6 +628,13 @@
     const isProperNoun = /^N-PRI\b/.test(morph) || isUppercaseGreekStart(text);
     const nomNounMatch = /^N(?:[123]|-)?N([SP])[MFN]/.exec(morph);
     const isNominativeNoun = !!nomNounMatch;
+    // Plural nominal/adjectival/participial/pronominal morphology (Robinson & LXX Packard),
+    // excluding finite verbs (V-*-*P) and definite articles (T-* / RA*).
+    const isPlural = !isFiniteVerb && (
+      /^[NA](?:[123]|-)?[NGDAV]P[MFN]/.test(morph) ||
+      /^V-?[A-Z0-9]+P-?[NGDAV]P[MFN]/.test(morph) ||
+      /^(?:[PDRIXCFSKQ]-|R[PDRIXCFSKQ]-?)(?:[123]?[NGDAV]P|[123][SP][NGDAV]P)/.test(morph)
+    );
     const isPrep = /^PREP\b/.test(morph);
     const isDeity = strongs.includes('g2316') || strongs.includes('g2962') || strongs.includes('g1203');
 
@@ -682,6 +690,7 @@
       personNum,
       isProperNoun,
       isNominativeNoun,
+      isPlural,
       isPrep,
       isDeity,
       hasOvertGreekSubject,
@@ -918,6 +927,26 @@
       }
     }
 
+    return idxs;
+  }
+
+  // For plural Greek nominals (nouns, adjectives, participles, pronouns —
+  // excluding finite verbs and articles), include an immediately preceding
+  // unlinked Tagalog "mga" on the left (e.g., "sa mga tao", "ng mga anak",
+  // "mga lungsod", or after an already-linked "ang").
+  function expandPluralMga(idxs, srcInfo, dstSyn, linked, ws) {
+    if (!ASP_RULES.pluralMga) return idxs;
+    if (!srcInfo || !srcInfo.isPlural) return idxs;
+    if (!idxs || !idxs.length) return idxs;
+    const low = j => normWord(dstSyn[j].text);
+    const firstWord = low(idxs[0]);
+    if (firstWord === 'mga' || firstWord === 'ang') return idxs;
+    const firstPos = ws.indexOf(idxs[0]);
+    if (firstPos < 1) return idxs;
+    const prev1 = ws[firstPos - 1];
+    if (!linked.has(prev1) && low(prev1) === 'mga' && !hasClausePunctBetween(dstSyn, prev1, idxs[0])) {
+      return [prev1, ...idxs];
+    }
     return idxs;
   }
 
@@ -1425,6 +1454,7 @@
     );
     if (gSingle) {
       let expanded = expandVerbPronoun(gSingle.idxs, srcInfo, dstSyn, linked, ws);
+      expanded = expandPluralMga(expanded, srcInfo, dstSyn, linked, ws);
       expanded = expandNominativeArticle(expanded, srcInfo, dstSyn, linked, ws);
       return { idxs: expanded, source: 'grammar', alt: gSingle.alt, partial: false, rootMatch: false };
     }
@@ -1435,6 +1465,7 @@
     );
     if (gRoot) {
       let expanded = expandVerbPronoun(gRoot.idxs, srcInfo, dstSyn, linked, ws);
+      expanded = expandPluralMga(expanded, srcInfo, dstSyn, linked, ws);
       expanded = expandNominativeArticle(expanded, srcInfo, dstSyn, linked, ws);
       return { idxs: expanded, source: 'grammar', alt: gRoot.alt, partial: false, rootMatch: true };
     }
@@ -1447,6 +1478,7 @@
     if (srcInfo) {
       idxs = upgradeToAmbSyntagm(idxs, srcInfo, dstSyn, linked, after, ws);
       idxs = expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws);
+      idxs = expandPluralMga(idxs, srcInfo, dstSyn, linked, ws);
       idxs = expandNominativeArticle(idxs, srcInfo, dstSyn, linked, ws);
     }
     return { idxs, source: 'memory', alt: match.alt, partial, rootMatch };
@@ -1576,6 +1608,7 @@
     const next = nextUnlinkedWork(dstSyn, linked, after);
     if (next >= 0) {
       let idxs = expandVerbPronoun([next], srcInfo, dstSyn, linked, ws);
+      idxs = expandPluralMga(idxs, srcInfo, dstSyn, linked, ws);
       idxs = expandNominativeArticle(idxs, srcInfo, dstSyn, linked, ws);
       return { idxs, source: 'next', alt: null, partial: false, rootMatch: false };
     }
@@ -1635,6 +1668,7 @@
         if (ok) {
           const idxs = ws.slice(k, k + words.length);
           let expanded = expandVerbPronoun(idxs, srcInfo, dstSyn, linked, ws);
+          expanded = expandPluralMga(expanded, srcInfo, dstSyn, linked, ws);
           expanded = expandNominativeArticle(expanded, srcInfo, dstSyn, linked, ws);
           addMatch(expanded, a, false, false);
         }
@@ -1678,6 +1712,7 @@
         if (hit) {
           let exp = expandAdjacentTmWords([j], words, dstSyn, linked, ws, dstRootsMap);
           exp = expandVerbPronoun(exp, srcInfo, dstSyn, linked, ws);
+          exp = expandPluralMga(exp, srcInfo, dstSyn, linked, ws);
           exp = expandNominativeArticle(exp, srcInfo, dstSyn, linked, ws);
           addMatch(exp, a, words.length > exp.length, true);
         }

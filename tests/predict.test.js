@@ -1171,4 +1171,68 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(r5.idxs, [idx(dst4, 'beses')]);
 }
 
-console.log('predict tests passed (50 cases)');
+// 51. Plural STW automatically includes immediately preceding unlinked "mga" on the left
+{
+  // (a) Plural dative noun: "sa mga tao" -> [mga, tao]
+  const srcA = T.parseVerse('τοῖς<WG3588><WTT-DPM> ἀνθρώποις<WG444><WTN-DPM>', 1);
+  const dstA = T.parseVerse('Sinabi niya sa mga tao.', 1);
+  const altsA = [{ translation: 'tao', words: ['tao'], occurrences: 12, linked: 12 }];
+  const posA = srcA.findIndex(s => s.kind === 'word' && s.text === 'ἀνθρώποις');
+  const rA = P.predictWorkLink(altsA, dstA, [{ a: [0], b: [idx(dstA, 'sa')] }], idx(dstA, 'sa'), { srcSyn: srcA, srcIdx: posA, syn: srcA[posA] });
+  assert.deepStrictEqual(rA.idxs, [idx(dstA, 'mga'), idx(dstA, 'tao')]);
+
+  // (b) Articular nominative plural noun: "οἱ ἄνθρωποι" on "ang mga tao" -> [mga, tao] (keeps "ang" for οἱ)
+  const srcB = T.parseVerse('οἱ<WG3588><WTT-NPM> ἄνθρωποι<WG444><WTN-NPM>', 1);
+  const dstB = T.parseVerse('Nakita ng hari ang mga tao.', 1);
+  const posB = srcB.findIndex(s => s.kind === 'word' && s.text === 'ἄνθρωποι');
+  const rB = P.predictWorkLink(altsA, dstB, [], -1, { srcSyn: srcB, srcIdx: posB, syn: srcB[posB] });
+  assert.deepStrictEqual(rB.idxs, [idx(dstB, 'mga'), idx(dstB, 'tao')]);
+
+  // (c) Anarthrous nominative plural noun: "ἄνθρωποι" on "ang mga tao" -> [ang, mga, tao]
+  const srcC = T.parseVerse('ἄνθρωποι<WG444><WTN-NPM>', 1);
+  const rC = P.predictWorkLink(altsA, dstB, [], -1, { srcSyn: srcC, srcIdx: 0, syn: srcC[0] });
+  assert.deepStrictEqual(rC.idxs, [idx(dstB, 'ang'), idx(dstB, 'mga'), idx(dstB, 'tao')]);
+
+  // (d) Plain plural accusative noun without article: "mga lungsod" -> [mga, lungsod]
+  const srcD = T.parseVerse('πόλεις<WG4172><WTN-APF>', 1);
+  const dstD = T.parseVerse('Naglakbay sila sa mga lungsod.', 1);
+  const altsD = [{ translation: 'lungsod', words: ['lungsod'], occurrences: 8, linked: 8 }];
+  const rD = P.predictWorkLink(altsD, dstD, [], -1, { srcSyn: srcD, srcIdx: 0, syn: srcD[0] });
+  assert.deepStrictEqual(rD.idxs, [idx(dstD, 'mga'), idx(dstD, 'lungsod')]);
+
+  // (e) LXX Packard plural noun (N2GPM), plural adjective (A-NPM), and plural participle (V-PAP-NPM)
+  const srcE1 = T.parseVerse('υἱῶν<WG5207><WTN2GPM>', 1);
+  const dstE1 = T.parseVerse('ng mga anak ni Israel', 1);
+  const altsE1 = [{ translation: 'anak', words: ['anak'], occurrences: 10, linked: 10 }];
+  const rE1 = P.predictWorkLink(altsE1, dstE1, [], -1, { srcSyn: srcE1, srcIdx: 0, syn: srcE1[0] });
+  assert.deepStrictEqual(rE1.idxs, [idx(dstE1, 'mga'), idx(dstE1, 'anak')]);
+
+  const srcE2 = T.parseVerse('δίκαιοι<WG1342><WTA-NPM>', 1);
+  const dstE2 = T.parseVerse('ang mga matuwid', 1);
+  const altsE2 = [{ translation: 'matuwid', words: ['matuwid'], occurrences: 5, linked: 5 }];
+  const rE2 = P.predictWorkLink(altsE2, dstE2, [], -1, { srcSyn: srcE2, srcIdx: 0, syn: srcE2[0] });
+  assert.deepStrictEqual(rE2.idxs, [idx(dstE2, 'mga'), idx(dstE2, 'matuwid')]);
+
+  const srcE3 = T.parseVerse('πιστεύοντες<WG4100><WTV-PAP-NPM>', 1);
+  const dstE3 = T.parseVerse('sa mga sumasampalataya', 1);
+  const altsE3 = [{ translation: 'sumasampalataya', words: ['sumasampalataya'], occurrences: 5, linked: 5 }];
+  const rE3 = P.predictWorkLink(altsE3, dstE3, [], -1, { srcSyn: srcE3, srcIdx: 0, syn: srcE3[0] });
+  assert.deepStrictEqual(rE3.idxs, [idx(dstE3, 'mga'), idx(dstE3, 'sumasampalataya')]);
+
+  // (f) Singular noun (N-DSM) and finite plural verb (V-AAI-3P) do NOT absorb "mga"
+  const srcF1 = T.parseVerse('ἀνθρώπῳ<WG444><WTN-DSM>', 1);
+  const rF1 = P.predictWorkLink(altsA, dstA, [], -1, { srcSyn: srcF1, srcIdx: 0, syn: srcF1[0] });
+  assert.deepStrictEqual(rF1.idxs, [idx(dstA, 'tao')]);
+
+  const srcF2 = T.parseVerse('εἶπον<WG3004><WTV-2AAI-3P>', 1);
+  const dstF2 = T.parseVerse('mga sinabi nila', 1);
+  const altsF2 = [{ translation: 'sinabi', words: ['sinabi'], occurrences: 10, linked: 10 }];
+  const rF2 = P.predictWorkLink(altsF2, dstF2, [], -1, { srcSyn: srcF2, srcIdx: 0, syn: srcF2[0] });
+  assert.ok(!rF2.idxs.includes(idx(dstF2, 'mga')));
+
+  // (g) scanNextWorkMatch on plural STW also includes "mga"
+  const rScan = P.scanNextWorkMatch(altsA, dstA, [], [], { srcSyn: srcA, srcIdx: posA, syn: srcA[posA] });
+  assert.deepStrictEqual(rScan.idxs, [idx(dstA, 'mga'), idx(dstA, 'tao')]);
+}
+
+console.log('predict tests passed (51 cases)');

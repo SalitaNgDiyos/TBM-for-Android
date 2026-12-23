@@ -27,6 +27,7 @@ const state = {
   autoMark: false,  // true while state.mark was auto-predicted (not tapped manually)
   autoMarkSource: '', // 'memory' | 'grammar' | 'next' | ''
   lastDstIdx: -1,   // last linked word index in active Work Text (reading-order hint)
+  linkUndo: [],     // unlimited per-verse undo stack for Link mode Confirm actions
   phrase: false,    // a phrase was started with tap-and-hold
   done: false,      // every Source word of the verse is linked
   // Reading mode: the tapped word and the words linked to it
@@ -346,6 +347,9 @@ function render() {
   $('btnConfirm').classList.toggle('invisible', !state.linkMode);
   $('btnSkip').classList.toggle('hidden', !state.linkMode);
   $('btnScan').classList.toggle('hidden', !state.linkMode);
+  const canUndo = state.linkMode && state.linkUndo.length > 0 && !state.editing;
+  $('btnUndoLink').classList.toggle('hidden', !canUndo);
+  $('btnUndoLink').disabled = !canUndo;
   $('btnUnlink').classList.toggle('hidden', !canUnlink);
   $('btnConfirm').disabled = !state.sel.size;
   $('btnSkip').disabled = !state.srcSyn.some(isWord) || state.editing;
@@ -634,11 +638,22 @@ async function commitPairs(other) {
   }
 }
 
+const clonePairs = ps => (ps || []).map(p => ({ a: p.a.slice(), b: p.b.slice() }));
+
 async function confirmLink() {
   if (!state.linkMode || !state.sel.size) return;
   const a = [...state.sel].sort((x, y) => x - y);
   const b = [...state.mark].sort((x, y) => x - y);
   const b2 = state.dual ? [...state.mark2].sort((x, y) => x - y) : [];
+  if (b.length || b2.length) {
+    state.linkUndo.push({
+      pareId: state.verse ? state.verse.pare_id : '',
+      pairs: b.length ? clonePairs(state.pairs) : null,
+      pairs2: b2.length ? clonePairs(state.pairs2) : null,
+      lastDstIdx: state.lastDstIdx,
+      sel: a.slice(),
+    });
+  }
   // A word belongs to one link only: links sharing a chosen word are replaced.
   const relink = (pairs, bb) => pairs.filter(p => !p.a.some(i => a.includes(i)) && !p.b.some(j => bb.includes(j))).concat([{ a, b: bb }]);
   if (b.length) {
@@ -655,6 +670,37 @@ async function confirmLink() {
   }
   autoSelect(a[a.length - 1]);
   refresh();
+}
+
+async function undoLastLink() {
+  if (!state.linkMode || !state.verse || !state.linkUndo.length) return;
+  const entry = state.linkUndo.pop();
+  if (!entry || entry.pareId !== state.verse.pare_id) {
+    state.linkUndo = [];
+    refresh();
+    return;
+  }
+  if (entry.pairs !== null) {
+    state.pairs = entry.pairs;
+    await commitPairs(false);
+  }
+  if (entry.pairs2 !== null) {
+    state.pairs2 = entry.pairs2;
+    await commitPairs(true);
+  }
+  state.lastDstIdx = entry.lastDstIdx;
+  state.sel = new Set(entry.sel);
+  state.mark = dstLinkedTo(state.sel);
+  state.mark2 = state.dual ? dstLinkedTo(state.sel, state.pairs2) : new Set();
+  state.autoSel = false;
+  state.workFirst = false;
+  state.autoMark = false;
+  state.autoMarkSource = '';
+  state.done = false;
+  if (window.memResetAuto) window.memResetAuto();
+  refresh();
+  const el = document.querySelector('#sourceWords .tok.selected');
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 // Link off: is the tapped word (Source, Work Text or the other Work Text) part of a link?
@@ -748,6 +794,7 @@ function skipSourceWord(unlinkedOnly = false) {
 }
 
 $('btnConfirm').onclick = () => guarded(confirmLink);
+$('btnUndoLink').onclick = () => guarded(undoLastLink);
 $('btnUnlink').onclick = () => guarded(unlinkSelection);
 attachTap($('btnSkip'), 0, () => skipSourceWord(false), () => skipSourceWord(true));
 attachTap($('btnScan'), 0,
@@ -769,6 +816,7 @@ $('btnClearSel').onclick = () => {
 $('chkLinkMode').onchange = () => {
   const f = state.focus;
   state.linkMode = $('chkLinkMode').checked;
+  if (!state.linkMode) state.linkUndo = [];
   state.focus = null;
   state.autoMark = false; state.autoMarkSource = '';
   if (window.memResetAuto) window.memResetAuto();
@@ -896,6 +944,7 @@ function chapterPatchOnLeave(pareId) {
 }
 
 async function loadVerse(pareId) {
+  state.linkUndo = [];
   chapterPatchOnLeave(pareId);
   if (state.autoPending && state.autoPending !== pareId) {
     const left = state.autoPending;

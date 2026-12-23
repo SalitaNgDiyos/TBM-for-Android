@@ -1332,4 +1332,36 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(r2.idxs.map(i => dst[i].text.toLowerCase()), ['mga', 'anak', 'na', 'lalake']);
 }
 
-console.log('predict tests passed (55 cases)');
+// 56. Genesis 19:21 — εἶπεν αὐτῷ ("At sinabi niya sa kanya"):
+//     Exact 2-word TM match "sinabi Niya" -> [sinabi, niya] must NOT have "niya"
+//     trimmed by lookahead when the next Greek word (αὐτῷ / G846) has a single-word
+//     function-word chip ("niya") sitting closer than its dative phrase ("sa kanya").
+{
+  const src = T.parseVerse('Καὶ<WG2532><WTCONJ> εἶπεν<WG2036><WTVAI3S> αὐτῷ,<WG846><WTRPDMS>', 1);
+  const dst = T.parseVerse('At sinabi niya sa kanya, "Tignan mo."', 1);
+  const pos0 = src.findIndex(s => s.kind === 'word' && s.text === 'εἶπεν');
+  const pos1 = src.findIndex(s => s.kind === 'word' && s.text === 'αὐτῷ');
+  const pairs = [{ a: [0], b: [idx(dst, 'At')] }];
+  const batch = [
+    {
+      alts: [
+        { words: ['sinabi'], count: 369 },
+        { words: ['sinabi', 'Niya'], count: 167 },
+        { words: ['ay', 'sinabi', 'Niya'], count: 94 },
+      ],
+      srcCtx: { srcSyn: src, srcIdx: pos0, syn: src[pos0] },
+    },
+    {
+      alts: [
+        { words: ['niya'], count: 200 },
+        { words: ['sa', 'kanya'], count: 150 },
+      ],
+      srcCtx: { srcSyn: src, srcIdx: pos1, syn: src[pos1] },
+    },
+  ];
+  const res = P.predictWorkLinkBatch(batch, dst, pairs, idx(dst, 'At'));
+  assert.strictEqual(res.source, 'memory');
+  assert.deepStrictEqual(res.idxs, [idx(dst, 'sinabi'), idx(dst, 'niya')]);
+}
+
+console.log('predict tests passed (56 cases)');

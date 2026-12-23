@@ -1867,8 +1867,11 @@
         const overlapping = base0.idxs.filter(j => pk.idxs.includes(j));
         if (overlapping.length) {
           const allOverlapAreFunc = overlapping.every(j => isFunctionWord(dstSyn[j].text));
+          const baseIsFullExact = base0.source === 'memory' && !base0.partial && !base0.rootMatch;
+          const pkIsSingleFuncOnly = pk.idxs.length === 1 && allOverlapAreFunc;
+          const canClaimFuncOverlap = allOverlapAreFunc && !(baseIsFullExact && pkIsSingleFuncOnly);
           const pkIsStrongerPhrase = isStrongMemory && pk.idxs.length >= 2 && (base0.partial || base0.rootMatch);
-          if (base0.partial || allOverlapAreFunc || pkIsStrongerPhrase) {
+          if (base0.partial || canClaimFuncOverlap || pkIsStrongerPhrase) {
             for (const j of overlapping) claimed.add(j);
           }
         }

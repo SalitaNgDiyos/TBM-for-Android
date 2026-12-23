@@ -170,11 +170,26 @@
       <span class="slider"></span>
       <span class="switch-label">Link</span>
     </label>
-    <button id="btnUndoLink" class="dock-undo hidden" title="Undo last confirmed link">Undo</button>
-    <button id="btnUnlink" class="dock-unlink hidden">Unlink</button>
-    <button id="btnSkip" class="dock-skip hidden" title="Tap: next Source word · Hold: next unlinked Source word">Skip</button>
-    <button id="btnScan" class="dock-scan hidden" title="Tap: scan next matching word · Hold: next unlinked Work Text word">Scan</button>
-    <button id="btnConfirm" class="primary-btn dock-confirm invisible">Confirm</button>
+    <button id="btnUndoLink" class="dock-undo hidden" title="Undo last confirmed link" aria-label="Undo">
+      <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      <span class="dock-lbl">Undo</span>
+    </button>
+    <button id="btnUnlink" class="dock-unlink hidden" title="Unlink selected word" aria-label="Unlink">
+      <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+      <span class="dock-lbl">Unlink</span>
+    </button>
+    <button id="btnSkip" class="dock-skip hidden" title="Tap: next Source word · Hold: next unlinked Source word" aria-label="Skip">
+      <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+      <span class="dock-lbl">Skip</span>
+    </button>
+    <button id="btnScan" class="dock-scan hidden" title="Tap: scan next matching word · Hold: next unlinked Work Text word" aria-label="Scan">
+      <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      <span class="dock-lbl">Scan</span>
+    </button>
+    <button id="btnConfirm" class="primary-btn dock-confirm invisible" title="Confirm link" aria-label="Confirm">
+      <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+      <span class="dock-lbl">Confirm</span>
+    </button>
   </div>
 
   <div id="navModal" class="modal hidden">
@@ -321,6 +336,7 @@
       <button id="btnSwitchWork" class="dit hidden"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg></span><span class="dtt">Switch to Work Text 2</span></button>
       <button id="btnRearrange" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="5" rx="1.5"/><rect x="4" y="11" width="16" height="9" rx="1.5"/></svg></span><span class="dtt">Rearrange panels</span></button>
       <button id="btnTheme" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-1.1-.9-1.4-.9-2.4 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4c0-4.7-4-8.4-9-8.4z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></svg></span><span class="dtt">Theme</span></button>
+        <div id="pillStyleRow" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="8" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="16" cy="12" r="1.2"/></svg></span><span class="dtt">Link pill</span><div class="seg"><button id="btnPillLabeled" class="small-btn" title="Icons with short text labels">Icons+Text</button><button id="btnPillIcons" class="small-btn" title="Compact icon-only pill">Icons</button></div></div>
 
         <div class="dlab">Settings</div>
       <button id="btnDictionaries" class="dit"><span class="dii"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></svg></span><span class="dtt">Dictionaries</span></button>

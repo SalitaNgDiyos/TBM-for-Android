@@ -562,3 +562,123 @@ html[data-theme="sepia"],html[data-theme="paper"],html[data-theme="sky"]{--al-ok
   gap: 8px;
   margin-top: 8px;
 }
+
+/* 0.4.69 Link pill styles: Option 2 (labeled: Icon + Caption) & Option 3 (icons: All-Icon Compact) */
+.dock { box-sizing: border-box; }
+.dock-ic { width: 17px; height: 17px; flex: none; display: block; }
+.dock-undo .dock-ic { color: var(--accent); }
+.dock-unlink .dock-ic { color: #e57373; }
+html[data-theme="sepia"] .dock-unlink .dock-ic,
+html[data-theme="paper"] .dock-unlink .dock-ic,
+html[data-theme="sky"] .dock-unlink .dock-ic { color: #c62828; }
+
+html[data-pill="labeled"] .dock,
+html:not([data-pill]) .dock {
+  height: 62px;
+  border-radius: 22px;
+  gap: 5px;
+  padding: 6px 8px 6px 10px;
+}
+html[data-pill="labeled"] .dock .switch,
+html:not([data-pill]) .dock .switch {
+  flex-direction: column;
+  gap: 3px;
+  min-width: 38px;
+}
+html[data-pill="labeled"] .dock .switch-label,
+html:not([data-pill]) .dock .switch-label {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted);
+}
+html[data-pill="labeled"] .dock-undo,
+html[data-pill="labeled"] .dock-unlink,
+html[data-pill="labeled"] .dock-skip,
+html[data-pill="labeled"] .dock-scan,
+html[data-pill="labeled"] .dock-confirm,
+html:not([data-pill]) .dock-undo,
+html:not([data-pill]) .dock-unlink,
+html:not([data-pill]) .dock-skip,
+html:not([data-pill]) .dock-scan,
+html:not([data-pill]) .dock-confirm {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 48px;
+  min-width: 44px;
+  padding: 4px 6px;
+  border-radius: 14px;
+}
+html[data-pill="labeled"] .dock-confirm,
+html:not([data-pill]) .dock-confirm {
+  min-width: 56px;
+  padding: 4px 10px;
+  border-radius: 16px;
+}
+html[data-pill="labeled"] .dock-lbl,
+html:not([data-pill]) .dock-lbl {
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+}
+html[data-pill="labeled"] .dock-undo.hidden,
+html[data-pill="labeled"] .dock-unlink.hidden,
+html[data-pill="labeled"] .dock-skip.hidden,
+html[data-pill="labeled"] .dock-scan.hidden,
+html[data-pill="labeled"] .dock-confirm.hidden,
+html:not([data-pill]) .dock-undo.hidden,
+html:not([data-pill]) .dock-unlink.hidden,
+html:not([data-pill]) .dock-skip.hidden,
+html:not([data-pill]) .dock-scan.hidden,
+html:not([data-pill]) .dock-confirm.hidden {
+  display: none;
+}
+
+html[data-pill="icons"] .dock {
+  height: 52px;
+  border-radius: 26px;
+  gap: 6px;
+  padding: 0 7px 0 11px;
+}
+html[data-pill="icons"] .dock .switch-label,
+html[data-pill="icons"] .dock .dock-lbl {
+  display: none;
+}
+html[data-pill="icons"] .dock-undo,
+html[data-pill="icons"] .dock-unlink,
+html[data-pill="icons"] .dock-skip,
+html[data-pill="icons"] .dock-scan {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+}
+html[data-pill="icons"] .dock-confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  min-width: 56px;
+  padding: 0 16px;
+  border-radius: 19px;
+}
+html[data-pill="icons"] .dock-ic {
+  width: 18px;
+  height: 18px;
+}
+html[data-pill="icons"] .dock-confirm .dock-ic {
+  width: 20px;
+  height: 20px;
+}
+html[data-pill="icons"] .dock-undo.hidden,
+html[data-pill="icons"] .dock-unlink.hidden,
+html[data-pill="icons"] .dock-skip.hidden,
+html[data-pill="icons"] .dock-scan.hidden,
+html[data-pill="icons"] .dock-confirm.hidden {
+  display: none;
+}

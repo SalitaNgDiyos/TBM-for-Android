@@ -2003,6 +2003,20 @@ function setShown(n) {
 $('btnShow1').onclick = () => setShown(1);
 $('btnShow2').onclick = () => setShown(2);
 
+function pillStylePref() {
+  try { return localStorage.getItem('tbm.pillStyle') === 'icons' ? 'icons' : 'labeled'; } catch (_) { return 'labeled'; }
+}
+function applyPillStyle(style, save = true) {
+  const s = style === 'icons' ? 'icons' : 'labeled';
+  document.documentElement.dataset.pill = s;
+  if ($('btnPillLabeled')) $('btnPillLabeled').classList.toggle('on', s === 'labeled');
+  if ($('btnPillIcons')) $('btnPillIcons').classList.toggle('on', s === 'icons');
+  if (save) { try { localStorage.setItem('tbm.pillStyle', s); } catch (_) {} }
+}
+if ($('btnPillLabeled')) $('btnPillLabeled').onclick = () => applyPillStyle('labeled', true);
+if ($('btnPillIcons')) $('btnPillIcons').onclick = () => applyPillStyle('icons', true);
+applyPillStyle(pillStylePref(), false);
+
 $('btnMenu').onclick = () => guarded(async () => {
   const w2 = !!(state.project && state.project.work2_enabled);
   if (state.project) {

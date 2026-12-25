@@ -551,7 +551,9 @@ async function onTapSource(idx) {
 // Tapping a Work Text word before any Source word of your own (Associate on) is allowed.
 // The word the app selected stays selected; if you then tap a Source word, that word is used instead.
 function startWorkFirst() {
-  if (state.autoSel) state.workFirst = true;
+  if (state.autoSel && !state.autoMark && state.mark.size === 0 && state.mark2.size === 0) {
+    state.workFirst = true;
+  }
 }
 
 async function onTapWork(idx) {
@@ -560,6 +562,7 @@ async function onTapWork(idx) {
     refresh();
     return;
   }
+  if (state.autoMark) state.autoSel = false;
   startWorkFirst();
   state.autoMark = false;
   state.autoMarkSource = '';

@@ -320,6 +320,7 @@ fn switch_work_text(state: State<AppState>, pare_id: String) -> Result<ProjectSu
         write_info(&conn, KEY_MOBILE_LAST_VERSE, &pare_id)?;
     }
     tbm::switch_active_destination(&mut conn)?;
+    memory::forget(&path);
     build_project_summary(&conn, &path, &name)
 }
 
@@ -345,14 +346,22 @@ fn find_replace(
         keep_copy(&app, &current_path(&state)?, "before-replace")?;
     }
     let mut conn = open_conn(&state)?;
-    find::replace(&mut conn, &opts, keep, only.as_deref())
+    let res = find::replace(&mut conn, &opts, keep, only.as_deref())?;
+    if let Ok(path) = current_path(&state) {
+        memory::forget(&path);
+    }
+    Ok(res)
 }
 
 /// Undo / Redo of a Replace: the given verse texts go back.
 #[tauri::command(async)]
 fn find_restore(state: State<AppState>, scope: String, items: Vec<(String, String)>, keep: bool, what: String) -> Result<usize, String> {
     let mut conn = open_conn(&state)?;
-    find::restore(&mut conn, &scope, &items, keep, &what)
+    let n = find::restore(&mut conn, &scope, &items, keep, &what)?;
+    if let Ok(path) = current_path(&state) {
+        memory::forget(&path);
+    }
+    Ok(n)
 }
 
 // ---- Dig tab: reference Bibles read in place ----
@@ -1083,7 +1092,11 @@ fn save_verse_text(state: State<AppState>, pare_id: String, work_text: String, p
     }
     .map_err(|e| e.to_string())?;
     record_change(&tx, &pare_id, field, &old, &work_text)?;
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    if let Ok(path) = current_path(&state) {
+        memory::refresh_verse(&path, &conn, &pare_id);
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -1668,6 +1681,7 @@ fn patch_apply(app: AppHandle, state: State<AppState>, path: String, refs: Vec<S
     if r.updated > 0 {
         texts::log_project_change(&conn, "Patch", &format!("Applied patch on Android ({} verse(s) updated)", r.updated), &Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string())?;
         write_info(&conn, "association.memory.built_revision", "0")?;
+        memory::forget(&dest);
     }
     Ok(r)
 }

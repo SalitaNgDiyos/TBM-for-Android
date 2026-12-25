@@ -141,7 +141,7 @@ impl Default for WorkFilter {
 }
 
 /// The memory of one project file.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Index {
     rows: HashMap<String, (u64, Vec<(String, String)>)>,
     counts: BTreeMap<String, HashMap<String, u32>>,
@@ -436,12 +436,32 @@ fn stamp(p: &Path) -> Stamp {
 
 struct Cached {
     stamp: Stamp,
+    rev: u64,
     index: Arc<Index>,
 }
 
 fn cache() -> &'static Mutex<HashMap<(PathBuf, WorkFilter), Cached>> {
     static C: OnceLock<Mutex<HashMap<(PathBuf, WorkFilter), Cached>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn revisions() -> &'static Mutex<HashMap<PathBuf, u64>> {
+    static R: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn current_rev(path: &Path) -> u64 {
+    revisions().lock().ok().and_then(|m| m.get(path).copied()).unwrap_or(0)
+}
+
+fn bump_rev(path: &Path) -> u64 {
+    if let Ok(mut m) = revisions().lock() {
+        let e = m.entry(path.to_path_buf()).or_insert(0);
+        *e += 1;
+        *e
+    } else {
+        0
+    }
 }
 
 fn open_read_only(path: &Path) -> Result<Connection, String> {
@@ -465,54 +485,67 @@ pub fn index_for_filtered(path: &Path, filter: WorkFilter) -> Result<Arc<Index>,
     if !filter.include_work1 && !filter.include_work2 {
         return Ok(Arc::new(Index::default()));
     }
+    let rev = current_rev(path);
     let now = stamp(path);
     let key = (path.to_path_buf(), filter);
     let mut map = cache().lock().map_err(|_| "lock poisoned".to_string())?;
     if let Some(c) = map.get(&key) {
-        if c.stamp == now {
+        if c.stamp == now && c.rev == rev {
             return Ok(c.index.clone());
         }
     }
     if is_json_bundle(path) {
         let bundle = load_bundle_file(path)?;
         let arc = Arc::new(Index::from_snapshot(&bundle.tm));
-        map.insert(key, Cached { stamp: now, index: arc.clone() });
+        map.insert(key, Cached { stamp: now, rev, index: arc.clone() });
         return Ok(arc);
     }
     let conn = open_read_only(path)?;
     let mut idx = match map.remove(&key) {
-        Some(c) => Arc::try_unwrap(c.index).unwrap_or_default(),
+        Some(c) => Arc::try_unwrap(c.index).unwrap_or_else(|a| (*a).clone()),
         None => Index::default(),
     };
     idx.update_filtered(&conn, filter)?;
     let arc = Arc::new(idx);
-    map.insert(key, Cached { stamp: now, index: arc.clone() });
+    map.insert(key, Cached { stamp: now, rev, index: arc.clone() });
     Ok(arc)
 }
 
 /// Immediately refreshes one verse in all cached TM index variants for `path`
-/// after `save_verse_pairs` writes to SQLite, updating their stamp so the
-/// next lookup sees the new/removed link without rescanning all verses.
+/// after a verse link or text write to SQLite, bumping the write revision and
+/// updating via clone-on-write (`Arc::make_mut`) so concurrent lookups never
+/// cause stale reads or skipped updates.
 pub fn refresh_verse(path: &Path, conn: &Connection, pare_id: &str) {
+    let rev = bump_rev(path);
     let Ok(mut map) = cache().lock() else { return };
     let keys: Vec<(PathBuf, WorkFilter)> = map
         .keys()
         .filter(|(p, _)| p.as_path() == path)
         .cloned()
         .collect();
+    let st = stamp(path);
     for key in keys {
-        if let Some(c) = map.remove(&key) {
-            if let Ok(mut idx) = Arc::try_unwrap(c.index) {
-                if idx.update_verse_filtered(conn, pare_id, key.1).is_ok() {
-                    map.insert(key, Cached { stamp: stamp(path), index: Arc::new(idx) });
-                }
+        let ok = if let Some(c) = map.get_mut(&key) {
+            let idx = Arc::make_mut(&mut c.index);
+            if idx.update_verse_filtered(conn, pare_id, key.1).is_ok() {
+                c.stamp = st;
+                c.rev = rev;
+                true
+            } else {
+                false
             }
+        } else {
+            true
+        };
+        if !ok {
+            map.remove(&key);
         }
     }
 }
 
-/// Forgets a file (a linked project removed from the list).
+/// Forgets a file (a linked project removed from the list or bulk DB mutation).
 pub fn forget(path: &Path) {
+    bump_rev(path);
     if let Ok(mut m) = cache().lock() {
         m.retain(|(p, _), _| p.as_path() != path);
     }
@@ -1120,6 +1153,43 @@ mod tests {
         idx.update_verse(&c, "1,1,1").unwrap();
         assert_eq!(idx.pairs, 0);
         assert!(idx.lookup("<wg2316>").get("diyos").is_none());
+    }
+
+    #[test]
+    fn refresh_verse_updates_cache_with_concurrent_reader_and_text_edit() {
+        let path = std::env::temp_dir().join(format!("tbm_rt_tm_{}.tbm", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE info (id TEXT, valor TEXT);
+             CREATE TABLE pares (pare_id TEXT, pare_texto_origem TEXT, pare_texto_destino TEXT, pare_pares TEXT);",
+        )
+        .unwrap();
+        c.execute("INSERT INTO pares VALUES ('1,1,1', ?1, ?2, '')", [SRC, DST]).unwrap();
+
+        // Hold an active Arc<Index> to simulate an in-flight memory_suggestions reader
+        let reader_arc = index_for_filtered(&path, WorkFilter::ALL).unwrap();
+        assert_eq!(reader_arc.pairs, 0);
+
+        // 1. Link a word and refresh_verse while reader_arc is still alive
+        c.execute("UPDATE pares SET pare_pares = ?1 WHERE pare_id = '1,1,1'", [r#"<par a="6" b="6"/>"#]).unwrap();
+        refresh_verse(&path, &c, "1,1,1");
+        let after_link = index_for_filtered(&path, WorkFilter::ALL).unwrap();
+        assert_eq!(after_link.pairs, 1);
+        assert_eq!(after_link.lookup("<wg2316>").get("diyos"), Some(&1));
+
+        // 2. Edit the Work Text word and refresh_verse
+        let edited_dst = DST.replace("Diyos", "Panginoon");
+        c.execute("UPDATE pares SET pare_texto_destino = ?1 WHERE pare_id = '1,1,1'", [&edited_dst]).unwrap();
+        refresh_verse(&path, &c, "1,1,1");
+        let after_edit = index_for_filtered(&path, WorkFilter::ALL).unwrap();
+        assert_eq!(after_edit.lookup("<wg2316>").get("panginoon"), Some(&1));
+        assert!(after_edit.lookup("<wg2316>").get("diyos").is_none());
+
+        drop(reader_arc);
+        forget(&path);
+        drop(c);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

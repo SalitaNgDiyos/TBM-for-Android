@@ -32,7 +32,9 @@ const state = {
   done: false,      // every Source word of the verse is linked
   // Reading mode: the tapped word and the words linked to it
   focus: null,      // { side: 'src' | 'dst' | 'dst2', idx }
-  thirdChoice: 'ref1',
+  thirdChoice: (function () { try { return localStorage.getItem('tbm.thirdChoice') || 'ref1'; } catch (_) { return 'ref1'; } })(),
+  thirdSeq: 0,
+  thirdExtMsg: '',
   detailsSeq: 0,
 };
 
@@ -326,7 +328,15 @@ function render() {
   }
 
   const work2 = !state.dual && state.verse && state.verse.work2_enabled && state.thirdChoice === 'ref1';
-  renderVerse($('thirdBody'), state.thirdSyn, idx => ' plain' + (work2 && thirdHi.has(idx) ? ' paired-hi' : ''), null, null);
+  if (state.thirdExtMsg) {
+    $('thirdBody').innerHTML = '';
+    const sp = document.createElement('span');
+    sp.className = 'muted';
+    sp.textContent = state.thirdExtMsg;
+    $('thirdBody').appendChild(sp);
+  } else {
+    renderVerse($('thirdBody'), state.thirdSyn, idx => ' plain' + (work2 && thirdHi.has(idx) ? ' paired-hi' : ''), null, null);
+  }
 
   // Strong's count and linked words, as the desktop's count
   const words = state.srcSyn.filter(isWord);
@@ -910,11 +920,49 @@ function refLabel(v, which) {
   return which === 'ref2' ? named('Reference 2', t.ref2) : named(otherWorkLabel(v), t.ref1);
 }
 
+const THIRD_EXTRAS_KEY = 'tbm.thirdExtras';
+const THIRD_CHOICE_KEY = 'tbm.thirdChoice';
+const THIRD_EXTRA_SLOTS = 2;
+
+function loadThirdExtras() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(THIRD_EXTRAS_KEY) || 'null');
+    if (Array.isArray(arr)) {
+      return [0, 1].map(i => (arr[i] && arr[i].path ? arr[i] : null));
+    }
+  } catch (_) {}
+  return [null, null];
+}
+function saveThirdExtras(arr) {
+  try { localStorage.setItem(THIRD_EXTRAS_KEY, JSON.stringify(arr.slice(0, THIRD_EXTRA_SLOTS))); } catch (_) {}
+}
+function recentExtBibles() {
+  try { return JSON.parse(localStorage.getItem('tbm.digFiles') || '[]'); } catch (_) { return []; }
+}
+function rememberExtBible(f) {
+  const list = recentExtBibles().filter(x => x && x.path !== f.path);
+  list.unshift({ path: f.path, title: f.title, name: f.name });
+  try { localStorage.setItem('tbm.digFiles', JSON.stringify(list.slice(0, 12))); } catch (_) {}
+}
+function extraBibleTitle(entry, idx) {
+  const base = `Reference ${idx + 3}`;
+  const t = entry && (entry.title || entry.name) ? String(entry.title || entry.name).trim() : '';
+  return t ? `${base} - ${t}` : base;
+}
+
 function fillThirdPanel(v) {
   const sel = $('thirdSelect');
+  const extras = loadThirdExtras();
+  const opts = [];
   // With both Work Texts on screen the other one is not repeated here.
-  if (state.dual) state.thirdChoice = 'ref2';
-  const opts = state.dual ? [['ref2', refLabel(v, 'ref2')]] : [['ref1', refLabel(v, 'ref1')], ['ref2', refLabel(v, 'ref2')]];
+  if (!state.dual) opts.push(['ref1', refLabel(v, 'ref1')]);
+  opts.push(['ref2', refLabel(v, 'ref2')]);
+  for (let i = 0; i < THIRD_EXTRA_SLOTS; i += 1) {
+    if (extras[i]) opts.push(['ext' + i, extraBibleTitle(extras[i], i)]);
+  }
+  if (!opts.some(([val]) => val === state.thirdChoice)) {
+    state.thirdChoice = state.dual ? 'ref2' : 'ref1';
+  }
   sel.innerHTML = '';
   for (const [val, label] of opts) {
     const o = document.createElement('option');
@@ -923,14 +971,157 @@ function fillThirdPanel(v) {
     sel.appendChild(o);
   }
   sel.value = state.thirdChoice;
-  state.thirdSyn = Tok.parseVerse(state.thirdChoice === 'ref2' ? v.ref2 : v.ref1, v.tokenizer_version);
+  const filledCount = extras.filter(Boolean).length;
+  $('btnThirdBibles').textContent = filledCount < THIRD_EXTRA_SLOTS ? '+ Bibles' : 'Bibles';
+
+  state.thirdSeq += 1;
+  const seq = state.thirdSeq;
+  if (state.thirdChoice.startsWith('ext')) {
+    const idx = Number(state.thirdChoice.slice(3));
+    const entry = extras[idx];
+    state.thirdSyn = [];
+    state.thirdExtMsg = entry ? 'Loading\u2026' : '(not set)';
+    if (entry) {
+      invoke('dig_verse', { source: entry.path, pareId: v.pare_id }).then(text => {
+        if (state.thirdSeq !== seq || !state.verse || state.verse.pare_id !== v.pare_id) return;
+        const clean = (text || '').trim();
+        state.thirdExtMsg = clean ? '' : '(not in this Bible)';
+        state.thirdSyn = clean ? Tok.parseVerse(clean, v.tokenizer_version) : [];
+        render();
+      }).catch(err => {
+        if (state.thirdSeq !== seq) return;
+        state.thirdSyn = [];
+        state.thirdExtMsg = String(err || 'Could not read Bible');
+        render();
+      });
+    }
+  } else {
+    state.thirdExtMsg = '';
+    state.thirdSyn = Tok.parseVerse(state.thirdChoice === 'ref2' ? v.ref2 : v.ref1, v.tokenizer_version);
+  }
   placePanels(); // the third panel's place follows the reference it shows
 }
 $('thirdSelect').onchange = () => {
   state.thirdChoice = $('thirdSelect').value;
+  try { localStorage.setItem(THIRD_CHOICE_KEY, state.thirdChoice); } catch (_) {}
   if (state.verse) fillThirdPanel(state.verse);
   render();
 };
+
+function renderThirdBiblesModal() {
+  $('thirdBiblesPick').classList.add('hidden');
+  $('thirdBiblesMain').classList.remove('hidden');
+  $('thirdBiblesTitle').textContent = 'Extra Reference Bibles';
+  const list = $('thirdSlotsList');
+  list.innerHTML = '';
+  const extras = loadThirdExtras();
+  for (let i = 0; i < THIRD_EXTRA_SLOTS; i += 1) {
+    const entry = extras[i];
+    const row = document.createElement('div');
+    row.className = 'third-slot';
+    const info = document.createElement('div');
+    info.className = 'third-slot-info';
+    const lab = document.createElement('div');
+    lab.className = 'edit-note';
+    lab.textContent = `Reference ${i + 3}`;
+    const title = document.createElement('div');
+    title.className = 'third-slot-title';
+    title.textContent = entry ? (entry.title || entry.name || 'Bible') : '(empty)';
+    info.append(lab, title);
+
+    const btns = document.createElement('div');
+    btns.className = 'third-slot-btns';
+    const pickBtn = document.createElement('button');
+    pickBtn.className = 'small-btn';
+    pickBtn.textContent = entry ? 'Change\u2026' : 'Add\u2026';
+    pickBtn.onclick = () => openThirdSlotPicker(i);
+    btns.appendChild(pickBtn);
+    if (entry) {
+      const rmBtn = document.createElement('button');
+      rmBtn.className = 'small-btn danger';
+      rmBtn.textContent = 'Remove';
+      rmBtn.onclick = () => {
+        const next = loadThirdExtras();
+        next[i] = null;
+        saveThirdExtras(next);
+        if (state.thirdChoice === 'ext' + i) {
+          state.thirdChoice = 'ref2';
+          try { localStorage.setItem(THIRD_CHOICE_KEY, state.thirdChoice); } catch (_) {}
+        }
+        renderThirdBiblesModal();
+        if (state.verse) { fillThirdPanel(state.verse); render(); }
+      };
+      btns.appendChild(rmBtn);
+    }
+    row.append(info, btns);
+    list.appendChild(row);
+  }
+}
+
+function setThirdExtraSlot(idx, entry) {
+  const next = loadThirdExtras();
+  next[idx] = entry;
+  saveThirdExtras(next);
+  state.thirdChoice = 'ext' + idx;
+  try { localStorage.setItem(THIRD_CHOICE_KEY, state.thirdChoice); } catch (_) {}
+  $('thirdBiblesModal').classList.add('hidden');
+  if (state.verse) { fillThirdPanel(state.verse); render(); }
+  toast(`Added ${entry.title || entry.name} to Reference ${idx + 3}`);
+}
+
+function openThirdSlotPicker(idx) {
+  $('thirdBiblesMain').classList.add('hidden');
+  $('thirdBiblesPick').classList.remove('hidden');
+  $('thirdBiblesTitle').textContent = `Choose Reference ${idx + 3}`;
+  $('thirdPickHead').textContent = 'Pick a recently opened Bible file or choose one from your phone:';
+  const box = $('thirdPickList');
+  box.innerHTML = '';
+  const cur = loadThirdExtras()[idx];
+  const recent = recentExtBibles();
+  for (const f of recent) {
+    if (!f || !f.path) continue;
+    const b = document.createElement('button');
+    b.className = 'small-btn full' + (cur && cur.path === f.path ? ' on' : '');
+    b.textContent = 'File: ' + (f.title || f.name);
+    b.onclick = () => guarded(async () => {
+      try {
+        const info = await invoke('dig_load', { path: f.path });
+        const entry = { path: info.path, title: info.title, name: f.name || info.title };
+        rememberExtBible(entry);
+        setThirdExtraSlot(idx, entry);
+      } catch (e) {
+        toast('Could not open Bible: ' + e, 5000);
+      }
+    });
+    box.appendChild(b);
+  }
+  const pickFile = document.createElement('button');
+  pickFile.className = 'primary-btn small full';
+  pickFile.textContent = 'Choose a Bible file from the phone\u2026';
+  pickFile.onclick = () => guarded(async () => {
+    const files = await pickBibleFiles();
+    if (!files.length) return;
+    toast('Reading ' + (files.length === 1 ? files[0][0] : files.length + ' files') + '\u2026', 30000);
+    try {
+      const info = await invoke('dig_open', { files });
+      const entry = { path: info.path, title: info.title, name: files[0][0] };
+      rememberExtBible(entry);
+      $('toast').classList.add('hidden');
+      setThirdExtraSlot(idx, entry);
+    } finally {
+      $('toast').classList.add('hidden');
+    }
+  });
+  box.appendChild(pickFile);
+}
+
+$('btnThirdBibles').onclick = () => {
+  if (!state.project) { toast('Open a project first'); return; }
+  renderThirdBiblesModal();
+  $('thirdBiblesModal').classList.remove('hidden');
+};
+$('btnCloseThirdBibles').onclick = () => $('thirdBiblesModal').classList.add('hidden');
+$('btnThirdPickBack').onclick = () => renderThirdBiblesModal();
 
 // A verse changed on this screen (text, links or status): when you leave it, a finished chapter gets its patch.
 function markTouched() {
@@ -1289,7 +1480,7 @@ function cardSlots() {
   const active2 = !!(p && p.work2_enabled && p.active_work === 2);
   const workSlot = active2 ? 2 : 1;
   const otherSlot = active2 ? 1 : 2;
-  const third = state.dual || state.thirdChoice === 'ref2' ? 3 : otherSlot;
+  const third = state.dual || state.thirdChoice !== 'ref1' ? 3 : otherSlot;
   const cards = [[$('srcCard'), 0], [$('workCard'), workSlot], [$('thirdCard'), third]];
   if (state.dual) cards.push([$('work2Card'), otherSlot]);
   return cards;

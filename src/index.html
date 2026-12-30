@@ -116,8 +116,9 @@
       </div>
 
       <div id="thirdCard" class="card">
-        <div class="card-head">
+        <div class="card-head third-head">
           <select id="thirdSelect" class="third-select"></select>
+          <button id="btnThirdBibles" class="small-btn" title="Add or change extra reference Bibles">+ Bibles</button>
         </div>
         <div id="thirdBody" class="word-flow third-flow"></div>
       </div>
@@ -839,6 +840,26 @@
         <button id="btnLocGrantAccess" class="small-btn hidden">Allow direct file access…</button>
         <button id="btnLocCopy" class="small-btn">Copy path</button>
         <button id="btnLocSaveCopy" class="primary-btn small">Save a copy…</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="thirdBiblesModal" class="modal hidden">
+    <div class="modal-card entry-card">
+      <div class="modal-head">
+        <strong id="thirdBiblesTitle">Extra Reference Bibles</strong>
+        <button id="btnCloseThirdBibles" class="small-btn">Close</button>
+      </div>
+      <div id="thirdBiblesMain" class="more-section">
+        <p class="edit-note">Add up to 2 extra reference Bibles (4 total in the Reference 2 dropdown). Supports theWord (.ont/.ot/.nt), e-Sword (.bblx/.bbli/.bbl), USFM, USFX, or .zip without changing your project file.</p>
+        <div id="thirdSlotsList" class="more-section"></div>
+      </div>
+      <div id="thirdBiblesPick" class="more-section hidden">
+        <p id="thirdPickHead" class="edit-note"></p>
+        <div id="thirdPickList" class="more-section"></div>
+        <div class="edit-actions">
+          <button id="btnThirdPickBack" class="small-btn">Back</button>
+        </div>
       </div>
     </div>
   </div>

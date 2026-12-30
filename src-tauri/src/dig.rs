@@ -594,6 +594,61 @@ pub fn chapter(m: &Module, book: i32, chapter: i32) -> Vec<(String, String)> {
     m.chapters.get(&(book, chapter)).cloned().unwrap_or_default()
 }
 
+/// Removes Dig private-use formatting marks and heading spans, leaving clean plain verse text.
+pub fn strip_marks(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_head = false;
+    let mut prev_space = true;
+    for ch in s.chars() {
+        let code = ch as u32;
+        if (HEAD..HEAD_END as u32).contains(&code) {
+            in_head = true;
+            continue;
+        }
+        if ch == HEAD_END {
+            in_head = false;
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+            continue;
+        }
+        if in_head {
+            continue;
+        }
+        if ch == PARA || ch == LINE {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+            continue;
+        }
+        if (0xE000..=0xE04F).contains(&code) {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Looks up one verse from a loaded module by book, chapter, verse number or printed label.
+pub fn verse_text(m: &Module, book: i32, chapter: i32, verse: i32, label: &str) -> Option<String> {
+    let verses = m.chapters.get(&(book, chapter))?;
+    let hit = verses.iter().find(|(l, _)| {
+        (!label.is_empty() && l.eq_ignore_ascii_case(label))
+            || l.parse::<i32>().ok() == Some(verse)
+    })?;
+    Some(strip_marks(&hit.1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -737,5 +792,14 @@ mod tests {
         std::fs::write(&usfm, "\\id TOB\n\\c 3\n\\v 1 Then I was grieved.\n").unwrap();
         assert_eq!(chapter(&load(&usfm.to_string_lossy()).unwrap(), 69, 3)[0].1, "Then I was grieved.");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verse_text_strips_marks_and_headings() {
+        let mut m = Module { title: "t".into(), chapters: BTreeMap::new() };
+        let formatted = format!("{}Heading{}In the {}beginning{} God made.", char::from_u32(HEAD).unwrap(), HEAD_END, char::from_u32(STYLE).unwrap(), char::from_u32(STYLE + 1).unwrap());
+        m.chapters.insert((1, 1), vec![("1".into(), formatted)]);
+        assert_eq!(verse_text(&m, 1, 1, 1, "1").as_deref(), Some("In the beginning God made."));
+        assert_eq!(verse_text(&m, 1, 1, 2, "2"), None);
     }
 }

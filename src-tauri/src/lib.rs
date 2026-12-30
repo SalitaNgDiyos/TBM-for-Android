@@ -429,6 +429,34 @@ fn dig_chapter(state: State<AppState>, source: String, book: i32, chapter: i32) 
     Ok(dig::chapter(&m, book, chapter))
 }
 
+/// One verse as plain text from an external Bible file kept by `dig_open`.
+/// Tries the project's verse reference first, then falls back to the row's KJV `pare_ref`.
+#[tauri::command(async)]
+fn dig_verse(state: State<AppState>, source: String, pare_id: String) -> Result<String, String> {
+    let m = dig::load(&source)?;
+    let (book, chapter, verse) = parse_ref(&pare_id)
+        .ok_or_else(|| format!("Invalid verse reference: {}", pare_id))?;
+    let conn = open_conn(&state)?;
+    let ctx = read_context(&conn);
+    let label = verse_label(&ctx.versification, book, chapter, verse);
+    if let Some(t) = dig::verse_text(&m, book, chapter, verse, &label) {
+        return Ok(t);
+    }
+    let kjv_ref: String = conn
+        .query_row(
+            "SELECT coalesce(pare_ref, '') FROM pares WHERE pare_id = ?1",
+            params![pare_id],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    if let Some((kb, kc, kv)) = parse_ref(&kjv_ref) {
+        if let Some(t) = dig::verse_text(&m, kb, kc, kv, &kv.to_string()) {
+            return Ok(t);
+        }
+    }
+    Ok(String::new())
+}
+
 // ---- Association memory and linked association memory (desktop: Translation
 // Memory panel, Project -> Linked Association Memory) ----
 
@@ -2731,6 +2759,7 @@ pub fn run() {
             dig_open,
             dig_load,
             dig_chapter,
+            dig_verse,
             find_scan,
             patch_create,
             patch_read,

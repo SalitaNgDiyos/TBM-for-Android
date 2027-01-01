@@ -576,9 +576,44 @@
     return best;
   }
 
+  // Strip Tagalog prefixes (len >= 3, including hyphenated prefixes like "mag-"),
+  // CV reduplication, and suffixes before raw substring fallback so unrelated
+  // words sharing a 5+ char Tagalog affix (e.g., "magpa-" in "magpapakita" vs
+  // "magpatuloy") cannot trigger false-positive Tier 4 matches.
+  function stripAffixesForSubstr(w) {
+    let s = normWord(w).replace(/^['’\-]+|['’\-]+$/g, '');
+    if (s.length < 5) return s;
+    let changed = true;
+    while (changed && s.length >= 5) {
+      changed = false;
+      for (const pre of TAGALOG_PREFIXES) {
+        if (pre.length < 3) continue;
+        if (s.startsWith(pre + '-') && s.length - pre.length - 1 >= 3) {
+          s = s.slice(pre.length + 1);
+          changed = true;
+          break;
+        }
+        if (s.startsWith(pre) && s.length - pre.length >= 3) {
+          s = s.slice(pre.length);
+          changed = true;
+          break;
+        }
+      }
+    }
+    const noRedup = stripReduplication(s);
+    if (noRedup && noRedup.length >= 3) s = noRedup;
+    for (const suf of TAGALOG_SUFFIXES) {
+      if (s.length - suf.length >= 3 && s.endsWith(suf)) {
+        s = s.slice(0, -suf.length);
+        break;
+      }
+    }
+    return s;
+  }
+
   // Combined score comparing a TM word against a Work Text word:
   //   - Exact morphological root match (>= 3 chars) scores 100 + rootLen
-  //   - Raw sequential substring match (>= 4 chars) scores 40 + substrLen
+  //   - Raw sequential substring match (>= 5 chars) on affix-stripped stems scores 40 + substrLen
   // Particles never match via roots or substrings.
   function wordAffinityScore(tmWord, tmRoots, dstWord, dstRoots) {
     if (isFunctionWord(tmWord) || isFunctionWord(dstWord)) return 0;
@@ -587,9 +622,9 @@
     }
     const rootLen = sharedRootScore(tmRoots, dstRoots);
     if (rootLen >= 3) return 100 + rootLen;
-    const cleanTm = normWord(tmWord).replace(/^['’\-]+|['’\-]+$/g, '');
-    const cleanDst = normWord(dstWord).replace(/^['’\-]+|['’\-]+$/g, '');
-    const subLen = longestCommonSubstrLen(cleanTm, cleanDst);
+    const stemTm = stripAffixesForSubstr(tmWord);
+    const stemDst = stripAffixesForSubstr(dstWord);
+    const subLen = longestCommonSubstrLen(stemTm, stemDst);
     if (subLen >= 5) return 40 + subLen;
     return 0;
   }

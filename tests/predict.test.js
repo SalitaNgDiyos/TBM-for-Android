@@ -1364,4 +1364,42 @@ const idx = (syn, w, occurrence = 0) => {
   assert.deepStrictEqual(res.idxs, [idx(dst, 'sinabi'), idx(dst, 'niya')]);
 }
 
-console.log('predict tests passed (56 cases)');
+// 57. Genesis 22:8 — shared 5+ char Tagalog prefix ("magpa-" in "magpapakita" vs
+//     "magpatuloy") must NOT trigger a false-positive substring match across the verse;
+//     ASP should fall back to the next unlinked AWT word instead.
+{
+  const src = T.parseVerse('Εἶπε<WG2036> δὲ<WG1161> Ἁβραάμ,<WG11> ὁ<WG3588> Θεὸς<WG2316> ὄψεται<WG3708><WTVFMI3S> ἑαυτῷ<WG1438> πρόβατον<WG4263>', 1);
+  const dst = T.parseVerse('At sinabi ni Abraham, "Ang Diyos ang maglalabas para sa sarili Niya ng tupa para sa buong handog na susunugin, anak." At nang magpatuloy silang dalawa nang magkasama,', 1);
+  const diyosIdx = idx(dst, 'Diyos');
+  const pairs = [{
+    a: [0, 1, 2, 3, 4],
+    b: dst.map((s, i) => (s.kind === 'word' && i <= diyosIdx ? i : -1)).filter(i => i >= 0),
+  }];
+  const pos = src.findIndex(s => s.kind === 'word' && s.text === 'ὄψεται');
+  const alts = [
+    { translation: 'niyo makikita', words: ['niyo', 'makikita'], occurrences: 3, linked: 3 },
+    { translation: 'ay makakakita', words: ['ay', 'makakakita'], occurrences: 2, linked: 2 },
+    { translation: 'makikita', words: ['makikita'], occurrences: 2, linked: 2 },
+    { translation: 'nakita', words: ['nakita'], occurrences: 2, linked: 2 },
+    { translation: 'akong magpapakita', words: ['akong', 'magpapakita'], occurrences: 1, linked: 1 },
+    { translation: 'ang bahala', words: ['ang', 'bahala'], occurrences: 1, linked: 1 },
+    { translation: 'ang dumating', words: ['ang', 'dumating'], occurrences: 1, linked: 1 },
+  ];
+  const r = P.predictWorkLink(alts, dst, pairs, diyosIdx, { srcSyn: src, srcIdx: pos, syn: src[pos] });
+  assert.ok(!r.idxs.includes(idx(dst, 'magpatuloy')));
+  assert.strictEqual(r.source, 'next');
+  const nextAngIdx = dst.findIndex((s, i) => i > diyosIdx && s.kind === 'word' && s.text.toLowerCase() === 'ang');
+  assert.deepStrictEqual(r.idxs, [nextAngIdx]);
+
+  // Also verify chained / hyphenated Tagalog prefixes ("nakapag-", "mag-") do not falsely match
+  const dst2 = T.parseVerse('tumakbo siya at nakapaglakad at mag-anak', 1);
+  const alts2 = [
+    { translation: 'nakapagsalita', words: ['nakapagsalita'], occurrences: 1, linked: 1 },
+    { translation: 'mag-asawa', words: ['mag-asawa'], occurrences: 1, linked: 1 },
+  ];
+  const r2 = P.predictWorkLink(alts2, dst2, [], -1);
+  assert.strictEqual(r2.source, 'next');
+  assert.deepStrictEqual(r2.idxs, [idx(dst2, 'tumakbo')]);
+}
+
+console.log('predict tests passed (57 cases)');

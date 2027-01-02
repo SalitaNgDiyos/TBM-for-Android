@@ -16,6 +16,7 @@ async function leaveProject() {
   if (verse || touched) toast('Sending the last changes to GitHub…', 20000);
   if (verse) { try { await invoke('github_commit_verse', { pareId: verse }); } catch (_) {} }
   if (touched) { try { await invoke('chapter_patch_commit', { pareId: touched }); } catch (_) {} }
+  if (window.maybeAutoCloudBackup) { try { await window.maybeAutoCloudBackup('close'); } catch (_) {} }
 }
 
 // ---- Close project ----

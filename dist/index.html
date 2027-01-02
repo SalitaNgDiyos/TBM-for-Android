@@ -497,12 +497,77 @@
       <input id="bkNote" type="text" placeholder="Note (optional)" autocomplete="off" />
       <div class="edit-actions">
         <button id="btnBackupNow" class="primary-btn">Back up now</button>
+        <button id="btnBackupCloudNow" class="small-btn">Back up to Cloud</button>
       </div>
       <p id="bkDone" class="edit-note"></p>
-      <p class="edit-note">Backups of this project, newest first (times are UTC). Tap one to restore it.</p>
+
+      <details id="bkCloudDetails" style="margin:8px 0;">
+        <summary style="cursor:pointer;font-weight:600;">Cloud backup settings</summary>
+        <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
+          <label class="edit-note" style="display:flex;align-items:center;gap:8px;">
+            <span>Provider:</span>
+            <select id="bkCloudProvider" class="small-btn" style="flex:1;">
+              <option value="none">Off (device / system picker only)</option>
+              <option value="github">GitHub Releases (existing GitHub token)</option>
+              <option value="gdrive">Google Drive (Apps Script Web App)</option>
+            </select>
+          </label>
+
+          <div id="bkCloudGithubBox" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+            <input id="bkCloudGhRepo" type="text" placeholder="GitHub repo (OWNER/REPO, blank = project repo)" autocomplete="off" />
+            <input id="bkCloudGhTag" type="text" placeholder="Release tag (default: tbm-backups)" autocomplete="off" />
+            <p id="bkCloudGhHint" class="edit-note" style="margin:0;"></p>
+          </div>
+
+          <div id="bkCloudGdriveBox" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+            <input id="bkCloudGdUrl" type="url" placeholder="Apps Script Web App URL (https://script.google.com/macros/s/.../exec)" autocomplete="off" />
+            <input id="bkCloudGdSecret" type="password" placeholder="Optional secret token (must match script)" autocomplete="off" />
+            <input id="bkCloudGdFolder" type="text" placeholder="Drive folder name (default: TBM Backups)" autocomplete="off" />
+            <div class="edit-actions" style="margin-top:0;">
+              <button id="btnCopyGdriveScript" type="button" class="small-btn">Copy Google Drive script</button>
+            </div>
+            <p class="edit-note" style="margin:0;">Paste into script.google.com → Deploy → Web App (Execute as: Me, Access: Anyone), then paste the URL above.</p>
+          </div>
+
+          <div id="bkCloudAutoBox" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+            <label class="edit-note" style="display:flex;align-items:center;gap:8px;">
+              <span>Keep latest cloud backups (0 = all):</span>
+              <input id="bkCloudKeep" type="number" min="0" max="100" value="5" style="width:68px;" />
+            </label>
+            <label class="edit-note" style="display:flex;align-items:center;gap:8px;">
+              <input id="bkCloudAutoClose" type="checkbox" />
+              <span>Auto-backup to cloud on project close</span>
+            </label>
+            <label class="edit-note" style="display:flex;align-items:center;gap:8px;">
+              <span>Auto-backup interval:</span>
+              <select id="bkCloudAutoInterval" class="small-btn" style="flex:1;">
+                <option value="0">Off</option>
+                <option value="30">Every 30 minutes</option>
+                <option value="60">Every 1 hour</option>
+                <option value="240">Every 4 hours</option>
+                <option value="1440">Daily</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="edit-actions" style="margin-top:2px;">
+            <button id="btnSaveCloudCfg" type="button" class="small-btn">Save cloud settings</button>
+          </div>
+        </div>
+      </details>
+
+      <div id="bkCloudSection" class="hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <p class="edit-note" style="margin:6px 0;">Cloud backups of this project (tap to download &amp; restore):</p>
+          <button id="btnRefreshCloudBk" type="button" class="small-btn">Refresh</button>
+        </div>
+        <div id="bkCloudList" class="patch-books"></div>
+      </div>
+
+      <p class="edit-note">Backups on this phone, newest first (times are UTC). Tap one to restore it, or tap Save/Cloud to send to Drive, OneDrive, or Dropbox.</p>
       <div id="bkList" class="patch-books"></div>
       <div class="edit-actions">
-        <button id="btnBackupOther" class="small-btn">Other backup file…</button>
+        <button id="btnBackupOther" class="small-btn">Restore from File / Cloud…</button>
       </div>
     </div>
   </div>

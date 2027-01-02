@@ -3,6 +3,7 @@
 mod align;
 mod backup;
 mod chlog;
+mod cloud_backup;
 mod dict;
 mod dig;
 mod find;
@@ -2538,6 +2539,132 @@ fn backup_restore(app: AppHandle, state: State<AppState>, path: String) -> Resul
     activate(&app, &state, &current, &name, kept)
 }
 
+fn cloud_backup_config_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("cloud_backup.json"))
+}
+
+fn project_github_repo(state: &State<AppState>) -> String {
+    let Ok(path) = current_path(state) else { return String::new() };
+    let Ok(conn) = Connection::open(&path) else { return String::new() };
+    read_info(&conn, KEY_GH_REPO_URL)
+}
+
+#[tauri::command(async)]
+fn cloud_backup_get_config(app: AppHandle, state: State<AppState>) -> Result<cloud_backup::CloudBackupStatus, String> {
+    let cfg = cloud_backup::load_config(&cloud_backup_config_file(&app)?);
+    let has_github_token = !read_token(&app).trim().is_empty();
+    let project_github_repo = project_github_repo(&state);
+    Ok(cloud_backup::CloudBackupStatus {
+        config: cfg,
+        has_github_token,
+        project_github_repo,
+    })
+}
+
+#[tauri::command(async)]
+fn cloud_backup_save_config(
+    app: AppHandle,
+    state: State<AppState>,
+    config: cloud_backup::CloudBackupConfig,
+) -> Result<cloud_backup::CloudBackupStatus, String> {
+    let saved = cloud_backup::save_config(&cloud_backup_config_file(&app)?, &config)?;
+    let has_github_token = !read_token(&app).trim().is_empty();
+    let project_github_repo = project_github_repo(&state);
+    Ok(cloud_backup::CloudBackupStatus {
+        config: saved,
+        has_github_token,
+        project_github_repo,
+    })
+}
+
+#[tauri::command(async)]
+fn cloud_backup_upload(
+    app: AppHandle,
+    state: State<AppState>,
+    note: String,
+    automatic: Option<bool>,
+) -> Result<cloud_backup::CloudBackupItem, String> {
+    let cfg = cloud_backup::load_config(&cloud_backup_config_file(&app)?);
+    if cfg.provider == "none" {
+        return Err("Cloud backup is turned off. Choose GitHub or Google Drive in Cloud Backup settings.".into());
+    }
+    let path = current_path(&state)?;
+    let base = project_base(&state)?;
+    let dir = app_dir(&app, "backups")?;
+    let is_auto = automatic.unwrap_or(false);
+    let zip = backup::make_backup(&path, &dir, &base, note.trim(), &now_stamp(), is_auto)?;
+    let res = match cfg.provider.as_str() {
+        "github" => {
+            let token = read_token(&app);
+            let proj_repo = project_github_repo(&state);
+            cloud_backup::github_upload(&cfg, &proj_repo, &token, &base, &zip, note.trim())
+        }
+        "gdrive" => cloud_backup::gdrive_upload(&cfg, &base, &zip, note.trim()),
+        _ => Err("No cloud backup provider selected.".into()),
+    };
+    res
+}
+
+#[tauri::command(async)]
+fn cloud_backup_list(app: AppHandle, state: State<AppState>) -> Result<Vec<cloud_backup::CloudBackupItem>, String> {
+    let cfg = cloud_backup::load_config(&cloud_backup_config_file(&app)?);
+    if cfg.provider == "none" {
+        return Ok(Vec::new());
+    }
+    let base = project_base(&state)?;
+    match cfg.provider.as_str() {
+        "github" => {
+            let token = read_token(&app);
+            let proj_repo = project_github_repo(&state);
+            cloud_backup::github_list(&cfg, &proj_repo, &token, &base)
+        }
+        "gdrive" => cloud_backup::gdrive_list(&cfg, &base),
+        _ => Ok(Vec::new()),
+    }
+}
+
+#[tauri::command(async)]
+fn cloud_backup_restore(
+    app: AppHandle,
+    state: State<AppState>,
+    provider: String,
+    id: String,
+) -> Result<ProjectSummary, String> {
+    let cfg = cloud_backup::load_config(&cloud_backup_config_file(&app)?);
+    let dir = app_dir(&app, "backups")?;
+    let dl_zip = dir.join(format!(".cloud_restore_{}.tbm.zip", now_stamp()));
+    let _ = fs::remove_file(&dl_zip);
+    let dl_res = match provider.as_str() {
+        "github" => {
+            let token = read_token(&app);
+            let proj_repo = project_github_repo(&state);
+            cloud_backup::github_download(&cfg, &proj_repo, &token, &id, &dl_zip)
+        }
+        "gdrive" => cloud_backup::gdrive_download(&cfg, &id, &dl_zip),
+        _ => Err("Unsupported cloud backup provider.".into()),
+    };
+    if let Err(e) = dl_res {
+        let _ = fs::remove_file(&dl_zip);
+        return Err(e);
+    }
+    let current = current_path(&state)?;
+    let name = state.project_name.lock().map_err(|_| "lock poisoned".to_string())?.clone();
+    let staging = dir.join(format!(".restore_{}.tmp", now_stamp()));
+    let _ = fs::remove_file(&staging);
+    let extract_res = backup::extract_project(&dl_zip, &staging);
+    let _ = fs::remove_file(&dl_zip);
+    extract_res?;
+    let kept = keep_copy(&app, &current, "before-restore")?;
+    let _ = fs::remove_file(current.with_extension("tbm-wal"));
+    let _ = fs::remove_file(current.with_extension("tbm-shm"));
+    if let Err(e) = fs::rename(&staging, &current).or_else(|_| fs::copy(&staging, &current).map(|_| ()).and_then(|_| fs::remove_file(&staging))) {
+        return Err(format!("Could not put the backup in place: {} (your project was not changed).", e));
+    }
+    activate(&app, &state, &current, &name, kept)
+}
+
 // ---- Create a new project (desktop New project wizard) ----
 
 /// An empty project of the chosen part of the Bible. `scenario` is
@@ -2824,6 +2951,11 @@ pub fn run() {
             backup_list,
             backup_inspect,
             backup_restore,
+            cloud_backup_get_config,
+            cloud_backup_save_config,
+            cloud_backup_upload,
+            cloud_backup_list,
+            cloud_backup_restore,
             dictionary_settings,
             activate_dictionary,
             choose_dictionary,
